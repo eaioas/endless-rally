@@ -1,0 +1,104 @@
+import { Matrix4, PerspectiveCamera, Vector3, type Quaternion } from 'three';
+import { clamp, lerp } from '../core/rng';
+import type { Car } from '../physics/car';
+
+export const VIEWS = ['chase', 'far', 'hood'] as const;
+export type View = (typeof VIEWS)[number];
+
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/** Follows the direction of travel rather than the nose, so a drift is visible from behind. */
+export class ChaseCamera {
+  readonly camera = new PerspectiveCamera(60, 1, 0.1, 1400);
+  view: View = 'chase';
+  /** Extra angle around the car, used by the menu to show it from the side. */
+  orbit = 0;
+  /** 0 = driving distance, 1 = close and low, to look the car over in the garage. */
+  close = 0;
+  private yaw = 0;
+  private height = 0;
+  private shake = 0;
+  /** Vertical spring that sinks when the car lands. */
+  private dip = 0;
+  private dipSpeed = 0;
+  /** Smoothed forward acceleration: the camera falls behind when the car pulls. */
+  private pull = 0;
+  private lastSpeed = 0;
+  private time = 0;
+  private readonly eye = new Vector3();
+  private readonly look = new Vector3();
+  private readonly up = new Vector3(0, 1, 0);
+  private readonly matrix = new Matrix4();
+
+  next() {
+    this.view = VIEWS[(VIEWS.indexOf(this.view) + 1) % VIEWS.length];
+  }
+
+  snap(car: Car, position: Vector3) {
+    this.yaw = car.heading;
+    this.height = position.y;
+    this.shake = 0;
+    this.dip = 0;
+    this.dipSpeed = 0;
+    this.pull = 0;
+    this.lastSpeed = car.speed;
+  }
+
+  /** Called on every physics step, so a one-step hit or landing is never missed between frames. */
+  feel(car: Car) {
+    this.shake = Math.max(this.shake, clamp(car.impact * 0.05, 0, 0.35), clamp((car.landing - 2) * 0.035, 0, 0.2));
+    this.dipSpeed -= Math.min(car.landing * 0.42, 3);
+  }
+
+  update(dt: number, car: Car, position: Vector3, rotation: Quaternion, ground: (x: number, z: number) => number) {
+    this.time += dt;
+    const speed = car.velocity.length();
+    this.shake *= Math.exp(-6 * dt);
+    const rough = car.grounded ? car.wheels[2].surface.rough * clamp((speed - 12) / 35, 0, 1) : 0;
+    const wobble = this.shake * Math.sin(this.time * 47) + rough * 1.6 * Math.sin(this.time * 31) * Math.sin(this.time * 13.7);
+    if (dt > 0) {
+      const accel = clamp((car.speed - this.lastSpeed) / dt, -16, 12);
+      this.pull += (accel - this.pull) * (1 - Math.exp(-5 * dt));
+      this.lastSpeed = car.speed;
+      this.dipSpeed += (-150 * this.dip - 15 * this.dipSpeed) * dt;
+      this.dip = clamp(this.dip + this.dipSpeed * dt, -0.7, 0.4);
+    }
+
+    if (this.view === 'hood') {
+      this.eye.set(0, 0.86, 0.62).applyQuaternion(rotation).add(position);
+      this.look.set(0, 0.5 + wobble, 9).applyQuaternion(rotation).add(position);
+      this.up.set(0, 1, 0).applyQuaternion(rotation);
+      this.yaw = car.heading;
+      this.height = position.y;
+    } else {
+      const far = this.view === 'far';
+      const moving = clamp((speed - 2) / 6, 0, 1);
+      const travel = Math.atan2(car.velocity.x, car.velocity.z);
+      const drift = car.speed > 0 ? wrap(travel - car.heading) : 0;
+      const wanted = car.heading + clamp(drift, -0.9, 0.9) * 0.5 * moving;
+      this.yaw += wrap(wanted - this.yaw) * (1 - Math.exp(-lerp(3.2, 6.5, moving) * dt));
+      this.height += (position.y - this.height) * (1 - Math.exp(-11 * dt));
+      const back = lerp((far ? 8.8 : 5.7) + speed * 0.008 + this.pull * 0.055, 4.7, this.close);
+      const rise = lerp((far ? 3.4 : 1.95) + this.dip, 1.05, this.close);
+      const sin = Math.sin(this.yaw + this.orbit);
+      const cos = Math.cos(this.yaw + this.orbit);
+      this.eye.set(position.x - sin * back, this.height + rise, position.z - cos * back);
+      this.eye.y = Math.max(this.eye.y, ground(this.eye.x, this.eye.z) + 0.8);
+      const ahead = lerp(4, 0, this.close);
+      this.look.set(position.x + sin * ahead, this.height + lerp(0.75, 0.12, this.close) + wobble, position.z + cos * ahead);
+      this.up.set(0, 1, 0);
+    }
+
+    const cam = this.camera;
+    let fov = lerp(60, 90, clamp(speed / 52, 0, 1) ** 1.15);
+    // An upright phone is narrow: open the lens until the road ahead fits across it.
+    if (cam.aspect < 1) fov = clamp((Math.atan(Math.tan(0.44) / cam.aspect) * 360) / Math.PI, fov, 98);
+    if (Math.abs(cam.fov - fov) > 0.05) {
+      cam.fov += (fov - cam.fov) * (1 - Math.exp(-4 * dt));
+      cam.updateProjectionMatrix();
+    }
+    // Set directly: Object3D.lookAt works in world space, and this camera lives in a shifted parent.
+    cam.position.copy(this.eye);
+    cam.quaternion.setFromRotationMatrix(this.matrix.lookAt(this.eye, this.look, this.up));
+  }
+}

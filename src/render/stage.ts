@@ -1,0 +1,248 @@
+import {
+  BackSide,
+  Color,
+  DirectionalLight,
+  Fog,
+  Group,
+  HemisphereLight,
+  Mesh,
+  PCFShadowMap,
+  Scene,
+  ShaderMaterial,
+  SphereGeometry,
+  Vector3,
+  WebGLRenderer,
+  type PerspectiveCamera,
+} from 'three';
+import type { Quality } from '../core/save';
+import { air } from './atmosphere';
+import { Clouds } from './clouds';
+import { newMood, type Mood } from './mood';
+import { Painter } from './post';
+
+const SKY = /* glsl */ `
+uniform vec3 low;
+uniform vec3 high;
+uniform vec3 sunColor;
+uniform vec3 sunDir;
+uniform vec3 cloudColor;
+uniform float cover;
+uniform float stars;
+uniform float time;
+uniform vec3 hazeSun;
+uniform vec3 mountain;
+uniform float peaks;
+uniform float mist;
+uniform vec3 slide;
+varying vec3 dir;
+
+float hash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+// Broken lines instead of smooth noise: ridges drawn with a ruler, like the rest of the world.
+float ridge(float a, float cells, float seed) {
+  float x = a * cells;
+  float i = floor(x);
+  float f = x - i;
+  float l = hash(vec2(mod(i, cells), seed));
+  float r = hash(vec2(mod(i + 1.0, cells), seed));
+  return mix(l, r, f);
+}
+float facet(float a, float cells, float seed) {
+  return ridge(a, cells, seed) * 0.66 + ridge(a, cells * 3.0, seed + 1.0) * 0.27;
+}
+float range(float a, float cells, float seed) {
+  return facet(a, cells, seed) + ridge(a, cells * 9.0, seed + 2.0) * 0.07;
+}
+void main() {
+  vec3 d = normalize(dir);
+  float h = d.y;
+  vec3 c = mix(low, high, smoothstep(0.02, 0.55, h));
+  float s = max(dot(d, sunDir), 0.0);
+  float open = 1.0 - cover * 0.92;
+  c += sunColor * (smoothstep(0.9982, 0.9988, s) * 0.9 + pow(s, 40.0) * 0.22) * open;
+  vec2 cell = floor(d.xz / (abs(h) + 0.35) * 120.0);
+  c += vec3(0.85, 0.9, 1.0) * step(0.9955, hash(cell)) * stars * smoothstep(0.08, 0.4, h) * open;
+  vec2 q = d.xz / (max(h, 0.0) + 0.14) * 1.3 + vec2(time * 0.012, time * 0.004);
+  float n = noise(q) * 0.55 + noise(q * 2.3) * 0.3 + noise(q * 5.1) * 0.15;
+  float edge = mix(0.74, 0.22, cover);
+  c = mix(c, cloudColor, smoothstep(edge, edge + 0.14, n) * smoothstep(0.02, 0.2, h) * 0.85);
+  vec3 glow = mix(low, hazeSun, pow(s, 5.0) * 0.8);
+  c = mix(c, glow, smoothstep(0.2, 0.0, h) * 0.75);
+  if (h < 0.4 && h > -0.2) {
+    float a = atan(d.x, d.z) / 6.2831853 + 0.5;
+    float y = h / length(d.xz);
+    for (int i = 0; i < 3; i++) {
+      float k = float(i);
+      float cells = 13.0 + k * 6.0;
+      float at = a + (i == 0 ? slide.x : i == 1 ? slide.y : slide.z);
+      float top = mix(0.2, 0.055, k / 2.0) * range(at, cells, 3.0 + k * 11.0) + mix(0.035, 0.012, k / 2.0);
+      if (y < top) {
+        // Two tones per slope: the side facing the sun and the side facing away.
+        float turn = facet(at + 0.0008, cells, 3.0 + k * 11.0) - facet(at - 0.0008, cells, 3.0 + k * 11.0);
+        float lit = step(0.0, turn * (sunDir.x * d.z - sunDir.z * d.x > 0.0 ? 1.0 : -1.0));
+        vec3 rock = mountain * (0.78 + 0.34 * lit);
+        float cap = smoothstep(0.55, 0.85, top / 0.2 + peaks * 0.35 - 0.3 + (ridge(at, cells * 5.0, 9.0) - 0.5) * 0.3);
+        rock = mix(rock, cloudColor * (0.86 + 0.2 * lit), cap * step(0.02, peaks) * smoothstep(top * 0.35, top, y));
+        float veil = mix(0.66, 0.36, k / 2.0) + smoothstep(top, 0.0, y) * 0.34;
+        c = mix(rock, glow, clamp(veil + mist, 0.0, 1.0));
+      }
+    }
+  }
+  gl_FragColor = vec4(c, 1.0);
+  #include <colorspace_fragment>
+}`;
+
+/** Renderer, light and sky. Everything in the world hangs under `root`, which is shifted so the car stays near zero. */
+export class Stage {
+  readonly renderer: WebGLRenderer;
+  readonly scene = new Scene();
+  readonly root = new Group();
+  readonly painter = new Painter();
+  readonly clouds = new Clouds();
+  private mood: Mood = newMood();
+  private readonly drift = new Vector3();
+  private sight = 608;
+  private readonly fog = new Fog(0xffffff, 100, 400);
+  private readonly fill = new HemisphereLight(0xffffff, 0x888888, 1.5);
+  private readonly sun = new DirectionalLight(0xffffff, 2.7);
+  private readonly sunDir = new Vector3(0.5, 0.7, 0.4);
+  private readonly sky: Mesh<SphereGeometry, ShaderMaterial>;
+
+  constructor(container: HTMLElement) {
+    this.renderer = new WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFShadowMap;
+    container.appendChild(this.renderer.domElement);
+
+    this.scene.fog = this.fog;
+    this.scene.add(this.root);
+    this.root.add(this.fill);
+
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    const cam = this.sun.shadow.camera;
+    cam.left = cam.bottom = -62;
+    cam.right = cam.top = 62;
+    cam.near = 10;
+    cam.far = 300;
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.06;
+    this.root.add(this.sun, this.sun.target);
+
+    this.sky = new Mesh(
+      new SphereGeometry(1000, 24, 12),
+      new ShaderMaterial({
+        side: BackSide,
+        depthWrite: false,
+        uniforms: {
+          low: { value: new Color() },
+          high: { value: new Color() },
+          sunColor: { value: new Color() },
+          sunDir: { value: this.sunDir },
+          cloudColor: { value: new Color() },
+          cover: { value: 0 },
+          stars: { value: 0 },
+          time: { value: 0 },
+          hazeSun: { value: new Color() },
+          mountain: { value: new Color() },
+          peaks: { value: 0 },
+          mist: { value: 0 },
+          slide: { value: new Vector3() },
+        },
+        vertexShader: 'varying vec3 dir; void main() { dir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: SKY,
+      }),
+    );
+    this.sky.renderOrder = -1;
+    this.sky.frustumCulled = false;
+    this.root.add(this.sky, this.clouds.mesh);
+  }
+
+  /** Shadow sharpness and sight distance for a level of detail. */
+  setQuality(quality: Quality, land: number) {
+    this.painter.quality = quality;
+    this.sight = land - 12;
+    const size = quality === 'high' ? 2048 : quality === 'medium' ? 1536 : 1024;
+    const { shadow } = this.sun;
+    if (shadow.mapSize.x !== size) {
+      shadow.mapSize.set(size, size);
+      shadow.map?.dispose();
+      shadow.map = null;
+    }
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality === 'low' ? 1.5 : 2));
+  }
+
+  resize(camera: PerspectiveCamera) {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setSize(w, h);
+    camera.aspect = w / Math.max(1, h);
+    camera.updateProjectionMatrix();
+  }
+
+  apply(mood: Mood, time: number, dt: number, wind: number, around: Vector3) {
+    this.mood = mood;
+    air.uTime.value = time;
+    air.uWind.value = wind;
+    air.uSunDir.value.copy(mood.sunDir);
+    air.uHazeSun.value.copy(mood.hazeSun);
+    air.uValley.value.set(-4, mood.valley);
+    air.uShade.value = mood.shade;
+    air.uThrough.value.copy(mood.through);
+    air.uSkyLow.value.copy(mood.low);
+    air.uSkyHigh.value.copy(mood.high);
+    air.uGlint.value.copy(mood.sun).multiplyScalar(mood.sunPower * 0.4);
+    this.drift.x += dt * (3 + wind * 9);
+    this.drift.z += dt * (1 + wind * 3);
+    this.clouds.update(dt, around, mood.cloud, wind, mood.cloudColor);
+    this.fog.color.copy(mood.low);
+    this.fog.far = Math.min(mood.fogFar, this.sight);
+    this.fog.near = mood.fogNear * (this.fog.far / mood.fogFar);
+    this.fill.color.copy(mood.skyFill);
+    this.fill.groundColor.copy(mood.groundFill);
+    this.fill.intensity = mood.fill;
+    this.sun.color.copy(mood.sun);
+    this.sun.intensity = mood.sunPower;
+    this.sunDir.copy(mood.sunDir);
+    const u = this.sky.material.uniforms;
+    u.low.value.copy(mood.low);
+    u.high.value.copy(mood.high);
+    u.sunColor.value.copy(mood.sun);
+    u.cloudColor.value.copy(mood.cloudColor);
+    u.cover.value = mood.cloud;
+    u.stars.value = mood.stars;
+    u.time.value = time;
+    u.hazeSun.value.copy(mood.hazeSun);
+    u.mountain.value.copy(mood.mountain);
+    u.peaks.value = mood.peaks;
+    u.mist.value = Math.min(1, Math.max(0, (600 - mood.fogFar) / 330));
+    // Nearer ranges slide faster as the road wanders sideways.
+    u.slide.value.set(around.x / 90000, around.x / 45000, around.x / 22000);
+  }
+
+  /** focus = where shadows are needed most, a little ahead of the car. */
+  render(camera: PerspectiveCamera, focus: Vector3) {
+    // Whole steps only: a constantly sliding origin would make shadow edges swim.
+    this.root.position.set(-Math.round(focus.x / 512) * 512, 0, -Math.round(focus.z / 512) * 512);
+    const snap = 124 / 2048 / Math.max(this.sunDir.y, 0.2);
+    const tx = Math.round(focus.x / snap) * snap;
+    const tz = Math.round(focus.z / snap) * snap;
+    this.sun.target.position.set(tx, focus.y, tz);
+    this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunDir, 140);
+    this.sky.position.copy(camera.position);
+    // The cloud shadow pattern repeats every 5120 m, so the shifted origin can be folded into it.
+    const { x, z } = this.root.position;
+    air.uDrift.value.set((((-x - this.drift.x) % 5120) + 5120) % 5120, (((-z - this.drift.z) % 5120) + 5120) % 5120);
+    this.painter.render(this.renderer, this.scene, camera, this.mood);
+  }
+}

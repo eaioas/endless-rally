@@ -1,0 +1,116 @@
+import { createNoise2D } from 'simplex-noise';
+import { hashInts, lerp, mulberry32, smoothstep } from '../core/rng';
+import { Land } from './land';
+import { ROAD_STEP, Road, type RoadHit } from './road';
+
+/** How far from the centreline the ground is shaped by the road. */
+export const ROAD_REACH = 62;
+const SCAN = 4;
+
+export interface GroundSample extends RoadHit {
+  y: number;
+  halfWidth: number;
+  /** Height of the water surface, or -Infinity on dry land. */
+  water: number;
+}
+
+export const newSample = (): GroundSample => ({ y: 0, d: 0, u: 0, s: 0, halfWidth: 0, water: -Infinity });
+
+/**
+ * Ground height for both physics and graphics: hills from noise, cut and filled around the road.
+ */
+export class Terrain {
+  readonly road: Road;
+  readonly land: Land;
+  private readonly wet = { level: -Infinity };
+  readonly noise: (x: number, y: number) => number;
+  readonly noise2: (x: number, y: number) => number;
+  private readonly tmp: GroundSample = newSample();
+
+  constructor(readonly seed: number) {
+    this.noise = createNoise2D(mulberry32(hashInts(seed, 7)));
+    this.noise2 = createNoise2D(mulberry32(hashInts(seed, 8)));
+    this.road = new Road(seed, (x, z) => this.hills(x, z));
+    this.land = new Land(seed, this.road);
+  }
+
+  hills(x: number, z: number): number {
+    return (
+      26 * this.noise(x / 620, z / 620) +
+      8 * this.noise2(x / 210, z / 210) +
+      2.2 * this.noise(x / 74 + 31, z / 74)
+    );
+  }
+
+  height(x: number, z: number): number {
+    return this.sample(x, z, this.tmp).y;
+  }
+
+  sample(x: number, z: number, out: GroundSample): GroundSample {
+    this.dry(x, z, out);
+    const s = out.d < ROAD_REACH ? out.s : this.road.indexAtZ(z) * ROAD_STEP;
+    out.y = this.land.shape(x, z, out.y, s, out.d, out.halfWidth, this.wet);
+    out.water = this.wet.level;
+    return out;
+  }
+
+  /** Ground before lakes and streams are dug into it. */
+  private dry(x: number, z: number, out: GroundSample): GroundSample {
+    const road = this.road;
+    road.ensureZ(z + ROAD_REACH + 40);
+    const wild = this.hills(x, z) + 0.5 * this.noise2(x / 17, z / 17);
+    out.y = wild;
+    out.d = Infinity;
+    out.u = Infinity;
+    out.s = 0;
+    out.halfWidth = 3.5;
+
+    // Scan nearby points coarsely: find the closest, and a smooth average height of all of them.
+    const from = road.indexAtZ(z - ROAD_REACH);
+    const to = Math.min(road.x.length - 1, road.indexAtZ(z + ROAD_REACH) + 1);
+    let best = Infinity;
+    let bestIndex = -1;
+    let sum = 0;
+    let weights = 0;
+    for (let i = from - (from % SCAN); i <= to; i += SCAN) {
+      const dx = road.x[i] - x;
+      const dz = road.z[i] - z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < best) {
+        best = d2;
+        bestIndex = i;
+      }
+      const near = 1 / (d2 + 80);
+      const w = near * near * near;
+      sum += road.y[i] * w;
+      weights += w;
+    }
+    if (bestIndex < 0) return out;
+    if (best > (ROAD_REACH + 8) ** 2) {
+      out.d = Math.sqrt(best);
+      return out;
+    }
+
+    road.project(x, z, bestIndex, out);
+    if (out.d >= ROAD_REACH) return out;
+    const i = Math.min(Math.floor(out.s / ROAD_STEP), road.x.length - 2);
+    const t = out.s / ROAD_STEP - i;
+    const hw = lerp(road.halfWidth[i], road.halfWidth[i + 1], t);
+    out.halfWidth = hw;
+
+    let y = sum / weights;
+    if (out.d < 16) {
+      const k = lerp(road.curvature[i], road.curvature[i + 1], t);
+      // Corners are banked a little towards the inside.
+      const bank = Math.max(-0.06, Math.min(0.06, k * 1.6));
+      const surface = lerp(road.y[i], road.y[i + 1], t) - bank * out.u * smoothstep(16, hw + 1, out.d);
+      y = lerp(surface, y, smoothstep(9, 16, out.d));
+    }
+    // A shallow ditch marks the edge of the road.
+    const edge = out.d - hw;
+    if (edge > 0.3 && edge < 4) y -= 0.26 * smoothstep(0.3, 1.6, edge) * smoothstep(4, 2, edge);
+
+    out.y = lerp(y, wild, smoothstep(hw + 2.5, ROAD_REACH, out.d));
+    return out;
+  }
+}

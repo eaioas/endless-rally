@@ -1,0 +1,243 @@
+import { clamp, hashInts, lerp, mulberry32, smoothstep } from '../core/rng';
+import { ROAD_STEP, type Road } from './road';
+
+export interface Lake {
+  x: number;
+  z: number;
+  radius: number;
+  level: number;
+  phase: number;
+}
+
+/** A stream crossing the road. */
+export interface Ford {
+  s: number;
+  x: number;
+  z: number;
+  /** Direction of the stream; the water comes from the positive end. */
+  dx: number;
+  dz: number;
+  level: number;
+  phase: number;
+}
+
+export type Plot = 'wild' | 'meadow' | 'wheat' | 'sunflower' | 'pasture' | 'hay' | 'village';
+
+const LAKE_BLOCK = 900;
+const FORD_BLOCK = 1300;
+export const PLOT_LENGTH = 128;
+/** Plots start this far from the edge of the road and end there. */
+export const PLOT_FROM = 5;
+export const PLOT_TO = 50;
+export const STREAM_HALF = 4.2;
+export const STREAM_REACH = 170;
+
+/** Distance from the lake's centre as a share of its wavy shoreline: 1 = the water's edge. */
+export function lakeShare(l: Lake, x: number, z: number): number {
+  const dx = x - l.x;
+  const dz = z - l.z;
+  return Math.hypot(dx, dz) / shoreRadius(l, Math.atan2(dx, dz));
+}
+
+export function shoreRadius(l: Lake, a: number): number {
+  const p = l.phase;
+  return l.radius * (1 + 0.16 * Math.sin(2 * a + p) + 0.09 * Math.sin(3 * a + p * 2.3) + 0.05 * Math.sin(5 * a + p * 4.1));
+}
+
+/** Sideways wander of a stream; straight where it meets the road. */
+export const streamBend = (f: Ford, t: number) => 9 * Math.sin(t / 34 + f.phase) * smoothstep(12, 60, Math.abs(t));
+export const streamLevel = (f: Ford, t: number) => f.level + t * 0.016;
+
+/** Lakes, streams and fields. They follow from the finished road and never change its shape. */
+export class Land {
+  private readonly lakes = new Map<number, Lake | null>();
+  private readonly fords = new Map<number, Ford | null>();
+  private readonly plots = new Map<number, Plot>();
+
+  constructor(
+    private readonly seed: number,
+    private readonly road: Road,
+  ) {}
+
+  lakeIn(block: number): Lake | null {
+    if (block < 0) return null;
+    let lake = this.lakes.get(block);
+    if (lake === undefined) this.lakes.set(block, (lake = this.findLake(block)));
+    return lake;
+  }
+
+  fordIn(block: number): Ford | null {
+    if (block < 0) return null;
+    let ford = this.fords.get(block);
+    if (ford === undefined) this.fords.set(block, (ford = this.findFord(block)));
+    return ford;
+  }
+
+  *lakesNear(s: number, reach = LAKE_BLOCK): Generator<Lake> {
+    for (let b = Math.floor((s - reach) / LAKE_BLOCK); b <= Math.floor((s + reach) / LAKE_BLOCK); b++) {
+      const l = this.lakeIn(b);
+      if (l) yield l;
+    }
+  }
+
+  *fordsNear(s: number, reach = 400): Generator<Ford> {
+    for (let b = Math.floor((s - reach) / FORD_BLOCK); b <= Math.floor((s + reach) / FORD_BLOCK); b++) {
+      const f = this.fordIn(b);
+      if (f) yield f;
+    }
+  }
+
+  private findLake(block: number): Lake | null {
+    const rng = mulberry32(hashInts(this.seed, 601, block));
+    if (rng() > 0.62) return null;
+    const { road } = this;
+    const s = Math.max(260, (block + rng()) * LAKE_BLOCK);
+    const radius = lerp(26, 62, rng());
+    const first = rng() < 0.5 ? 1 : -1;
+    const gap = radius * 1.32 + 17 + rng() * 22;
+    const phase = rng() * 6.28;
+    road.ensureLength(s + 700);
+    const h = road.at(road.heading, s);
+    for (const side of [first, -first]) {
+      const x = road.at(road.x, s) + Math.cos(h) * gap * side;
+      const z = road.at(road.z, s) - Math.sin(h) * gap * side;
+      let clear = Infinity;
+      let level = Infinity;
+      const i = Math.round(s / ROAD_STEP);
+      for (let k = Math.max(0, i - 200); k < i + 200; k++) {
+        const d = Math.hypot(road.x[k] - x, road.z[k] - z);
+        clear = Math.min(clear, d);
+        if (d < radius + 60) level = Math.min(level, road.y[k]);
+      }
+      // Two lakes at different heights must not run into each other.
+      const last = this.lakeIn(block - 1);
+      const apart = last ? Math.hypot(last.x - x, last.z - z) : Infinity;
+      if (clear > radius * 1.32 + 12 && apart > (radius + (last?.radius ?? 0)) * 1.6) return { x, z, radius, level: level - 1.5, phase };
+    }
+    return null;
+  }
+
+  private findFord(block: number): Ford | null {
+    const rng = mulberry32(hashInts(this.seed, 602, block));
+    if (rng() > 0.92) return null;
+    const { road } = this;
+    const phase = rng() * 6.28;
+    const skew = (rng() - 0.5) * 0.5;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const s = Math.round(Math.max(420, (block + rng()) * FORD_BLOCK) / ROAD_STEP) * ROAD_STEP;
+      road.ensureLength(s + 400);
+      const i = s / ROAD_STEP;
+      let calm = true;
+      for (let k = i - 14; k <= i + 14 && calm; k++) {
+        const level = Math.abs(k - i) > 5 || Math.abs(road.y[k + 1] - road.y[k]) / ROAD_STEP < 0.035;
+        calm = level && Math.abs(road.curvature[k]) < 1 / 130;
+      }
+      if (!calm || road.jumps.some((j) => Math.abs(j.s - s) < 80)) continue;
+      const a = road.heading[i] + Math.PI / 2 + skew;
+      const up = rng() < 0.5 ? 1 : -1;
+      if (this.meetsLake(s, road.x[i], road.z[i], Math.sin(a), Math.cos(a))) continue;
+      return { s, x: road.x[i], z: road.z[i], dx: Math.sin(a) * up, dz: Math.cos(a) * up, level: road.y[i] - 0.08, phase };
+    }
+    return null;
+  }
+
+  /** Would a stream through this point cut into a lake? */
+  private meetsLake(s: number, x: number, z: number, dx: number, dz: number): boolean {
+    for (const l of this.lakesNear(s, 700)) {
+      const px = l.x - x;
+      const pz = l.z - z;
+      const t = clamp(px * dx + pz * dz, -STREAM_REACH, STREAM_REACH);
+      if (Math.hypot(px - dx * t, pz - dz * t) < l.radius * 1.5 + 45) return true;
+    }
+    return false;
+  }
+
+  /** What grows on one side of a stretch of road. side: 1 = left, -1 = right. */
+  plot(index: number, side: number): Plot {
+    const key = index * 2 + (side > 0 ? 1 : 0);
+    let plot = this.plots.get(key);
+    if (!plot) this.plots.set(key, (plot = this.choosePlot(index, side)));
+    return plot;
+  }
+
+  /** The plot under a point given by its position relative to the road. */
+  plotAt(g: { s: number; u: number; d: number; halfWidth: number }): Plot {
+    const gap = g.d - g.halfWidth;
+    if (!(gap > PLOT_FROM && gap < PLOT_TO)) return 'wild';
+    return this.plot(Math.floor(g.s / PLOT_LENGTH), g.u > 0 ? 1 : -1);
+  }
+
+  private choosePlot(index: number, side: number): Plot {
+    if (index < 2) return 'wild';
+    // Villages span two stretches and both sides of the road.
+    const twin = mulberry32(hashInts(this.seed, 603, index >> 1))();
+    const s = (index + 0.5) * PLOT_LENGTH;
+    for (const f of this.fordsNear(s)) if (Math.abs(f.s - s) < PLOT_LENGTH / 2 + 30) return 'wild';
+    if (twin < 0.085) return this.lakeBeside(s, side) ? 'meadow' : 'village';
+    const roll = mulberry32(hashInts(this.seed, 604, index, side))();
+    const kind: Plot =
+      roll < 0.46 ? 'wild' : roll < 0.63 ? 'meadow' : roll < 0.75 ? 'wheat' : roll < 0.82 ? 'sunflower' : roll < 0.92 ? 'pasture' : 'hay';
+    return kind !== 'wild' && kind !== 'meadow' && this.lakeBeside(s, side) ? 'meadow' : kind;
+  }
+
+  private lakeBeside(s: number, side: number): boolean {
+    const { road } = this;
+    const h = road.at(road.heading, s);
+    for (const l of this.lakesNear(s, 300)) {
+      const dx = l.x - road.at(road.x, s);
+      const dz = l.z - road.at(road.z, s);
+      const ahead = dx * Math.sin(h) + dz * Math.cos(h);
+      const left = dx * Math.cos(h) - dz * Math.sin(h);
+      if (Math.sign(left) === side && Math.abs(ahead) < PLOT_LENGTH / 2 + l.radius * 1.4) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Digs lakes and streams into finished ground. Returns the new height; `water.level` receives the
+   * height of the water surface here, or -Infinity on dry land.
+   */
+  shape(x: number, z: number, y: number, s: number, d: number, halfWidth: number, water: { level: number }): number {
+    water.level = -Infinity;
+    for (const l of this.lakesNear(s, 260)) {
+      const reach = l.radius * 3.4;
+      if (Math.abs(x - l.x) > reach || Math.abs(z - l.z) > reach) continue;
+      const q = lakeShare(l, x, z);
+      if (q > 2.6) continue;
+      let ground: number;
+      if (q < 1) {
+        ground = l.level - 0.05 - 2.6 * Math.pow(1 - q * q, 0.7);
+        water.level = l.level;
+      } else {
+        const bank = lerp(l.level, Math.max(y, l.level + 0.7), smoothstep(1, 1.6, q));
+        ground = lerp(bank, y, smoothstep(1.6, 2.6, q));
+      }
+      y = lerp(y, ground, smoothstep(halfWidth + 3, halfWidth + 13, d));
+    }
+    for (const f of this.fordsNear(s)) {
+      const px = x - f.x;
+      const pz = z - f.z;
+      const t = px * f.dx + pz * f.dz;
+      if (Math.abs(t) > STREAM_REACH) continue;
+      const across = Math.abs(px * f.dz - pz * f.dx - streamBend(f, t));
+      if (across > 60) continue;
+      const fade = smoothstep(STREAM_REACH, STREAM_REACH - 45, Math.abs(t));
+      const half = STREAM_HALF * (0.35 + 0.65 * fade);
+      const level = streamLevel(f, t);
+      const wide = 9 + clamp(Math.abs(y - level) * 1.7, 0, 38);
+      const bed = level - 0.5 * smoothstep(half, half * 0.4, across);
+      const valley = lerp(bed, y, smoothstep(half, half + wide, across));
+      // On the road itself only a shallow dip remains, easy to drive through.
+      const dip = y - 0.36 * smoothstep(half + 3.5, half * 0.5, across);
+      const wild = smoothstep(halfWidth + 0.8, halfWidth + 7, d);
+      if (across < half + 0.6 && fade > 0.02) {
+        // On the road the water follows its slope and thins out to nothing at the banks,
+        // so in winter the ice has no step for the car to hit.
+        const film = y - 0.08 - 0.32 * smoothstep(half - 1.4, half + 0.6, across);
+        water.level = lerp(film, level, wild);
+      }
+      y = lerp(dip, lerp(y, valley, fade), wild);
+    }
+    return y;
+  }
+}

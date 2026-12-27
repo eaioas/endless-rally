@@ -1,0 +1,50 @@
+import { lerp } from '../core/rng';
+
+export interface Surface {
+  /** Peak friction coefficient. */
+  mu: number;
+  /** Slip (as a tangent) where sideways grip peaks: loose ground peaks later. */
+  peakLat: number;
+  /** Wheel slip ratio where forward grip peaks. */
+  peakLong: number;
+  /** Share of the grip left when fully sliding. */
+  slide: number;
+  /** Rolling resistance coefficient. */
+  drag: number;
+  /** Height of small bumps, metres. */
+  rough: number;
+}
+
+export type SurfaceName = 'gravel' | 'dirt' | 'mud' | 'grass' | 'snow' | 'ice' | 'deepSnow' | 'ford';
+
+export const SURFACES: Record<SurfaceName, Surface> = {
+  gravel: { mu: 1.04, peakLat: 0.19, peakLong: 0.16, slide: 0.9, drag: 0.018, rough: 0.016 },
+  dirt: { mu: 1.12, peakLat: 0.17, peakLong: 0.14, slide: 0.88, drag: 0.015, rough: 0.009 },
+  mud: { mu: 0.76, peakLat: 0.26, peakLong: 0.24, slide: 0.9, drag: 0.075, rough: 0.024 },
+  grass: { mu: 0.8, peakLat: 0.21, peakLong: 0.18, slide: 0.88, drag: 0.038, rough: 0.034 },
+  snow: { mu: 0.62, peakLat: 0.23, peakLong: 0.2, slide: 0.9, drag: 0.032, rough: 0.012 },
+  deepSnow: { mu: 0.58, peakLat: 0.26, peakLong: 0.24, slide: 0.92, drag: 0.085, rough: 0.026 },
+  ford: { mu: 0.78, peakLat: 0.23, peakLong: 0.2, slide: 0.88, drag: 0.09, rough: 0.03 },
+  ice: { mu: 0.32, peakLat: 0.13, peakLong: 0.1, slide: 0.78, drag: 0.008, rough: 0.003 },
+};
+
+export const SURFACE_LABELS: Record<SurfaceName, string> = {
+  gravel: 'Гравий',
+  dirt: 'Сухая земля',
+  mud: 'Грязь',
+  grass: 'Трава',
+  snow: 'Снег',
+  ice: 'Лёд',
+  deepSnow: 'Глубокий снег',
+  ford: 'Брод',
+};
+
+export function mixSurface(a: Surface, b: Surface, t: number, out: Surface): Surface {
+  out.mu = lerp(a.mu, b.mu, t);
+  out.peakLat = lerp(a.peakLat, b.peakLat, t);
+  out.peakLong = lerp(a.peakLong, b.peakLong, t);
+  out.slide = lerp(a.slide, b.slide, t);
+  out.drag = lerp(a.drag, b.drag, t);
+  out.rough = lerp(a.rough, b.rough, t);
+  return out;
+}

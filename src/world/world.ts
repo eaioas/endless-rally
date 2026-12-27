@@ -1,0 +1,193 @@
+import type { Vector3 } from 'three';
+import { lerp, smoothstep } from '../core/rng';
+import type { Ground, Obstacle } from '../physics/car';
+import { SURFACES, mixSurface, type Surface, type SurfaceName } from '../physics/surfaces';
+import { Climate, groundSnow, roadState, type ClimateOptions, type RoadState } from './climate';
+import { STRETCH, TILE, roadsideProps, scatterTile, tileKey, type Prop } from './props';
+import { ROAD_STEP } from './road';
+import { Terrain, newSample, type GroundSample } from './terrain';
+
+/** The driveable world: the terrain plus everything standing on it. Works without graphics. */
+export class World implements Ground {
+  readonly terrain: Terrain;
+  readonly climate: Climate;
+  /** Forces one surface everywhere, for testing the handling. */
+  surfaceOverride: SurfaceName | null = null;
+
+  private readonly tiles = new Map<string, { ix: number; iz: number; props: Prop[] }>();
+  private readonly stretches = new Map<number, Prop[]>();
+  private readonly hit: GroundSample = newSample();
+  private readonly spot: GroundSample = newSample();
+  private readonly road1: Surface = { ...SURFACES.gravel };
+  private readonly wild: Surface = { ...SURFACES.grass };
+  /** Things placed by a game mode, such as the posts of the finish arch. */
+  readonly extras: Obstacle[] = [];
+  private nearby: Obstacle[] = [];
+  private nearX = Infinity;
+  private nearZ = Infinity;
+
+  private readonly state: RoadState = { dirt: 0, mud: 0, wet: 0, snow: 0, ice: 0, leaves: 0 };
+
+  constructor(
+    readonly seed: number,
+    climate?: ClimateOptions,
+    /** A timed rally: more spectators along the road. */
+    readonly rally = false,
+  ) {
+    this.terrain = new Terrain(seed);
+    this.climate = new Climate(seed, climate);
+  }
+
+  height(x: number, z: number): number {
+    const g = this.terrain.sample(x, z, this.spot);
+    // Ice carries the car across frozen lakes and streams.
+    return g.water > g.y && this.frozen(z) ? g.water : g.y;
+  }
+
+  /** Water is ice in the heart of winter. */
+  frozen(z: number): boolean {
+    return this.climate.winter(this.routeAt(z)) > 0.6;
+  }
+
+  water(x: number, z: number): number {
+    const g = this.terrain.sample(x, z, this.spot);
+    return g.water > -Infinity && !this.frozen(z) ? g.water : -Infinity;
+  }
+
+  normal(x: number, z: number, out: Vector3): Vector3 {
+    const e = 0.25;
+    const dx = this.height(x + e, z) - this.height(x - e, z);
+    const dz = this.height(x, z + e) - this.height(x, z - e);
+    return out.set(-dx, 2 * e, -dz).normalize();
+  }
+
+  bump(x: number, z: number): number {
+    return 0.6 * this.terrain.noise(x * 0.9, z * 0.9) + 0.4 * this.terrain.noise2(x * 2.3, z * 2.3);
+  }
+
+  /** Distance along the road judged by Z alone: continuous everywhere, good enough for seasons. */
+  routeAt(z: number): number {
+    const road = this.terrain.road;
+    road.ensureZ(z + 4);
+    const i = Math.min(road.indexAtZ(z), road.x.length - 2);
+    const span = road.z[i + 1] - road.z[i];
+    return (i + Math.max(0, Math.min(1, (z - road.z[i]) / span))) * ROAD_STEP;
+  }
+
+  roadState(s: number, out: RoadState): RoadState {
+    return roadState(this.climate, this.terrain.noise, this.terrain.noise2, s, out);
+  }
+
+  snowAt(x: number, z: number): number {
+    return groundSnow(this.climate.winter(this.routeAt(z)), this.terrain.noise2, x, z);
+  }
+
+  surface(x: number, z: number, out: Surface): Surface {
+    if (this.surfaceOverride) return Object.assign(out, SURFACES[this.surfaceOverride]);
+    const g = this.terrain.sample(x, z, this.hit);
+    const edge = g.d - g.halfWidth;
+    if (g.water > g.y) return Object.assign(out, this.frozen(z) ? SURFACES.ice : SURFACES.ford);
+    if (edge > 0.6) return this.offRoad(x, z, out);
+    const st = this.roadState(g.s, this.state);
+    const r = this.road1;
+    mixSurface(SURFACES.gravel, SURFACES.dirt, st.dirt, r);
+    r.mu *= (1 - 0.1 * st.wet) * (1 - 0.06 * st.leaves);
+    mixSurface(r, SURFACES.mud, st.mud, r);
+    mixSurface(r, SURFACES.snow, st.snow, r);
+    mixSurface(r, SURFACES.ice, st.ice, r);
+    if (edge < -0.3) return Object.assign(out, r);
+    return mixSurface(r, this.offRoad(x, z, this.wild), smoothstep(-0.3, 0.6, edge), out);
+  }
+
+  private offRoad(x: number, z: number, out: Surface): Surface {
+    return mixSurface(SURFACES.grass, SURFACES.deepSnow, this.snowAt(x, z), out);
+  }
+
+  /** Friction on the centreline ahead: lets the autopilot and the par times respect ice and mud. */
+  gripAhead(s: number): number {
+    if (this.surfaceOverride) return SURFACES[this.surfaceOverride].mu;
+    const st = this.roadState(s, this.state);
+    let mu = lerp(SURFACES.gravel.mu, SURFACES.dirt.mu, st.dirt) * (1 - 0.1 * st.wet) * (1 - 0.06 * st.leaves);
+    mu = lerp(mu, SURFACES.mud.mu, st.mud);
+    mu = lerp(mu, SURFACES.snow.mu, st.snow);
+    return lerp(mu, SURFACES.ice.mu, st.ice);
+  }
+
+  /** Name for the display only. */
+  surfaceName(x: number, z: number): SurfaceName {
+    if (this.surfaceOverride) return this.surfaceOverride;
+    const g = this.terrain.sample(x, z, this.hit);
+    if (g.water > g.y) return this.frozen(z) ? 'ice' : 'ford';
+    if (g.d > g.halfWidth) return this.snowAt(x, z) > 0.5 ? 'deepSnow' : 'grass';
+    const st = this.roadState(g.s, this.state);
+    if (st.ice > 0.4) return 'ice';
+    if (st.snow > 0.5) return 'snow';
+    if (st.mud > 0.45) return 'mud';
+    return st.dirt > 0.5 ? 'dirt' : 'gravel';
+  }
+
+  /** Where on the road is this point? d is Infinity when the road is far away. */
+  locate(x: number, z: number, out: GroundSample): GroundSample {
+    return this.terrain.sample(x, z, out);
+  }
+
+  /** Distance along the road, even when the car has wandered far off it. */
+  progress(x: number, z: number): number {
+    const g = this.terrain.sample(x, z, this.hit);
+    if (g.d < 60) return g.s;
+    return this.terrain.road.indexAtZ(z) * ROAD_STEP;
+  }
+
+  tileProps(ix: number, iz: number): Prop[] {
+    const key = tileKey(ix, iz);
+    let tile = this.tiles.get(key);
+    if (!tile) {
+      tile = { ix, iz, props: scatterTile(this.terrain, ix, iz) };
+      this.tiles.set(key, tile);
+    }
+    return tile.props;
+  }
+
+  stretchProps(index: number): Prop[] {
+    let props = this.stretches.get(index);
+    if (!props) {
+      props = roadsideProps(this.terrain, index, this.rally);
+      this.stretches.set(index, props);
+    }
+    return props;
+  }
+
+  /** Solid things close to a point. Refreshed every few metres of travel. */
+  obstacles(x: number, z: number): readonly Obstacle[] {
+    if (Math.abs(x - this.nearX) > 6 || Math.abs(z - this.nearZ) > 6) {
+      this.nearX = x;
+      this.nearZ = z;
+      this.nearby = [];
+      const R = 17;
+      const take = (p: Obstacle) => {
+        if (Math.abs(p.x - x) < R && Math.abs(p.z - z) < R) this.nearby.push(p);
+      };
+      for (let iz = Math.floor((z - R) / TILE); iz <= Math.floor((z + R) / TILE); iz++)
+        for (let ix = Math.floor((x - R) / TILE); ix <= Math.floor((x + R) / TILE); ix++)
+          this.tileProps(ix, iz).forEach(take);
+      this.extras.forEach(take);
+      const road = this.terrain.road;
+      const from = Math.floor(road.indexAtZ(z - R) / STRETCH);
+      const to = Math.floor((road.indexAtZ(z + R) + 1) / STRETCH);
+      for (let k = from; k <= to; k++) this.stretchProps(k).forEach(take);
+    }
+    return this.nearby;
+  }
+
+  /** Forgets props that are far behind, so an endless drive does not eat memory. */
+  prune(x: number, z: number, keep: number) {
+    for (const [key, t] of this.tiles) {
+      if (Math.abs((t.ix + 0.5) * TILE - x) > keep || Math.abs((t.iz + 0.5) * TILE - z) > keep) this.tiles.delete(key);
+    }
+    const road = this.terrain.road;
+    for (const k of this.stretches.keys()) {
+      const i = Math.min(k * STRETCH, road.x.length - 1);
+      if (Math.abs(road.z[i] - z) > keep || Math.abs(road.x[i] - x) > keep * 2) this.stretches.delete(k);
+    }
+  }
+}
