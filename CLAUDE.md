@@ -106,6 +106,8 @@
 
 **Погоду или покрытие**: `world/climate.ts`, `physics/surfaces.ts`, цвета в `render/mood.ts` и `render/groundPaint.ts`.
 
+**Вид дождя**: имя в `RAINS` (`core/save.ts`), числа в `LOOKS` (`render/effects/rain.ts`), подпись в `ui/menu.ts`. Наклон не должен зависеть от скорости машины.
+
 **Файл**: впиши его в карту выше, за этим следит `tests/docs.test.ts`.
 
 ## Правка езды

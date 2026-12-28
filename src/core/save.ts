@@ -6,6 +6,10 @@ import { DEFAULT_LAYOUT, cleanLayout, copyLayout, type Layout, type TouchScheme 
 
 export type TimeOption = 'cycle' | 'day' | 'sunset' | 'night';
 
+/** Looks of the rain; the first one falls until another is chosen. */
+export const RAINS = ['drawn', 'heavy', 'fine', 'splashes'] as const;
+export type RainName = (typeof RAINS)[number];
+
 /** Voices of the co-driver; the first one speaks until another is chosen. */
 export const VOICES = ['commander', 'bass', 'hoarse'] as const;
 export type VoiceName = (typeof VOICES)[number];
@@ -23,6 +27,7 @@ export interface Settings {
   /** The co-driver calls them out, and in whose voice. */
   codriver: boolean;
   voice: VoiceName;
+  rain: RainName;
   car: string;
   quality: Quality | 'auto';
   /** What 'auto' has settled on for this device; empty until it has looked. */
@@ -67,7 +72,7 @@ export interface Stats {
   trains: number;
 }
 
-const DEFAULTS: Settings = { pixels: 540, volume: 0.7, notes: 'road', codriver: true, voice: 'commander', car: 'spark', quality: 'auto', found: '', scheme: 'wheel', layout: DEFAULT_LAYOUT, sensitivity: 0.5, opacity: 0.55, assists: 'normal', drift: 'obedient', relief: 'country', events: true, vibrate: true, livery: 0, season: 'cycle', time: 'cycle', road: '' };
+const DEFAULTS: Settings = { pixels: 540, volume: 0.7, notes: 'road', codriver: true, voice: 'commander', rain: 'drawn', car: 'spark', quality: 'auto', found: '', scheme: 'wheel', layout: DEFAULT_LAYOUT, sensitivity: 0.5, opacity: 0.55, assists: 'normal', drift: 'obedient', relief: 'country', events: true, vibrate: true, livery: 0, season: 'cycle', time: 'cycle', road: '' };
 const NO_STATS: Stats = { distance: 0, longest: 0, topSpeed: 0, jump: 0, slide: 0, radar: 0, leap: 0, parcels: 0, trains: 0 };
 
 function read<T extends object>(key: string, fallback: T): T {
@@ -102,6 +107,7 @@ export function loadSettings(): Settings {
   if (!read('rally.settings.v2', { signs: true }).signs && !read('rally.settings.v2', { notes: '' }).notes) s.notes = 'off';
   if (!['road', 'top', 'off'].includes(s.notes)) s.notes = DEFAULTS.notes;
   if (!VOICES.includes(s.voice)) s.voice = DEFAULTS.voice;
+  if (!RAINS.includes(s.rain)) s.rain = DEFAULTS.rain;
   return s;
 }
 export const freshLayout = () => copyLayout(DEFAULT_LAYOUT);

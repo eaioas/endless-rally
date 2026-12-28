@@ -1,5 +1,6 @@
 import { Color, Group, Vector3, type PerspectiveCamera } from 'three';
 import { clamp, lerp } from '../../core/rng';
+import type { RainName } from '../../core/save';
 import type { Car } from '../../physics/car';
 import type { RoadState, SeasonMix, Weather } from '../../world/climate';
 import { newSample, type GroundSample } from '../../world/terrain';
@@ -34,6 +35,8 @@ export class Effects {
   private readonly tracks = new Tracks();
   private readonly fall = new Precipitation();
   private readonly rain: Rain;
+  /** Until when a sample of the rain falls, whatever the weather: somebody is choosing one in the settings. */
+  private sampleUntil = 0;
   private readonly due = [0, 0, 0, 0];
   private readonly g: GroundSample = newSample();
   private readonly state: RoadState = { dirt: 0, mud: 0, wet: 0, snow: 0, ice: 0, leaves: 0 };
@@ -50,6 +53,12 @@ export class Effects {
   ) {
     this.rain = new Rain(world);
     this.root.add(this.rain.root, this.tracks.mesh, this.hard.mesh, this.hot.mesh, this.puffs.mesh, this.motes.points, this.fall.group);
+  }
+
+  /** Which rain falls from now on. sample = show it for a few seconds even under a clear sky. */
+  setRain(look: RainName, sample = false) {
+    this.rain.look = look;
+    if (sample) this.sampleUntil = performance.now() + 9000;
   }
 
   reset() {
@@ -70,7 +79,8 @@ export class Effects {
       this.soil(dt, car, weather);
     }
     const winter = this.world.climate.winter(this.world.routeAt(position.z));
-    const wet = winter <= 0.5 && weather.dust <= 0.03 ? weather.fall : 0;
+    const sample = performance.now() < this.sampleUntil;
+    const wet = sample ? 1 : winter <= 0.5 && weather.dust <= 0.03 ? weather.fall : 0;
     this.fall.update(dt, camera, weather, winter, light, dot);
     air.uRain.value = wet;
     this.rain.update(dt, camera, position, car, wet, weather.wind, light, dot * 190);

@@ -25,6 +25,8 @@ export interface MenuActions {
   tilt(): Promise<boolean>;
   /** Lets the co-driver say something. */
   tryVoice(): void;
+  /** Lets the chosen rain fall beside the menu for a few seconds. */
+  tryRain(): void;
 }
 
 export interface Result {
@@ -105,6 +107,18 @@ const NOTE_OPTIONS: [Settings['notes'], string][] = [
   ['top', 'Лентой вверху'],
   ['off', 'Выключены'],
 ];
+const RAIN_OPTIONS: [Settings['rain'], string][] = [
+  ['drawn', 'Рисованный'],
+  ['heavy', 'Ливень'],
+  ['fine', 'Мелкий'],
+  ['splashes', 'Только брызги'],
+];
+const RAIN_ABOUT: Record<Settings['rain'], string> = {
+  drawn: 'Крупные голубоватые штрихи по всему экрану.',
+  heavy: 'Густые длинные струи с наклоном.',
+  fine: 'Тонкие частые капли.',
+  splashes: 'Струй нет: дождь виден по брызгам и кругам на лужах.',
+};
 const RELIEF_OPTIONS: [Settings['relief'], string][] = [
   ['smooth', 'Накатанная'],
   ['country', 'Живой просёлок'],
@@ -275,6 +289,11 @@ export class Menu {
       case 'tryVoice':
         this.on.tryVoice();
         return;
+      case 'rain':
+        settings.rain = value as Settings['rain'];
+        this.on.changed();
+        this.on.tryRain();
+        break;
       case 'relief':
         settings.relief = value as Settings['relief'];
         break;
@@ -483,6 +502,8 @@ export class Menu {
       ${this.choice('quality', 'Детализация', QUALITY_OPTIONS, s.quality)}
       ${this.choice('drift', 'Занос', DRIFT_OPTIONS, s.drift)}
       <p class="hint">${DRIFT_ABOUT[s.drift]}</p>
+      ${this.choice('rain', 'Дождь', RAIN_OPTIONS, s.rain)}
+      <p class="hint">${RAIN_ABOUT[s.rain]}</p>
       ${this.choice('relief', 'Дорога', RELIEF_OPTIONS, s.relief)}
       <p class="hint">${RELIEF_ABOUT[s.relief]} Меняется с новой поездкой, в заездах на время всегда «Живой просёлок».</p>
       <fieldset><legend>Громкость</legend><input type="range" name="volume" min="0" max="100" value="${Math.round(s.volume * 100)}" aria-label="Громкость" /></fieldset>

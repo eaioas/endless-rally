@@ -137,6 +137,7 @@ export class Game {
       },
       tilt: () => this.touch.enableTilt(),
       tryVoice: () => this.sound.tryCoDriver(),
+      tryRain: () => this.session.effects.setRain(this.settings.rain, true),
       changed: () => {
         this.applySettings();
         this.passTuning();
@@ -218,6 +219,7 @@ export class Game {
   build(options: SessionOptions): Session {
     if (this.session as Session | undefined) disposeSession(this.session);
     this.session = createSession(options, this.config, this.spec.engine, this.override, this.quality, this.stage.root);
+    this.session.effects.setRain(this.settings.rain);
     this.driven = 0;
     this.counted = 0;
     this.ticks = 0;
@@ -356,6 +358,7 @@ export class Game {
     this.stage.painter.lines = this.settings.pixels;
     this.sound.setVolume(this.settings.volume);
     this.sound.setCoDriver(this.settings.voice, this.settings.codriver);
+    (this.session as Session | undefined)?.effects.setRain(this.settings.rain);
     this.controls.sensitivity = this.settings.sensitivity;
     this.touch.apply();
     const { quality, found } = this.settings;
