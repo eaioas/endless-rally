@@ -12,7 +12,7 @@ import type { PropKind } from '../world/props';
 import { block, merge, paint, taper } from './shapes';
 
 /** How a part gets its colour: as painted, or from the season. */
-export type Role = 'plain' | 'leaf' | 'needle' | 'bush' | 'stone' | 'hay' | 'mushroom' | 'window';
+export type Role = 'plain' | 'leaf' | 'needle' | 'bush' | 'stone' | 'hay' | 'mushroom' | 'window' | 'berry' | 'bloom';
 
 export interface Part {
   kind: PropKind;
@@ -58,6 +58,122 @@ function blob(r: number, x: number, y: number, z: number, squash: number, grey: 
 
 function crown(cy: number, parts: BufferGeometry[]): BufferGeometry {
   return soften(merge(parts), cy, 0.62);
+}
+
+/** Small balls sprinkled over a crown: berries, hips or blossom. */
+function beads(spots: [number, number, number][], r: number): BufferGeometry {
+  return merge(spots.map(([x, y, z]) => paint(new IcosahedronGeometry(r, 0).scale(1, 0.8, 1).translate(x, y, z), 0xffffff)));
+}
+
+/** Later additions to the forest: five trees and four kinds of undergrowth. */
+function newPlants(): Part[] {
+  const skirt = (r: number, h: number, y: number, turn: number, grey: number, sides: number) => {
+    const g = new ConeGeometry(r, h, sides, 1).rotateY(turn);
+    const p = g.attributes.position;
+    // Every other corner hangs lower: airy, feathery branches.
+    for (let i = 0; i < p.count; i++) if (p.getY(i) < 0) p.setY(i, p.getY(i) - 0.22 * Math.cos(Math.atan2(p.getX(i), p.getZ(i)) * sides * 0.5 - turn));
+    return paint(g.translate(0, y, 0), grey);
+  };
+  const larch = 0x8a5f43;
+  const poplar = 0x9aa08c;
+  const willow = 0x6f6048;
+  const rowan = 0x7d6f63;
+  const maple = 0x6a5443;
+  const ring = (n: number, r: number, y: number, turn = 0): [number, number, number][] =>
+    Array.from({ length: n }, (_, i) => [Math.sin(turn + (i / n) * 6.283) * r, y + 0.12 * Math.sin(i * 2.3), Math.cos(turn + (i / n) * 6.283) * r]);
+  const stalks = Array.from({ length: 9 }, (_, i) => {
+    const a = i * 2.4;
+    const r = 0.12 + (i % 4) * 0.13;
+    const h = 0.95 + ((i * 29) % 10) * 0.05;
+    return { x: Math.sin(a) * r, z: Math.cos(a) * r, h };
+  });
+  return [
+    { kind: 'larch', role: 'plain', lod: 'near', geometry: merge([pole(0.24, 0.05, 8.4, larch, 6), ...[2.2, 3.1, 4.2].map((y, i) => branch(1.5 - i * 0.25, y, i * 2.1, 1.35, larch, 0.05))]) },
+    {
+      kind: 'larch',
+      role: 'leaf',
+      lod: 'near',
+      geometry: soften(merge([skirt(1.55, 1.05, 2.5, 0, 0xc6c6c6, 7), skirt(1.4, 1.05, 3.5, 0.5, 0xd2d2d2, 7), skirt(1.18, 1.05, 4.5, 1.1, 0xdedede, 7), skirt(0.95, 1.05, 5.5, 1.7, 0xe8e8e8, 7), skirt(0.7, 1.05, 6.5, 2.2, 0xf4f4f4, 6), skirt(0.42, 1.3, 7.7, 0.3, 0xffffff, 6)]), 4, 0.4),
+    },
+    { kind: 'larch', role: 'plain', lod: 'far', geometry: merge([pole(0.24, 0.08, 7.5, larch, 3)]) },
+    { kind: 'larch', role: 'leaf', lod: 'far', geometry: soften(merge([skirt(1.4, 2.6, 3.3, 0, 0xcfcfcf, 5), skirt(1.0, 2.6, 5.2, 0.6, 0xe6e6e6, 5), skirt(0.55, 2.2, 7.1, 1.2, 0xffffff, 4)]), 4, 0.4) },
+
+    { kind: 'poplar', role: 'plain', lod: 'near', geometry: merge([pole(0.26, 0.1, 4.4, poplar, 6), branch(1.6, 1.8, 0.5, 0.35, poplar, 0.07), branch(1.6, 2.2, 3.1, 0.32, poplar, 0.07)]) },
+    {
+      kind: 'poplar',
+      role: 'leaf',
+      lod: 'near',
+      geometry: crown(5, [blob(0.8, 0.05, 3.1, 0, 1.7, 0xd0d0d0), blob(0.88, -0.1, 5.0, 0.1, 1.75, 0xe2e2e2), blob(0.72, 0.1, 6.9, -0.05, 1.75, 0xf2f2f2), blob(0.42, 0, 8.4, 0, 2.0, 0xffffff)]),
+    },
+    { kind: 'poplar', role: 'plain', lod: 'far', geometry: merge([pole(0.24, 0.14, 2.6, poplar, 3)]) },
+    { kind: 'poplar', role: 'leaf', lod: 'far', geometry: crown(5, [blob(0.98, 0, 5.2, 0, 3.6, 0xe8e8e8, 0)]) },
+
+    { kind: 'willow', role: 'plain', lod: 'near', geometry: merge([pole(0.42, 0.3, 1.9, willow, 7), branch(1.9, 1.6, 0.4, 0.6, willow, 0.16), branch(1.9, 1.7, 2.5, 0.65, willow, 0.15), branch(1.8, 1.7, 4.6, 0.55, willow, 0.15)]) },
+    {
+      kind: 'willow',
+      role: 'leaf',
+      lod: 'near',
+      // A low dome with long strands hanging around it.
+      geometry: crown(3, [
+        blob(1.7, 0, 3.9, 0, 0.62, 0xffffff),
+        ...ring(7, 1.55, 3.0).map(([x, y, z], i) => blob(0.62, x, y - 0.1 * (i % 3), z, 1.75, i % 2 ? 0xd4d4d4 : 0xe6e6e6, 0)),
+        ...ring(5, 2.05, 2.35, 0.4).map(([x, y, z], i) => blob(0.4, x, y - 0.15 * (i % 2), z, 2.3, 0xc4c4c4, 0)),
+      ]),
+    },
+    { kind: 'willow', role: 'plain', lod: 'far', geometry: merge([pole(0.4, 0.3, 1.8, willow, 3)]) },
+    { kind: 'willow', role: 'leaf', lod: 'far', geometry: crown(3, [blob(2.2, 0, 3.1, 0, 0.82, 0xe2e2e2, 0)]) },
+
+    { kind: 'rowan', role: 'plain', lod: 'near', geometry: merge([pole(0.11, 0.06, 2.9, rowan, 5), branch(2.4, 0.2, 0.8, 0.22, rowan, 0.09), branch(2.2, 0.2, 3.7, 0.28, rowan, 0.08)]) },
+    { kind: 'rowan', role: 'leaf', lod: 'near', geometry: crown(3, [blob(0.95, 0, 3.3, 0, 0.95, 0xf0f0f0), blob(0.7, 0.65, 2.6, 0.35, 0.9, 0xd8d8d8), blob(0.68, -0.6, 2.7, -0.3, 0.9, 0xdedede)]) },
+    { kind: 'rowan', role: 'berry', lod: 'near', geometry: beads([...ring(6, 0.98, 2.95), ...ring(5, 1.05, 2.3, 0.5), ...ring(4, 0.72, 3.75, 0.9)], 0.17) },
+    { kind: 'rowan', role: 'plain', lod: 'far', geometry: merge([pole(0.12, 0.08, 2.4, rowan, 3)]) },
+    { kind: 'rowan', role: 'leaf', lod: 'far', geometry: crown(3, [blob(1.25, 0, 3.0, 0, 0.9, 0xe8e8e8, 0)]) },
+
+    { kind: 'maple', role: 'plain', lod: 'near', geometry: merge([pole(0.3, 0.18, 2.8, maple, 6), branch(1.9, 2.2, 0.9, 0.65, maple, 0.11), branch(1.8, 2.4, 3.0, 0.6, maple, 0.1), branch(1.8, 2.5, 5.1, 0.55, maple, 0.1)]) },
+    {
+      kind: 'maple',
+      role: 'leaf',
+      lod: 'near',
+      geometry: crown(4.2, [blob(1.45, 0, 4.6, 0, 1.05, 0xeeeeee), blob(1.0, 1.0, 3.9, 0.4, 0.95, 0xd6d6d6), blob(1.0, -0.95, 3.9, 0.35, 0.95, 0xdcdcdc), blob(0.95, 0, 3.8, -1.0, 0.95, 0xd0d0d0), blob(0.8, 0.15, 5.9, 0, 1.05, 0xffffff)]),
+    },
+    { kind: 'maple', role: 'plain', lod: 'far', geometry: merge([pole(0.3, 0.2, 2.8, maple, 3)]) },
+    { kind: 'maple', role: 'leaf', lod: 'far', geometry: crown(4.2, [blob(1.75, 0, 4.6, 0, 1.08, 0xe8e8e8, 0)]) },
+
+    { kind: 'juniper', role: 'needle', geometry: crown(0.9, [blob(0.42, 0, 0.75, 0, 2.0, 0xe2e2e2, 0), blob(0.3, 0.34, 0.5, 0.12, 1.9, 0xcccccc, 0), blob(0.28, -0.28, 0.55, -0.16, 1.9, 0xf4f4f4, 0)]) },
+    { kind: 'briar', role: 'bush', lod: 'far', geometry: crown(0.45, [blob(0.9, 0, 0.42, 0, 0.74, 0xeaeaea, 0)]) },
+    { kind: 'briar', role: 'bush', lod: 'near', geometry: crown(0.45, [blob(0.72, 0, 0.45, 0, 0.8, 0xe4e4e4), blob(0.5, 0.55, 0.36, 0.2, 0.85, 0xffffff), blob(0.48, -0.5, 0.34, -0.25, 0.85, 0xdadada)]) },
+    { kind: 'briar', role: 'berry', lod: 'near', geometry: beads([...ring(6, 0.66, 0.72), ...ring(5, 0.86, 0.42, 0.6), [0.1, 1.02, 0.1]], 0.1) },
+    {
+      kind: 'log',
+      role: 'plain',
+      geometry: merge([
+        paint(new CylinderGeometry(0.2, 0.3, 4.2, 7).rotateX(Math.PI / 2).translate(0, 0.24, 0), 0x6d5842),
+        paint(new CylinderGeometry(0.27, 0.27, 0.04, 7).rotateX(Math.PI / 2).translate(0, 0.24, -2.11), 0xcfae80),
+        // Moss along the top.
+        paint(new CylinderGeometry(0.21, 0.27, 2.6, 7, 1, false, -0.9, 1.8).rotateX(Math.PI / 2).rotateZ(Math.PI / 2).translate(0, 0.29, -0.2), 0x6f8a3c),
+        branch(0.9, 0.35, 0.8, 0.7, 0x6d5842, 0.07),
+        branch(0.7, 0.3, 3.6, 0.9, 0x6d5842, 0.06),
+      ]),
+    },
+    {
+      kind: 'fireweed',
+      role: 'bloom',
+      lod: 'far',
+      geometry: merge([[0.2, 0.1, 1.15], [-0.22, 0.16, 1.05], [0, -0.26, 1.25]].flatMap(([x, z, h]) => [
+        paint(new ConeGeometry(0.17, h * 0.6, 3).translate(x, h * 0.3, z), 0x5d8a3c),
+        paint(new ConeGeometry(0.16, h * 0.5, 3).translate(x, h * 0.78, z), 0xd2479a),
+      ])),
+    },
+    {
+      kind: 'fireweed',
+      role: 'bloom',
+      lod: 'near',
+      geometry: merge(stalks.flatMap(({ x, z, h }, i) => [
+        paint(new ConeGeometry(0.09, h * 0.62, 4).translate(x, h * 0.31, z), 0x5d8a3c),
+        paint(new ConeGeometry(0.085, h * 0.5, 5).translate(x, h * 0.78, z), i % 3 ? 0xd2479a : 0xe676b8),
+      ])),
+    },
+  ];
 }
 
 function houseParts(): Part[] {
@@ -196,7 +312,8 @@ export function propParts(): Part[] {
       geometry: merge([pole(0.24, 0.05, 5, 0x9a9084, 5), branch(1.6, 2.3, 0.7, 0.9, 0x9a9084), branch(1.3, 3.0, 3.2, 0.8, 0x9a9084), branch(1.1, 3.6, 5, 0.7, 0x9a9084)]),
     },
     { kind: 'rock', role: 'stone', geometry: paint(new DodecahedronGeometry(0.85, 0).scale(1.1, 0.8, 0.95).translate(0, 0.25, 0), 0xffffff) },
-    { kind: 'bush', role: 'bush', geometry: crown(0.3, [blob(0.62, 0, 0.32, 0, 0.8, 0xe0e0e0), blob(0.45, 0.46, 0.28, 0.2, 0.85, 0xffffff), blob(0.4, -0.4, 0.22, -0.2, 0.85, 0xeeeeee)]) },
+    { kind: 'bush', role: 'bush', lod: 'far', geometry: crown(0.3, [blob(0.74, 0.03, 0.3, 0, 0.72, 0xf0f0f0, 0)]) },
+    { kind: 'bush', role: 'bush', lod: 'near', geometry: crown(0.3, [blob(0.62, 0, 0.32, 0, 0.8, 0xe0e0e0), blob(0.45, 0.46, 0.28, 0.2, 0.85, 0xffffff), blob(0.4, -0.4, 0.22, -0.2, 0.85, 0xeeeeee)]) },
     { kind: 'stump', role: 'plain', geometry: merge([paint(new CylinderGeometry(0.3, 0.4, 0.55, 7).translate(0, 0.18, 0), 0x6f5038), paint(new CylinderGeometry(0.27, 0.27, 0.03, 7).translate(0, 0.46, 0), 0xd9b98a)]) },
     {
       kind: 'mushroom',
@@ -241,6 +358,7 @@ export function propParts(): Part[] {
       role: 'plain',
       geometry: merge([pole(0.17, 0.11, 7.4, 0x74604c, 6), box(1.7, 0.13, 0.13, 0, 6.7, 0, 0x74604c), ...[-0.72, 0.72, 0].map((x) => box(0.1, 0.2, 0.1, x, x === 0 ? 7.45 : 6.86, 0, 0xdfe8ea))]),
     },
+    ...newPlants(),
     ...houseParts(),
   ];
   // Every part needs the same attributes, whichever way it was made.

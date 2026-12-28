@@ -1,18 +1,25 @@
 import { BufferAttribute, Color, Group, InstancedBufferAttribute, InstancedBufferGeometry, DoubleSide, Mesh, MeshLambertMaterial, Sphere, Vector3 } from 'three';
-import { clamp, hashInts, lerp, mulberry32 } from '../core/rng';
+import { approach, clamp, hashInts, lerp, mulberry32 } from '../core/rng';
 import type { Quality } from '../core/save';
 import type { SeasonMix } from '../world/climate';
 import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
-import { weave } from './atmosphere';
+import { air, weave } from './atmosphere';
+import type { Job, Task } from './builder';
+import { still } from './roadDetail';
 import { hex } from './color';
 
-const PATCH = 24;
+const PATCH = 32;
+/** How far grass grows and how many tufts are tried in one patch. Further away only some of them stand. */
 const LEVELS: Record<Quality, { reach: number; count: number }> = {
-  high: { reach: 92, count: 700 },
-  medium: { reach: 64, count: 360 },
-  low: { reach: 38, count: 150 },
+  high: { reach: 112, count: 1200 },
+  medium: { reach: 86, count: 600 },
+  low: { reach: 54, count: 230 },
 };
+/** The last tufts of a patch are seen only up to this share of the reach less. */
+const THIN = 0.58;
+/** From the middle of a patch to its corner. */
+const CORNER = PATCH * 0.71;
 
 const FLOWERS = [hex(0xffffff), hex(0xffd23e), hex(0xe86fa8), hex(0x7f78e8), hex(0xf0553d)];
 const WHEAT = hex(0xe8c052);
@@ -67,6 +74,9 @@ const VERTEX_BODY = /* glsl */ `
   float turnS = sin(aTint.w);
   p = vec3(p.x * turnC + p.z * turnS, p.y, p.z * turnC - p.x * turnS) * aPlace.w;
   vec3 spot = (modelMatrix * vec4(aPlace.xyz, 1.0)).xyz;
+  // Grass grows out of the ground at the edge of its reach; the more tufts a patch has, the sooner the last ones end.
+  float rank = float(gl_InstanceID) / uMeadow.y;
+  p *= 1.0 - smoothstep(0.7, 1.0, distance(spot.xz, uCar.xz) / (uMeadow.x * max(0.05, 1.0 - THIN * rank)));
   // Slow waves roll over the meadow, quick shivers ride on top of them.
   float wave = sin(spot.x * 0.07 + spot.z * 0.045 - uTime * (1.1 + uWind));
   float shiver = sin(uTime * 3.4 + spot.x * 0.9 + spot.z * 0.7);
@@ -90,7 +100,7 @@ export class Grass {
     key: 'grass',
     leaf: true,
     upright: true,
-    vertexHead: VERTEX_HEAD,
+    vertexHead: `uniform vec2 uMeadow;\n#define THIN ${THIN.toFixed(3)}\n${VERTEX_HEAD}`,
     vertexBody: VERTEX_BODY,
     fragmentHead: 'varying vec3 vGrass; varying vec3 vHead;',
     // Round heads with a darker heart.
@@ -101,7 +111,11 @@ export class Grass {
         if (r < 0.42) diffuseColor.rgb *= vec3(0.42, 0.24, 0.16);
       }`,
   });
-  private readonly patches = new Map<string, { mesh: Mesh; x: number; z: number }>();
+  /** `tried` = how many tufts were tried when the patch was planted. */
+  private readonly patches = new Map<string, { mesh: Mesh; x: number; z: number; grown: number; tried: number }>();
+  /** What the shader shows now; follows the level of detail smoothly. */
+  private reach = 0;
+  private dense = 0;
   private readonly g = newSample();
   private readonly mix: SeasonMix = { summer: 0, autumn: 0, winter: 0, spring: 0 };
   private readonly tint = new Color();
@@ -120,42 +134,50 @@ export class Grass {
     return n;
   }
 
-  clear() {
-    for (const p of this.patches.values()) p.mesh.geometry.dispose();
-    this.root.clear();
-    this.patches.clear();
+  /** Shows as much of every patch as can be seen from here. A change of detail spreads over a second or two. */
+  update(x: number, z: number, dt: number) {
+    const { reach, count } = LEVELS[this.quality];
+    const first = this.reach === 0;
+    this.reach = first ? reach : approach(this.reach, reach, dt * 26);
+    this.dense = first ? count : approach(this.dense, count, dt * 460);
+    air.uMeadow.value.set(this.reach, this.dense);
+    for (const p of this.patches.values()) {
+      const near = Math.max(0, Math.hypot(p.x - x, p.z - z) - CORNER);
+      const share = clamp((1 - near / this.reach) / THIN, 0, 1);
+      const shown = Math.min(p.grown, Math.ceil(share * this.dense));
+      (p.mesh.geometry as InstancedBufferGeometry).instanceCount = shown;
+      p.mesh.visible = shown > 0;
+    }
   }
 
-  update(x: number, z: number, spent: () => boolean) {
-    const { reach } = LEVELS[this.quality];
+  dropFar(x: number, z: number) {
     for (const [key, p] of this.patches) {
-      if (Math.hypot(p.x - x, p.z - z) > reach + PATCH * 1.2) {
-        p.mesh.geometry.dispose();
-        this.root.remove(p.mesh);
-        this.patches.delete(key);
-      }
+      if (Math.hypot(p.x - x, p.z - z) < Math.max(this.reach, LEVELS[this.quality].reach) + CORNER + 26) continue;
+      p.mesh.geometry.dispose();
+      this.root.remove(p.mesh);
+      this.patches.delete(key);
     }
-    const R = Math.ceil(reach / PATCH);
+  }
+
+  /** Patches to plant: missing ones, and those that are too thin for the present level. */
+  plan(x: number, z: number, jobs: Job[]) {
+    const { reach, count } = LEVELS[this.quality];
+    const edge = reach + CORNER + 12;
+    const R = Math.ceil(edge / PATCH);
     const cx = Math.floor(x / PATCH);
     const cz = Math.floor(z / PATCH);
-    const jobs: { ix: number; iz: number; d: number }[] = [];
     for (let iz = cz - R; iz <= cz + R; iz++) {
       for (let ix = cx - R; ix <= cx + R; ix++) {
         const d = Math.hypot((ix + 0.5) * PATCH - x, (iz + 0.5) * PATCH - z);
-        if (d < reach && !this.patches.has(`${ix},${iz}`)) jobs.push({ ix, iz, d });
+        const old = this.patches.get(`${ix},${iz}`);
+        if (d < edge && (!old || old.tried < count)) jobs.push({ rank: (d - CORNER) / reach + (old ? 1 : 0), start: () => this.plant(ix, iz) });
       }
-    }
-    jobs.sort((a, b) => a.d - b.d);
-    for (const { ix, iz } of jobs) {
-      if (spent()) return;
-      const mesh = this.plant(ix, iz);
-      this.patches.set(`${ix},${iz}`, { mesh, x: (ix + 0.5) * PATCH, z: (iz + 0.5) * PATCH });
-      this.root.add(mesh);
     }
   }
 
-  private plant(ix: number, iz: number): Mesh {
+  private *plant(ix: number, iz: number): Task {
     const { world, g, tint, bloom } = this;
+    const key = `${ix},${iz}`;
     const rng = mulberry32(hashInts(world.seed, 701, ix, iz));
     const max = LEVELS[this.quality].count;
     const place = new Float32Array(max * 4);
@@ -169,6 +191,7 @@ export class Grass {
     let low = Infinity;
     let high = -Infinity;
     for (let i = 0; i < max; i++) {
+      if (i % 16 === 15) yield;
       const x = ox + rng() * PATCH;
       const z = oz + rng() * PATCH;
       const [a, b, c] = [rng(), rng(), rng()];
@@ -238,20 +261,28 @@ export class Grass {
     for (let i = 1; i < up.length; i += 3) up[i] = 1;
     geo.setAttribute('normal', new BufferAttribute(up, 3));
     geo.setAttribute('info', new BufferAttribute(this.shape.info, 4));
-    geo.setAttribute('aPlace', new InstancedBufferAttribute(place.subarray(0, n * 4), 4));
-    geo.setAttribute('aTint', new InstancedBufferAttribute(look.subarray(0, n * 4), 4));
-    geo.setAttribute('aBloom', new InstancedBufferAttribute(head.subarray(0, n * 4), 4));
-    geo.instanceCount = n;
+    geo.setAttribute('aPlace', new InstancedBufferAttribute(place.slice(0, n * 4), 4));
+    geo.setAttribute('aTint', new InstancedBufferAttribute(look.slice(0, n * 4), 4));
+    geo.setAttribute('aBloom', new InstancedBufferAttribute(head.slice(0, n * 4), 4));
+    geo.instanceCount = 0;
     const mid = n ? (low + high) / 2 : 0;
     geo.boundingSphere = new Sphere(new Vector3(PATCH / 2, mid, PATCH / 2), PATCH * 0.75 + (n ? (high - low) / 2 : 0) + 2);
     const mesh = new Mesh(geo, this.material);
     mesh.position.set(ox, 0, oz);
     mesh.receiveShadow = true;
-    return mesh;
+    mesh.visible = false;
+    still(mesh);
+    const old = this.patches.get(key);
+    if (old) {
+      old.mesh.geometry.dispose();
+      this.root.remove(old.mesh);
+    }
+    this.patches.set(key, { mesh, x: ox + PATCH / 2, z: oz + PATCH / 2, grown: n, tried: max });
+    this.root.add(mesh);
   }
 
   dispose() {
-    this.clear();
+    for (const p of this.patches.values()) p.mesh.geometry.dispose();
     this.material.dispose();
     this.root.removeFromParent();
   }

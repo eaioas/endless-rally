@@ -1,5 +1,6 @@
-import type { AssistLevel } from '../physics/assists';
+import type { AssistLevel, DriftStyle } from '../physics/assists';
 import type { Season } from '../world/climate';
+import type { ReliefName } from '../world/relief';
 import { store } from './store';
 import { DEFAULT_LAYOUT, cleanLayout, copyLayout, type Layout, type TouchScheme } from './touch';
 
@@ -26,6 +27,9 @@ export interface Settings {
   /** Visibility of the on-screen buttons, 0..1. */
   opacity: number;
   assists: AssistLevel;
+  drift: DriftStyle;
+  /** How uneven the road is in a free drive; timed stages always use the same one. */
+  relief: ReliefName;
   vibrate: boolean;
   livery: number;
   season: Season | 'cycle';
@@ -47,7 +51,7 @@ export interface Stats {
   jump: number;
 }
 
-const DEFAULTS: Settings = { pixels: 540, volume: 0.7, signs: true, car: 'spark', quality: 'auto', found: '', scheme: 'wheel', layout: DEFAULT_LAYOUT, sensitivity: 0.5, opacity: 0.55, assists: 'normal', vibrate: true, livery: 0, season: 'cycle', time: 'cycle', road: '' };
+const DEFAULTS: Settings = { pixels: 540, volume: 0.7, signs: true, car: 'spark', quality: 'auto', found: '', scheme: 'wheel', layout: DEFAULT_LAYOUT, sensitivity: 0.5, opacity: 0.55, assists: 'normal', drift: 'obedient', relief: 'country', vibrate: true, livery: 0, season: 'cycle', time: 'cycle', road: '' };
 const NO_STATS: Stats = { distance: 0, longest: 0, topSpeed: 0, jump: 0 };
 
 function read<T extends object>(key: string, fallback: T): T {

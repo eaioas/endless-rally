@@ -35,6 +35,8 @@ export class Road {
   readonly heading: number[] = [];
   readonly curvature: number[] = [];
   readonly halfWidth: number[] = [];
+  /** Slope of the hillside across the road, positive = higher on the left. */
+  readonly hillside: number[] = [];
 
   private readonly rng: Rng;
   private segment: Segment = { length: 90, curvature: 0, ramp: 0 };
@@ -132,6 +134,9 @@ export class Road {
     this.z.push(z);
     this.heading.push(heading);
     this.curvature.push(curvature);
+    const [cx, cz] = [Math.cos(heading) * 9, Math.sin(heading) * 9];
+    const slope = (this.hills(x + cx, z - cz) - this.hills(x - cx, z + cz)) / 18;
+    this.hillside.push(lerp(this.hillside[this.hillside.length - 1] ?? slope, slope, 0.12));
     // Wider in the slow corners, gently varying elsewhere.
     this.halfWidth.push(3.5 + 0.45 * Math.sin(s / 170 + this.phase) + 0.9 * smoothstep(0.012, 0.045, Math.abs(curvature)));
   }

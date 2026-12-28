@@ -25,18 +25,31 @@ const SOIL = hex(0x8c6239);
 
 /** Colours of the land by place and season. Every method writes into `out` and returns it. */
 export class GroundPaint {
-  private readonly mix: SeasonMix = { summer: 1, autumn: 0, winter: 0, spring: 0 };
+  private mix: SeasonMix = { summer: 1, autumn: 0, winter: 0, spring: 0 };
+  /** Seasons change over hundreds of metres, so one answer serves a strip of eight. */
+  private readonly strips = new Map<number, SeasonMix>();
   private readonly state: RoadState = { dirt: 0, mud: 0, wet: 0, snow: 0, ice: 0, leaves: 0 };
   private readonly c2 = new Color();
 
   constructor(private readonly world: World) {}
+
+  private season(z: number): SeasonMix {
+    const strip = Math.floor(z / 8);
+    let mix = this.strips.get(strip);
+    if (!mix) {
+      if (this.strips.size > 2000) this.strips.clear();
+      mix = this.world.climate.mix(this.world.routeAt(strip * 8 + 4), { summer: 0, autumn: 0, winter: 0, spring: 0 });
+      this.strips.set(strip, mix);
+    }
+    return mix;
+  }
 
   /** Open land: seasonal grass, bare earth on slopes, patches of snow. */
   wild(x: number, z: number, slope: number, out: Color): Color {
     const t = this.world.terrain;
     const a = clamp(0.35 + t.noise(x / 95, z / 95 + 20) * 0.6, 0, 1);
     const b = clamp(t.noise2(x / 23, z / 23) * 0.5, 0, 1);
-    const mix = this.world.climate.mix(this.world.routeAt(z), this.mix);
+    const mix = (this.mix = this.season(z));
     // Under the snow lies the autumn ground.
     const autumn = mix.autumn + mix.winter;
     out.setRGB(0, 0, 0);

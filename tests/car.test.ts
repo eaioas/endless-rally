@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mulberry32 } from '../src/core/rng';
-import { withAssists, type AssistLevel } from '../src/physics/assists';
+import { withAssists, withDrift, type AssistLevel, type DriftStyle } from '../src/physics/assists';
 import { Car } from '../src/physics/car';
 import type { SurfaceName } from '../src/physics/surfaces';
 import { World } from '../src/world/world';
@@ -98,16 +98,58 @@ describe('повороты и занос', () => {
     expect(peak).toBeLessThan(0.8);
   });
 
-  it('ручник срывает в занос, и его легко поймать', () => {
+  /** Slides to the left after a pull on the handbrake; the angle is positive while the nose points into the corner. */
+  const sliding = (style: DriftStyle = 'obedient') => {
     const car = carOn('gravel');
+    Object.assign(car.config, withDrift(car.config, style));
     run(car, 2, { throttle: 1 });
-    let peak = 0;
-    run(car, 0.6, { steer: 1, handbrake: 1 }, () => {
-      peak = Math.max(peak, Math.abs(car.drift));
+    run(car, 0.6, { steer: 1, handbrake: 1 });
+    run(car, 0.3, { throttle: 1 });
+    return car;
+  };
+  const angle = (car: Car) => -car.drift;
+
+  it('ручник срывает в занос, газ его держит, а сброс газа выпрямляет', () => {
+    const car = sliding();
+    expect(angle(car)).toBeGreaterThan(0.4);
+    run(car, 1, { throttle: 1 });
+    expect(angle(car)).toBeGreaterThan(0.3);
+    const straight = run(car, 3, {}, () => Math.abs(car.drift) < 0.05 && Math.abs(car.spin.y) < 0.1);
+    expect(straight).toBeLessThan(1.2);
+  });
+
+  it('в заносе руль меняет угол и траекторию', () => {
+    const [into, none, out] = [1, 0, -0.5].map((steer) => {
+      const car = sliding();
+      run(car, 0.5, { throttle: 1, steer });
+      return { angle: angle(car), path: Math.atan2(car.velocity.x, car.velocity.z) };
     });
-    expect(peak).toBeGreaterThan(0.2);
-    const caught = run(car, 4, { throttle: 0.5 }, () => Math.abs(car.drift) < 0.05 && Math.abs(car.spin.y) < 0.1);
-    expect(caught).toBeLessThan(1.5);
+    expect(into.angle).toBeGreaterThan(none.angle + 0.1);
+    expect(none.angle).toBeGreaterThan(out.angle + 0.1);
+    expect(into.path).toBeGreaterThan(none.path);
+    expect(none.path).toBeGreaterThan(out.path);
+  });
+
+  it('с рулём до упора занос не переходит в разворот, угол зависит от настройки', () => {
+    const [calm, obedient, wide] = (['calm', 'obedient', 'wide'] as const).map((style) => {
+      const car = sliding(style);
+      let peak = 0;
+      run(car, 2, { throttle: 1, steer: 1 }, () => {
+        peak = Math.max(peak, Math.abs(car.drift));
+      });
+      return peak;
+    });
+    expect(calm).toBeLessThan(obedient);
+    expect(obedient).toBeLessThan(wide);
+    expect(wide).toBeLessThan(1.2);
+  });
+
+  it('руль навстречу ловит занос и не бросает машину в другую сторону', () => {
+    const car = sliding();
+    const t = run(car, 3, { throttle: 1, steer: -1 }, () => angle(car) < 0.05);
+    expect(t).toBeLessThan(1.2);
+    run(car, 0.2, { throttle: 1 });
+    expect(Math.abs(car.drift)).toBeLessThan(0.25);
   });
 
   it('в обычном повороте колёса не подруливают сами', () => {
@@ -181,7 +223,7 @@ describe('устойчивость расчёта', () => {
 });
 
 describe('сила помощников', () => {
-  it('легко — меньше снос, без помощи — больше', () => {
+  it('легко — меньше снос, без помощи занос труднее успокоить', () => {
     const slide = (level: AssistLevel) => {
       const car = carOn('gravel');
       Object.assign(car.config, withAssists(car.config, level));
@@ -190,9 +232,10 @@ describe('сила помощников', () => {
       run(car, 1.6, { steer: 1 }, () => {
         peak = Math.max(peak, Math.abs(car.drift));
       });
-      return peak;
+      return { peak, calm: run(car, 6, {}, () => Math.abs(car.drift) < 0.05 && Math.abs(car.spin.y) < 0.1) };
     };
-    expect(slide('easy')).toBeLessThan(slide('normal'));
-    expect(slide('normal')).toBeLessThan(slide('off'));
+    const [easy, normal, off] = (['easy', 'normal', 'off'] as const).map(slide);
+    expect(easy.peak).toBeLessThan(normal.peak);
+    expect(normal.calm).toBeLessThan(off.calm);
   });
 });

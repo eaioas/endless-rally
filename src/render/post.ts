@@ -193,6 +193,18 @@ export class Painter {
     this.scene.add(this.quad);
   }
 
+  /** Prepares every graphics program now, so none is built in the middle of a drive, where it would be felt as a jerk. */
+  warm(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera) {
+    renderer.setRenderTarget(this.color);
+    renderer.compile(scene, camera);
+    for (const material of [this.bright, this.blur, this.beams]) {
+      this.quad.material = material;
+      renderer.setRenderTarget(this.a);
+      renderer.compile(this.scene, this.camera);
+    }
+    renderer.setRenderTarget(null);
+  }
+
   private pass(renderer: WebGLRenderer, material: ShaderMaterial, to: WebGLRenderTarget | null) {
     this.quad.material = material;
     renderer.setRenderTarget(to);

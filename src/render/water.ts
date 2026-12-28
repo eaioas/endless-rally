@@ -49,6 +49,7 @@ export class Water {
   readonly root = new Group();
   private readonly material = waterMaterial();
   private readonly shown = new Map<Lake | Ford, Mesh>();
+  private askedAt = Infinity;
 
   constructor(private readonly world: World) {}
 
@@ -56,6 +57,8 @@ export class Water {
     look.uLow.value.copy(mood.low);
     look.uHigh.value.copy(mood.high);
     look.uSun.value.copy(mood.sun).multiplyScalar(Math.min(1, mood.sunPower / 2));
+    if (Math.abs(z - this.askedAt) < 24) return;
+    this.askedAt = z;
     const { land } = this.world.terrain;
     const s = this.world.routeAt(z);
     const wanted = new Set<Lake | Ford>([...land.lakesNear(s, 1300), ...land.fordsNear(s, 900)]);

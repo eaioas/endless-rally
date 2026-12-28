@@ -1,6 +1,7 @@
 import { createNoise2D } from 'simplex-noise';
 import { hashInts, lerp, mulberry32, smoothstep } from '../core/rng';
 import { Land } from './land';
+import { RELIEFS, RoadRelief, type ReliefName } from './relief';
 import { ROAD_STEP, Road, type RoadHit } from './road';
 
 /** How far from the centreline the ground is shaped by the road. */
@@ -22,16 +23,21 @@ export const newSample = (): GroundSample => ({ y: 0, d: 0, u: 0, s: 0, halfWidt
 export class Terrain {
   readonly road: Road;
   readonly land: Land;
+  readonly relief: RoadRelief;
   private readonly wet = { level: -Infinity };
   readonly noise: (x: number, y: number) => number;
   readonly noise2: (x: number, y: number) => number;
   private readonly tmp: GroundSample = newSample();
 
-  constructor(readonly seed: number) {
+  constructor(
+    readonly seed: number,
+    relief: ReliefName = 'country',
+  ) {
     this.noise = createNoise2D(mulberry32(hashInts(seed, 7)));
     this.noise2 = createNoise2D(mulberry32(hashInts(seed, 8)));
     this.road = new Road(seed, (x, z) => this.hills(x, z));
     this.land = new Land(seed, this.road);
+    this.relief = new RoadRelief(seed, this.noise, this.noise2, RELIEFS[relief]);
   }
 
   hills(x: number, z: number): number {
@@ -40,6 +46,10 @@ export class Terrain {
       8 * this.noise2(x / 210, z / 210) +
       2.2 * this.noise(x / 74 + 31, z / 74)
     );
+  }
+
+  private wild(x: number, z: number): number {
+    return this.hills(x, z) + 0.5 * this.noise2(x / 17, z / 17);
   }
 
   height(x: number, z: number): number {
@@ -58,8 +68,6 @@ export class Terrain {
   private dry(x: number, z: number, out: GroundSample): GroundSample {
     const road = this.road;
     road.ensureZ(z + ROAD_REACH + 40);
-    const wild = this.hills(x, z) + 0.5 * this.noise2(x / 17, z / 17);
-    out.y = wild;
     out.d = Infinity;
     out.u = Infinity;
     out.s = 0;
@@ -85,14 +93,17 @@ export class Terrain {
       sum += road.y[i] * w;
       weights += w;
     }
-    if (bestIndex < 0) return out;
-    if (best > (ROAD_REACH + 8) ** 2) {
-      out.d = Math.sqrt(best);
+    if (bestIndex < 0 || best > (ROAD_REACH + 8) ** 2) {
+      if (bestIndex >= 0) out.d = Math.sqrt(best);
+      out.y = this.wild(x, z);
       return out;
     }
 
     road.project(x, z, bestIndex, out);
-    if (out.d >= ROAD_REACH) return out;
+    if (out.d >= ROAD_REACH) {
+      out.y = this.wild(x, z);
+      return out;
+    }
     const i = Math.min(Math.floor(out.s / ROAD_STEP), road.x.length - 2);
     const t = out.s / ROAD_STEP - i;
     const hw = lerp(road.halfWidth[i], road.halfWidth[i + 1], t);
@@ -101,16 +112,17 @@ export class Terrain {
     let y = sum / weights;
     if (out.d < 16) {
       const k = lerp(road.curvature[i], road.curvature[i + 1], t);
-      // Corners are banked a little towards the inside.
-      const bank = Math.max(-0.06, Math.min(0.06, k * 1.6));
-      const surface = lerp(road.y[i], road.y[i + 1], t) - bank * out.u * smoothstep(16, hw + 1, out.d);
+      // Corners lean towards the inside, straights follow the hillside.
+      const lean = this.relief.lean(k, lerp(road.hillside[i], road.hillside[i + 1], t));
+      const surface = lerp(road.y[i], road.y[i + 1], t) + lean * out.u * smoothstep(16, hw + 1, out.d) + (out.d < hw + 0.1 ? this.relief.at(out.s, out.u, hw) * this.land.dry(out.s) : 0);
       y = lerp(surface, y, smoothstep(9, 16, out.d));
     }
     // A shallow ditch marks the edge of the road.
     const edge = out.d - hw;
     if (edge > 0.3 && edge < 4) y -= 0.26 * smoothstep(0.3, 1.6, edge) * smoothstep(4, 2, edge);
 
-    out.y = lerp(y, wild, smoothstep(hw + 2.5, ROAD_REACH, out.d));
+    // On the road itself the wild hills do not matter.
+    out.y = out.d <= hw + 2.5 ? y : lerp(y, this.wild(x, z), smoothstep(hw + 2.5, ROAD_REACH, out.d));
     return out;
   }
 }

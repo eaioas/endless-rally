@@ -4,6 +4,7 @@ import type { Ground, Obstacle } from '../physics/car';
 import { SURFACES, mixSurface, type Surface, type SurfaceName } from '../physics/surfaces';
 import { Climate, groundSnow, roadState, type ClimateOptions, type RoadState } from './climate';
 import { STRETCH, TILE, roadsideProps, scatterTile, tileKey, type Prop } from './props';
+import type { ReliefName } from './relief';
 import { ROAD_STEP } from './road';
 import { Terrain, newSample, type GroundSample } from './terrain';
 
@@ -33,8 +34,9 @@ export class World implements Ground {
     climate?: ClimateOptions,
     /** A timed rally: more spectators along the road. */
     readonly rally = false,
+    relief?: ReliefName,
   ) {
-    this.terrain = new Terrain(seed);
+    this.terrain = new Terrain(seed, relief);
     this.climate = new Climate(seed, climate);
   }
 
@@ -142,10 +144,20 @@ export class World implements Ground {
     const key = tileKey(ix, iz);
     let tile = this.tiles.get(key);
     if (!tile) {
-      tile = { ix, iz, props: scatterTile(this.terrain, ix, iz) };
-      this.tiles.set(key, tile);
+      for (const _ of this.settleTile(ix, iz));
+      tile = this.tiles.get(key)!;
     }
     return tile.props;
+  }
+
+  /** The same, little by little: the picture asks for far tiles long before the car gets there. */
+  *settleTile(ix: number, iz: number): Generator<void, void> {
+    const key = tileKey(ix, iz);
+    if (this.tiles.has(key)) return;
+    const props: Prop[] = [];
+    yield* scatterTile(this.terrain, ix, iz, props);
+    // Somebody may have needed the tile at once in the meantime.
+    if (!this.tiles.has(key)) this.tiles.set(key, { ix, iz, props });
   }
 
   stretchProps(index: number): Prop[] {

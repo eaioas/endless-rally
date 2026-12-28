@@ -1,13 +1,15 @@
-import { BufferAttribute, BufferGeometry, Color, Group, Mesh, MeshLambertMaterial } from 'three';
+import { BufferAttribute, BufferGeometry, Color, Group, Mesh, MeshLambertMaterial, Vector3 } from 'three';
 import { clamp } from '../core/rng';
 import type { Quality } from '../core/save';
 import { STRETCH, TILE, tileKey } from '../world/props';
 import { newSample, type GroundSample } from '../world/terrain';
 import type { World } from '../world/world';
 import { weave } from './atmosphere';
+import { Builder, type Job, type Task } from './builder';
 import { Grass } from './grass';
 import { EARTH, GroundPaint } from './groundPaint';
 import { PropField } from './propField';
+import { PIECE, RoadDetail, dentTone, still, upwards } from './roadDetail';
 
 /** How far the land, the things on it and the detailed trees are drawn. */
 export const REACHES: Record<Quality, { land: number; props: number; detail: number }> = {
@@ -16,12 +18,18 @@ export const REACHES: Record<Quality, { land: number; props: number; detail: num
   low: { land: 330, props: 300, detail: 60 },
 };
 
-/** Cells per tile side by distance, and how far the ground is pushed below the road mesh. */
+/** From the middle of a tile to its corner. */
+const CORNER = TILE * 0.71;
+
+/**
+ * Cells per tile side by distance, and how far the ground is pushed below the road mesh.
+ * Every level has half the cells of the one before, so that its corners are shared and tiles can flow into it.
+ */
 const LODS = [
   { within: 150, cells: 24, inner: 8, outer: 14, drop: 0.25 },
   { within: 285, cells: 12, inner: 11, outer: 17, drop: 0.4 },
   { within: 440, cells: 6, inner: 16, outer: 20, drop: 0.8 },
-  { within: Infinity, cells: 4, inner: 24, outer: 28, drop: 1.4 },
+  { within: Infinity, cells: 3, inner: 32, outer: 38, drop: 1.4 },
 ];
 
 /** Offsets across the road mesh, in metres; `edge` ones are measured from the road's half-width. */
@@ -42,13 +50,21 @@ const COLUMNS: { u: number; edge?: boolean }[] = [];
   ];
   COLUMNS.push(...half, { u: 0 }, ...[...half].reverse().map((c) => ({ ...c, side: -1 })));
 }
+const AHEAD = new Vector3(0, 0, 1);
 const CENTER = (COLUMNS.length - 1) / 2;
+/** The first column of the road itself, counted from either side. */
+const EDGE = 6;
 
-function gridIndex(columns: number, rows: number, flip: boolean): BufferAttribute {
+function gridIndex(columns: number, rows: number, flip: boolean, skip?: (row: number, column: number) => boolean): BufferAttribute {
   const out = new Uint16Array((columns - 1) * (rows - 1) * 6);
   let n = 0;
   for (let r = 0; r < rows - 1; r++) {
     for (let c = 0; c < columns - 1; c++) {
+      // A skipped square stays in the list as a point, which draws nothing.
+      if (skip?.(r, c)) {
+        n += 6;
+        continue;
+      }
       const a = r * columns + c;
       const b = a + 1;
       const d = a + columns;
@@ -66,9 +82,30 @@ export class WorldView {
   readonly paint: GroundPaint;
   readonly grass: Grass;
   readonly props: PropField;
+  private readonly detail: RoadDetail;
   private readonly ground = weave(new MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+  /**
+   * Land knows the shape and colour of its next coarser version and flows into it with distance,
+   * so exchanging one tile for the other changes nothing on the screen. plain: x = height, y = where it is fully plain.
+   */
+  private readonly land = weave(new MeshLambertMaterial({ vertexColors: true, flatShading: true }), {
+    key: 'land',
+    vertexHead: 'attribute vec2 plain; attribute vec3 plainColor;',
+    vertexBody: `float settle = smoothstep(plain.y * 0.66, plain.y, distance((modelMatrix * vec4(position, 1.0)).xz, uCar.xz));
+      transformed.y = mix(transformed.y, plain.x, settle);
+      vColor.rgb = mix(vColor.rgb, plainColor, settle);`,
+  });
+  private readonly builder = new Builder();
+  /** Where the plan of work was made last, and whether anything of it is left. */
+  private planX = Infinity;
+  private planZ = Infinity;
+  private busy = true;
+  /** How far the haze lets one see at the moment; land is kept at least that far. */
+  sight = 0;
   private readonly tiles = new Map<string, { mesh: Mesh; ix: number; iz: number; lod: number }>();
   private readonly stretches = new Map<number, Mesh>();
+  /** Offsets across the road of every vertex of a stretch, for plainRoad(). */
+  private readonly offsets = new Map<number, Float32Array>();
   private readonly tileIndex = LODS.map((l) => gridIndex(l.cells + 3, l.cells + 3, false));
   private readonly roadIndex = gridIndex(COLUMNS.length, STRETCH + 1, true);
   private reach = REACHES.high;
@@ -79,16 +116,17 @@ export class WorldView {
     this.paint = new GroundPaint(world);
     this.props = new PropField(world);
     this.grass = new Grass(world, (x, z, out) => this.paint.wild(x, z, 0, out));
-    this.root.add(this.props.root, this.grass.root);
+    this.detail = new RoadDetail(world, this.paint, (p) => this.makeRoom(Math.floor((p * PIECE) / STRETCH)), (p, s, u) => this.plainRoad(Math.floor((p * PIECE) / STRETCH), s, u));
+    this.root.add(this.props.root, this.grass.root, this.detail.root);
   }
 
   setQuality(quality: Quality) {
     if (this.reach === REACHES[quality] && this.grass.quality === quality) return;
     this.reach = REACHES[quality];
     this.grass.quality = quality;
-    this.grass.clear();
     this.props.reach = this.reach;
-    this.props.dirty = true;
+    this.detail.quality = quality;
+    this.planX = Infinity;
   }
 
   get stats() {
@@ -100,39 +138,70 @@ export class WorldView {
     for (const m of this.stretches.values()) m.geometry.dispose();
     this.props.dispose();
     this.grass.dispose();
+    this.detail.dispose();
     this.ground.dispose();
+    this.land.dispose();
     this.root.removeFromParent();
   }
 
-  /** budget = milliseconds of building allowed this frame; Infinity builds everything at once. */
-  update(x: number, z: number, dt: number, budget: number) {
-    const start = performance.now();
-    const spent = () => performance.now() - start > budget;
-    this.dropFar(x, z);
-    this.buildRoad(x, z, spent);
-    this.grass.update(x, z, spent);
-    this.buildTiles(x, z, spent);
-    this.props.update(x, z, dt, this.tiles.values(), this.stretches.keys(), budget === Infinity);
+  /** budget = milliseconds of building allowed this frame; Infinity builds everything at once. look = where the camera points. */
+  update(x: number, z: number, dt: number, budget: number, look = AHEAD) {
+    if (Math.hypot(x - this.planX, z - this.planZ) > 6) {
+      this.planX = x;
+      this.planZ = z;
+      this.busy = true;
+      this.dropFar(x, z);
+      this.builder.replan();
+    }
+    if (this.busy) {
+      this.builder.run(budget, () => {
+        const jobs = this.plan(x, z);
+        this.busy = jobs.length > 0;
+        return jobs;
+      });
+    }
+    this.grass.update(x, z, dt);
+    this.props.update(x, z, dt, budget, look);
+  }
+
+  /** Everything that is missing around this point. Pieces are wanted a little before they can be seen. */
+  private plan(x: number, z: number): Job[] {
+    const jobs: Job[] = [];
+    this.planRoad(x, z, jobs);
+    this.planTiles(x, z, jobs);
+    this.detail.plan(x, z, (p) => this.stretches.has(Math.floor((p * PIECE) / STRETCH)), jobs);
+    this.grass.plan(x, z, jobs);
+    return jobs;
   }
 
   private dropFar(x: number, z: number) {
-    const limit = this.reach.land + TILE * 1.5;
+    const land = Math.max(this.reach.land, this.sight + 12);
     for (const [key, t] of this.tiles) {
-      if (Math.hypot((t.ix + 0.5) * TILE - x, (t.iz + 0.5) * TILE - z) > limit) {
-        t.mesh.geometry.dispose();
-        this.root.remove(t.mesh);
-        this.tiles.delete(key);
-      }
+      const d = Math.hypot((t.ix + 0.5) * TILE - x, (t.iz + 0.5) * TILE - z);
+      if (d > this.props.far + CORNER * 2) this.props.drop(key);
+      if (d < land + TILE * 1.5) continue;
+      t.mesh.geometry.dispose();
+      this.root.remove(t.mesh);
+      this.tiles.delete(key);
+      this.props.drop(key);
     }
-    const [from, to] = this.stretchRange(z, this.reach.land + 140);
+    const [from, to] = this.stretchRange(z, land + 140);
     for (const [k, mesh] of this.stretches) {
       if (k < from || k > to) {
-        mesh.geometry.dispose();
-        this.root.remove(mesh);
+        this.disposeStretch(mesh);
         this.stretches.delete(k);
+        this.offsets.delete(k);
+        this.props.drop(`s${k}`);
         this.props.dropWires(k);
       }
     }
+    this.detail.dropFar(x, z);
+    this.grass.dropFar(x, z);
+  }
+
+  private disposeStretch(mesh: Mesh) {
+    mesh.geometry.dispose();
+    this.root.remove(mesh);
   }
 
   private stretchRange(z: number, reach: number): [number, number] {
@@ -141,28 +210,43 @@ export class WorldView {
     return [Math.floor(road.indexAtZ(z - reach) / STRETCH), Math.floor(road.indexAtZ(z + reach) / STRETCH)];
   }
 
-  private buildRoad(x: number, z: number, spent: () => boolean) {
+  private planRoad(x: number, z: number, jobs: Job[]) {
     const road = this.world.terrain.road;
     const [from, to] = this.stretchRange(z, this.reach.land);
     const here = Math.floor(road.indexAtZ(z) / STRETCH);
-    // Nearest first, looking forward before back.
-    for (let step = 0; step <= Math.max(to - here, here - from); step++) {
-      for (const k of step === 0 ? [here] : [here + step, here - step]) {
-        if (k < from || k > to || this.stretches.has(k)) continue;
-        const i = k * STRETCH + STRETCH / 2;
-        if (Math.abs(road.x[Math.min(i, road.x.length - 1)] - x) > this.reach.land + 130) continue;
-        const mesh = this.roadMesh(k);
-        this.stretches.set(k, mesh);
-        this.root.add(mesh);
-        this.props.hangWires(k);
-        this.props.dirty = true;
-        if (spent()) return;
-      }
+    for (let k = Math.max(0, from); k <= to; k++) {
+      const i = k * STRETCH + STRETCH / 2;
+      if (this.stretches.has(k) || Math.abs(road.x[Math.min(i, road.x.length - 1)] - x) > this.reach.land + 130) continue;
+      jobs.push({ rank: ((Math.abs(k - here) - 0.5) * STRETCH * 2) / (this.reach.land + 130), start: () => this.roadMesh(k) });
     }
   }
 
-  private buildTiles(x: number, z: number, spent: () => boolean) {
-    const jobs: { ix: number; iz: number; lod: number; d: number }[] = [];
+  /** Hides the squares of the plain road that the detailed one covers. */
+  private makeRoom(k: number) {
+    const last = COLUMNS.length - 1;
+    const per = STRETCH / PIECE;
+    const hidden = (row: number, c: number) => c >= EDGE && c < last - EDGE && this.detail.has(k * per + Math.floor(row / PIECE));
+    this.stretches.get(k)?.geometry.setIndex(gridIndex(COLUMNS.length, STRETCH + 1, true, hidden));
+  }
+
+  /** Height of the plain road mesh, on the very triangles that are drawn. */
+  private plainRoad(k: number, s: number, u: number): number {
+    const at = this.offsets.get(k)!;
+    const y = this.stretches.get(k)!.geometry.attributes.position.array;
+    const f = clamp(s / 2 - k * STRETCH, 0, STRETCH);
+    const r = Math.min(Math.floor(f), STRETCH - 1);
+    const v = f - r;
+    const n = COLUMNS.length;
+    const across = (c: number) => at[r * n + c] + (at[(r + 1) * n + c] - at[r * n + c]) * v;
+    let c = EDGE;
+    while (c < n - EDGE - 2 && across(c + 1) > u) c++;
+    const w = clamp((across(c) - u) / (across(c) - across(c + 1)), 0, 1);
+    const a = r * n + c;
+    const [ya, yb, yd, ye] = [y[a * 3 + 1], y[a * 3 + 4], y[(a + n) * 3 + 1], y[(a + n) * 3 + 4]];
+    return w + v <= 1 ? ya + (yb - ya) * w + (yd - ya) * v : ye + (yd - ye) * (1 - w) + (yb - ye) * (1 - v);
+  }
+
+  private planTiles(x: number, z: number, jobs: Job[]) {
     const R = Math.ceil(this.reach.land / TILE);
     const cx = Math.floor(x / TILE);
     const cz = Math.floor(z / TILE);
@@ -170,29 +254,24 @@ export class WorldView {
       for (let ix = cx - R; ix <= cx + R; ix++) {
         const d = Math.hypot((ix + 0.5) * TILE - x, (iz + 0.5) * TILE - z);
         if (d > this.reach.land + TILE * 0.5) continue;
+        const key = tileKey(ix, iz);
         const lod = LODS.findIndex((l) => d < l.within);
-        const old = this.tiles.get(tileKey(ix, iz));
+        const old = this.tiles.get(key);
         // Only refine, or coarsen once clearly further away, so tiles do not flicker at a boundary.
-        if (old && (old.lod === lod || (old.lod < lod && d < LODS[old.lod].within + 40))) continue;
-        jobs.push({ ix, iz, lod, d: old ? d + 60 : d });
+        const right = old && (old.lod === lod || (old.lod < lod && d < LODS[old.lod].within + 40));
+        if (!right) jobs.push({ rank: old ? (old.lod < lod ? 1.5 : (d - CORNER) / (LODS[lod].within - CORNER)) : d / (this.reach.land + CORNER) - 0.05, start: () => this.tileMesh(ix, iz, lod) });
+        if (d < this.reach.props + CORNER + 30 && !this.props.has(key)) jobs.push({ rank: d / (this.reach.props + CORNER), start: () => this.furnish(key, ix, iz) });
       }
-    }
-    jobs.sort((a, b) => a.d - b.d);
-    for (const job of jobs) {
-      if (spent()) return;
-      const key = tileKey(job.ix, job.iz);
-      const old = this.tiles.get(key);
-      const mesh = this.tileMesh(job.ix, job.iz, job.lod);
-      if (old) {
-        old.mesh.geometry.dispose();
-        this.root.remove(old.mesh);
-      } else this.props.dirty = true;
-      this.tiles.set(key, { mesh, ix: job.ix, iz: job.iz, lod: job.lod });
-      this.root.add(mesh);
     }
   }
 
-  private roadMesh(k: number): Mesh {
+  private *furnish(key: string, ix: number, iz: number): Task {
+    yield* this.world.settleTile(ix, iz);
+    yield* this.props.bake(key, this.world.tileProps(ix, iz), (ix + 0.5) * TILE, (iz + 0.5) * TILE, CORNER);
+  }
+
+  private *roadMesh(k: number): Task {
+    if (this.stretches.has(k)) return;
     const { terrain } = this.world;
     const { road } = terrain;
     const first = k * STRETCH;
@@ -202,6 +281,7 @@ export class WorldView {
     const count = COLUMNS.length * (STRETCH + 1);
     const pos = new Float32Array(count * 3);
     const col = new Float32Array(count * 3);
+    const across = new Float32Array(count);
     const last = COLUMNS.length - 1;
     let n = 0;
     for (let r = 0; r <= STRETCH; r++) {
@@ -210,6 +290,7 @@ export class WorldView {
       const cos = Math.cos(road.heading[i]);
       const sin = Math.sin(road.heading[i]);
       const hw = road.halfWidth[i];
+      yield;
       for (let c = 0; c <= last; c++) {
         const side = c <= CENTER ? 1 : -1;
         const spec = COLUMNS[c];
@@ -220,11 +301,12 @@ export class WorldView {
         const z = road.z[i] - sin * u;
         const ground = terrain.sample(x, z, this.g);
         const y = ground.y - (c === 0 || c === last ? 0.6 : 0);
+        across[n / 3] = u;
         pos[n] = x - ox;
         pos[n + 1] = y;
         pos[n + 2] = z - oz;
         const onRoad = c >= 7 && c <= last - 7;
-        if (onRoad) this.paint.road(s, u, this.color);
+        if (onRoad) this.paint.road(s, u, this.color).multiplyScalar(dentTone(terrain.relief.ruts(s, u)));
         else {
           this.paint.field(ground, this.paint.wild(x, z, 0, this.color));
           if (spec.edge) this.color.lerp(EARTH, (spec.u < 1 ? 0.6 : 0.25) * (1 - this.world.snowAt(x, z) * 0.8));
@@ -233,59 +315,114 @@ export class WorldView {
         n += 3;
       }
     }
-    return this.groundMesh(pos, col, this.roadIndex, ox, oz);
+    const mesh = this.groundMesh(this.ground, pos, col, this.roadIndex, ox, oz);
+    this.stretches.set(k, mesh);
+    this.offsets.set(k, across);
+    this.root.add(mesh);
+    yield;
+    const middle = Math.min(first + STRETCH / 2, road.x.length - 1);
+    yield* this.props.bake(`s${k}`, this.world.stretchProps(k), road.x[middle], road.z[middle], STRETCH + 40);
+    this.props.hangWires(k);
   }
 
-  private tileMesh(ix: number, iz: number, level: number): Mesh {
+  private *tileMesh(ix: number, iz: number, level: number): Task {
     const lod = LODS[level];
-    const { terrain } = this.world;
-    const cell = TILE / lod.cells;
     const side = lod.cells + 3;
-    const ox = ix * TILE;
-    const oz = iz * TILE;
-    const pos = new Float32Array(side * side * 3);
-    const col = new Float32Array(side * side * 3);
-    const g = this.g;
-    let n = 0;
+    const [ox, oz] = [ix * TILE, iz * TILE];
+    const fine = yield* this.landGrid(ox, oz, level);
+    const next = Math.min(level + 1, LODS.length - 1);
+    const coarse = next === level ? fine : yield* this.landGrid(ox, oz, next);
+    const n = LODS[next].cells;
+    const count = side * side;
+    const pos = new Float32Array(count * 3);
+    const col = new Float32Array(count * 3);
+    const plain = new Float32Array(count * 2);
+    const plainCol = new Float32Array(count * 3);
+    const far = next === level ? 1e6 : lod.within - CORNER;
     for (let r = 0; r < side; r++) {
       for (let c = 0; c < side; c++) {
         // The outer ring repeats the border lower down: a skirt that hides cracks between levels.
-        const skirt = r === 0 || c === 0 || r === side - 1 || c === side - 1;
-        const x = clamp(c - 1, 0, lod.cells) * cell;
-        const z = clamp(r - 1, 0, lod.cells) * cell;
-        terrain.sample(ox + x, oz + z, g);
-        const under = g.d < lod.inner ? 1.4 : g.d < lod.outer ? lod.drop : 0;
-        pos[n] = x;
-        pos[n + 1] = g.y - under - (skirt ? 3 : 0);
-        pos[n + 2] = z;
-        n += 3;
-      }
-    }
-    for (let r = 0; r < side; r++) {
-      for (let c = 0; c < side; c++) {
+        const skirt = r === 0 || c === 0 || r === side - 1 || c === side - 1 ? 3 : 0;
+        const [gc, gr] = [clamp(c - 1, 0, lod.cells), clamp(r - 1, 0, lod.cells)];
         const i = r * side + c;
-        const right = r * side + Math.min(c + 1, side - 2);
-        const down = Math.min(r + 1, side - 2) * side + c;
-        const dx = pos[right * 3 + 1] - pos[i * 3 + 1];
-        const dz = pos[down * 3 + 1] - pos[i * 3 + 1];
-        const edge = r === 0 || c === 0 || r === side - 1 || c === side - 1;
-        this.paint.wild(ox + pos[i * 3], oz + pos[i * 3 + 2], edge ? 0 : Math.hypot(dx, dz) / cell, this.color);
-        if (level < 3) this.paint.field(terrain.sample(ox + pos[i * 3], oz + pos[i * 3 + 2], g), this.color);
-        this.color.toArray(col, i * 3);
+        const from = gr * (lod.cells + 1) + gc;
+        pos[i * 3] = (gc / lod.cells) * TILE;
+        pos[i * 3 + 1] = fine.y[from] - skirt;
+        pos[i * 3 + 2] = (gr / lod.cells) * TILE;
+        // The same point on the triangles of the coarser version.
+        const [cu, cv] = [(gc / lod.cells) * n, (gr / lod.cells) * n];
+        const [a0, b0] = [Math.min(Math.floor(cu), n - 1), Math.min(Math.floor(cv), n - 1)];
+        const [u, v] = [cu - a0, cv - b0];
+        const a = b0 * (n + 1) + a0;
+        const [b, d, e] = [a + 1, a + n + 1, a + n + 2];
+        const mix = (values: Float32Array, k: number, o: number) =>
+          u + v <= 1
+            ? values[a * k + o] + (values[b * k + o] - values[a * k + o]) * u + (values[d * k + o] - values[a * k + o]) * v
+            : values[e * k + o] + (values[d * k + o] - values[e * k + o]) * (1 - u) + (values[b * k + o] - values[e * k + o]) * (1 - v);
+        plain[i * 2] = mix(coarse.y, 1, 0) - skirt;
+        plain[i * 2 + 1] = far;
+        for (let o = 0; o < 3; o++) {
+          col[i * 3 + o] = fine.color[from * 3 + o];
+          plainCol[i * 3 + o] = mix(coarse.color, 3, o);
+        }
       }
+      if (r % 4 === 3) yield;
     }
-    return this.groundMesh(pos, col, this.tileIndex[level], ox, oz);
+    const mesh = this.groundMesh(this.land, pos, col, this.tileIndex[level], ox, oz);
+    mesh.geometry.setAttribute('plain', new BufferAttribute(plain, 2));
+    mesh.geometry.setAttribute('plainColor', new BufferAttribute(plainCol, 3));
+    const key = tileKey(ix, iz);
+    const old = this.tiles.get(key);
+    if (old) {
+      old.mesh.geometry.dispose();
+      this.root.remove(old.mesh);
+    }
+    this.tiles.set(key, { mesh, ix, iz, lod: level });
+    this.root.add(mesh);
   }
 
-  private groundMesh(pos: Float32Array, col: Float32Array, index: BufferAttribute, x: number, z: number): Mesh {
+  /** Heights and colours of one tile at one level of detail, without the skirt. */
+  private *landGrid(ox: number, oz: number, level: number): Generator<void, { y: Float32Array; color: Float32Array }> {
+    const lod = LODS[level];
+    const { terrain } = this.world;
+    const cell = TILE / lod.cells;
+    const side = lod.cells + 1;
+    const y = new Float32Array(side * side);
+    const color = new Float32Array(side * side * 3);
+    // What the colours need to know about the road, so that nothing is looked up twice.
+    const near = new Float64Array(side * side * 4);
+    const g = this.g;
+    for (let i = 0; i < y.length; i++) {
+      if (i % 14 === 13) yield;
+      terrain.sample(ox + (i % side) * cell, oz + Math.floor(i / side) * cell, g);
+      y[i] = g.y - (g.d < lod.inner ? 1.4 : g.d < lod.outer ? lod.drop : 0);
+      near.set([g.d, g.u, g.s, g.halfWidth], i * 4);
+    }
+    for (let i = 0; i < y.length; i++) {
+      if (i % 20 === 19) yield;
+      const [c, r] = [i % side, Math.floor(i / side)];
+      const dx = y[c < side - 1 ? i + 1 : i] - y[c < side - 1 ? i : i - 1];
+      const dz = y[r < side - 1 ? i + side : i] - y[r < side - 1 ? i : i - side];
+      this.paint.wild(ox + c * cell, oz + r * cell, Math.hypot(dx, dz) / cell, this.color);
+      if (near[i * 4] < Infinity) {
+        [g.d, g.u, g.s, g.halfWidth] = near.subarray(i * 4, i * 4 + 4);
+        this.paint.field(g, this.color);
+      }
+      this.color.toArray(color, i * 3);
+    }
+    return { y, color };
+  }
+
+  private groundMesh(material: MeshLambertMaterial, pos: Float32Array, col: Float32Array, index: BufferAttribute, x: number, z: number): Mesh {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new BufferAttribute(pos, 3));
     geometry.setAttribute('color', new BufferAttribute(col, 3));
+    geometry.setAttribute('normal', upwards(pos.length / 3));
     geometry.setIndex(index);
-    geometry.computeVertexNormals();
-    const mesh = new Mesh(geometry, this.ground);
+    const mesh = new Mesh(geometry, material);
     mesh.position.set(x, 0, z);
     mesh.receiveShadow = true;
+    still(mesh);
     return mesh;
   }
 }

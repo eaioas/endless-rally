@@ -7,12 +7,11 @@ import { QUALITIES, loadSettings, loadStats, saveSettings, saveStats, type Quali
 import { TouchControls, isTouchDevice } from '../core/touch';
 import { Autopilot } from '../modes/autopilot';
 import { RESET_PENALTY, STAGE_START, type StageDef } from '../modes/stage';
-import { withAssists } from '../physics/assists';
+import { withAssists, withDrift } from '../physics/assists';
 import type { CarInput } from '../physics/car';
 import type { CarConfig } from '../physics/carConfig';
 import { carById, type CarSpec } from '../physics/cars';
 import type { SurfaceName } from '../physics/surfaces';
-import { air as shared } from '../render/atmosphere';
 import { ChaseCamera } from '../render/camera';
 import { CarModel } from '../render/carModel';
 import { LIVERIES } from '../render/carPaint';
@@ -100,6 +99,7 @@ export class Game {
     document.body.classList.toggle('touch', this.fingers);
     onTap(document.getElementById('quick')!, (b) => this.act(b.dataset.act as Action));
     let painted = this.settings.livery;
+    let paved = this.settings.relief;
     this.menu = new Menu(this.settings, this.stats, this.touch, this.fingers, {
       startFree: () => this.startFree(),
       startStage: (def) => this.startStage(def),
@@ -120,6 +120,10 @@ export class Game {
         if (this.spec.id !== carById(this.settings.car).id) {
           this.takeCar();
           this.rebuildDemo();
+        }
+        if (paved !== this.settings.relief) {
+          paved = this.settings.relief;
+          if (this.state === 'menu') this.rebuildDemo();
         }
         if (painted !== this.settings.livery) {
           painted = this.settings.livery;
@@ -157,7 +161,7 @@ export class Game {
   takeCar() {
     this.spec = carById(this.settings.car);
     this.tuned = loadTuning(this.spec);
-    this.config = withAssists(this.tuned, this.settings.assists);
+    this.config = this.handling();
     (this.model as CarModel | undefined)?.dispose();
     this.model = new CarModel(this.spec.id, LIVERIES[this.settings.livery] ?? LIVERIES[0]);
     this.stage.root.add(this.model.root);
@@ -177,7 +181,12 @@ export class Game {
 
   /** The car reads its config object directly, so the numbers are replaced in place. */
   private passTuning() {
-    Object.assign(this.config, withAssists(this.tuned, this.settings.assists));
+    Object.assign(this.config, this.handling());
+  }
+
+  /** The tuned car with the help and the slides chosen in the settings. */
+  private handling(): CarConfig {
+    return withAssists(withDrift(this.tuned, this.settings.drift), this.settings.assists);
   }
 
   // --- Starting and leaving drives
@@ -194,6 +203,7 @@ export class Game {
     this.putOnRoad(options.start);
     const { car, view } = this.session;
     view.update(car.position.x, car.position.z, 0, Infinity);
+    this.stage.warm(this.chase.camera);
     return this.session;
   }
 
@@ -203,7 +213,7 @@ export class Game {
     this.lastStart = () => this.startFree();
     this.settings.road ||= Math.random().toString(36).slice(2, 8);
     saveSettings(this.settings);
-    this.build({ seed: this.settings.road, climate: { season: this.settings.season, weather: 'auto' }, start: FREE_START });
+    this.build({ seed: this.settings.road, climate: { season: this.settings.season, weather: 'auto' }, start: FREE_START, relief: this.settings.relief });
     this.air.hour = this.settings.time === 'cycle' ? 9 : HOURS[this.settings.time];
     this.hud.endStage();
     this.enter('drive');
@@ -241,7 +251,7 @@ export class Game {
 
   /** The drive shown behind the menu. */
   private rebuildDemo() {
-    this.build({ seed: this.settings.road || 'rally', climate: { season: this.settings.season, weather: 'auto' }, start: DEMO_START });
+    this.build({ seed: this.settings.road || 'rally', climate: { season: this.settings.season, weather: 'auto' }, start: DEMO_START, relief: this.settings.relief });
     this.air.hour = this.settings.time === 'cycle' ? 10 : HOURS[this.settings.time];
   }
 
@@ -322,7 +332,7 @@ export class Game {
 
   private setQuality(quality: Quality) {
     this.quality = quality;
-    this.stage.setQuality(quality, REACHES[quality].land);
+    this.stage.setQuality(quality, REACHES[quality].land, this.state === 'drive');
     (this.session as Session | undefined)?.view.setQuality(quality);
     this.resize();
   }
@@ -467,8 +477,7 @@ export class Game {
     this.light(dt);
 
     const { mood, weather, season } = air;
-    shared.uCar.value.copy(shown.position).add(this.stage.root.position);
-    view.update(shown.position.x, shown.position.z, dt, budget);
+    view.update(shown.position.x, shown.position.z, dt, budget, this.chase.direction);
     view.props.setNight(mood.dark);
     water.update(shown.position.z, mood);
     this.tint.copy(mood.low).lerp(mood.skyFill, 0.5);
@@ -488,7 +497,8 @@ export class Game {
     } else this.sound.update(null);
     this.tuning.update(car);
     this.focus.copy(shown.position).addScaledVector(car.forwardAxis as Vector3, 26);
-    this.stage.render(this.chase.camera, this.focus);
+    view.sight = this.stage.sight;
+    this.stage.render(this.chase.camera, this.focus, shown.position);
   }
 
   private frame(now: number) {

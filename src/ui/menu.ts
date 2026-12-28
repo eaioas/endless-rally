@@ -82,6 +82,26 @@ const ASSIST_ABOUT: Record<Settings['assists'], string> = {
   normal: 'Зад доворачивает в поворот, но машину легко поймать.',
   off: 'Всё сами: без ABS, контроля тяги и защиты от разворота.',
 };
+const DRIFT_OPTIONS: [Settings['drift'], string][] = [
+  ['calm', 'Спокойный'],
+  ['obedient', 'Послушный'],
+  ['wide', 'Размашистый'],
+];
+const DRIFT_ABOUT: Record<Settings['drift'], string> = {
+  calm: 'Небольшой угол, машину легче всего поймать.',
+  obedient: 'Ручник срывает, руль задаёт угол, газ держит занос. Отпустили газ: машина выпрямится.',
+  wide: 'Большие углы. В занос уходит и без ручника: просто газ и руль.',
+};
+const RELIEF_OPTIONS: [Settings['relief'], string][] = [
+  ['smooth', 'Накатанная'],
+  ['country', 'Живой просёлок'],
+  ['rough', 'Суровая'],
+];
+const RELIEF_ABOUT: Record<Settings['relief'], string> = {
+  smooth: 'Мягкие наклоны и волны, без ям.',
+  country: 'Наклон в поворотах, колеи, камни и местами ямы.',
+  rough: 'Глубокие ямы и крупные камни, ехать труднее.',
+};
 const CONTROL_NAMES: Record<ControlId, string> = { steer: 'Руль', left: 'Стрелка влево', right: 'Стрелка вправо', gas: 'Газ', brake: 'Тормоз', hand: 'Ручник' };
 
 const escape = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -223,6 +243,12 @@ export class Menu {
         break;
       case 'assists':
         settings.assists = value as Settings['assists'];
+        break;
+      case 'drift':
+        settings.drift = value as Settings['drift'];
+        break;
+      case 'relief':
+        settings.relief = value as Settings['relief'];
         break;
       case 'reroll':
         this.custom = this.randomStage();
@@ -395,6 +421,10 @@ export class Menu {
     return `<h2>Настройки</h2>
       ${this.choice('pixels', 'Пиксели', PIXEL_OPTIONS, s.pixels)}
       ${this.choice('quality', 'Детализация', QUALITY_OPTIONS, s.quality)}
+      ${this.choice('drift', 'Занос', DRIFT_OPTIONS, s.drift)}
+      <p class="hint">${DRIFT_ABOUT[s.drift]}</p>
+      ${this.choice('relief', 'Дорога', RELIEF_OPTIONS, s.relief)}
+      <p class="hint">${RELIEF_ABOUT[s.relief]} Меняется с новой поездкой, в заездах на время всегда «Живой просёлок».</p>
       <fieldset><legend>Громкость</legend><input type="range" name="volume" min="0" max="100" value="${Math.round(s.volume * 100)}" aria-label="Громкость" /></fieldset>
       <label class="check"><input type="checkbox" name="signs" ${s.signs ? 'checked' : ''} /> Стрелки поворотов и горок в свободной езде</label>
       <button class="board white" data-do="go" data-value="controls"><b>Управление</b><span>Руль, помощники, кнопки на телефоне</span></button>

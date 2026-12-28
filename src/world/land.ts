@@ -53,6 +53,9 @@ export class Land {
   private readonly lakes = new Map<number, Lake | null>();
   private readonly fords = new Map<number, Ford | null>();
   private readonly plots = new Map<number, Plot>();
+  private readonly parts = new Map<number, { lakes: Lake[]; fords: Ford[] }>();
+  private lastPart = NaN;
+  private last: { lakes: Lake[]; fords: Ford[] } = { lakes: [], fords: [] };
 
   constructor(
     private readonly seed: number,
@@ -71,6 +74,27 @@ export class Land {
     let ford = this.fords.get(block);
     if (ford === undefined) this.fords.set(block, (ford = this.findFord(block)));
     return ford;
+  }
+
+  /** Lakes and fords that may shape the ground here. Asked for every point of land, so the answers are kept. */
+  private around(s: number): { lakes: Lake[]; fords: Ford[] } {
+    const k = Math.floor(s / 64);
+    if (k === this.lastPart) return this.last;
+    let part = this.parts.get(k);
+    if (!part) {
+      part = { lakes: [...this.lakesNear(k * 64 + 32, 292)], fords: [...this.fordsNear(k * 64 + 32, 432)] };
+      this.parts.set(k, part);
+    }
+    this.lastPart = k;
+    this.last = part;
+    return part;
+  }
+
+  /** 0 at a ford, 1 away from it: the road there is smooth, so in winter the ice has no steps. */
+  dry(s: number): number {
+    let out = 1;
+    for (const f of this.around(s).fords) out = Math.min(out, smoothstep(16, 34, Math.abs(f.s - s)));
+    return out;
   }
 
   *lakesNear(s: number, reach = LAKE_BLOCK): Generator<Lake> {
@@ -199,7 +223,8 @@ export class Land {
    */
   shape(x: number, z: number, y: number, s: number, d: number, halfWidth: number, water: { level: number }): number {
     water.level = -Infinity;
-    for (const l of this.lakesNear(s, 260)) {
+    const { lakes, fords } = this.around(s);
+    for (const l of lakes) {
       const reach = l.radius * 3.4;
       if (Math.abs(x - l.x) > reach || Math.abs(z - l.z) > reach) continue;
       const q = lakeShare(l, x, z);
@@ -214,7 +239,7 @@ export class Land {
       }
       y = lerp(y, ground, smoothstep(halfWidth + 3, halfWidth + 13, d));
     }
-    for (const f of this.fordsNear(s)) {
+    for (const f of fords) {
       const px = x - f.x;
       const pz = z - f.z;
       const t = px * f.dx + pz * f.dz;

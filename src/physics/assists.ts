@@ -20,6 +20,8 @@ export function withAssists(cfg: CarConfig, level: AssistLevel): CarConfig {
       tractionFrom: Math.min(cfg.tractionFrom, 0.8),
       assistAbs: 1,
       turnAngle: cfg.turnAngle * 0.7,
+      driftAngle: cfg.driftAngle * 0.8,
+      driftRest: cfg.driftRest * 0.8,
       gripRear: cfg.gripRear * 1.04,
       gripFront: cfg.gripFront * 1.03,
     };
@@ -36,6 +38,24 @@ export function withAssists(cfg: CarConfig, level: AssistLevel): CarConfig {
     turnIn: cfg.turnIn * 0.45,
     turnLift: cfg.turnLift * 0.7,
     turnBrake: cfg.turnBrake * 0.7,
+    driftHold: cfg.driftHold * 0.35,
+  };
+}
+
+export type DriftStyle = 'calm' | 'obedient' | 'wide';
+
+/** The character of slides chosen in the settings. 'obedient' is the tuning as it stands. */
+export function withDrift(cfg: CarConfig, style: DriftStyle): CarConfig {
+  if (style === 'obedient') return cfg;
+  const [angle, rest, rate, carry, pull, from] = style === 'calm' ? [0.75, 0.68, 0.77, 0.7, 0.75, 1] : [1.31, 1.37, 1.18, 1.4, 1.33, 0.44];
+  return {
+    ...cfg,
+    driftAngle: cfg.driftAngle * angle,
+    driftRest: cfg.driftRest * rest,
+    driftRate: cfg.driftRate * rate,
+    driftCarry: cfg.driftCarry * carry,
+    driftPull: cfg.driftPull * pull,
+    driftFrom: cfg.driftFrom * from,
   };
 }
 
@@ -86,6 +106,50 @@ export function yawAssist(
   const over = Math.abs(drift) - (cfg.turnAngle + 0.12 + 0.3 * handbrake);
   if (over > 0 && speed > 6) accel += Math.sign(drift) * over * cfg.assistSpin * (1 - handbrake);
   return accel;
+}
+
+/**
+ * A slide has to be asked for: by the handbrake, or by lifting off or braking in a corner. A corner
+ * taken on the throttle stays an ordinary corner until it is very wide. Ends when the car is nearly straight.
+ */
+export function isSliding(was: boolean, angle: number, speed: number, throttle: number, handbrake: number, cfg: CarConfig): boolean {
+  if (cfg.driftHold <= 0 || speed < 5) return false;
+  if (was) return angle > 0.12;
+  return angle > (handbrake > 0.3 ? 0.2 : throttle < 0.5 ? cfg.turnAngle + 0.08 : cfg.turnAngle + cfg.driftFrom);
+}
+
+/** Front wheels in a slide look where the car is going, a little more or less into the corner as the driver asks. */
+export function slideSteer(into: number, side: number, travel: number, peak: number): number {
+  const reach = into > 0 ? 0.75 + 0.5 * into : 0.75 + 0.85 * into;
+  return clamp(travel + side * Math.atan(peak * reach), -0.78, 0.78);
+}
+
+/**
+ * Yaw acceleration that gives the driver the angle of the slide. The wheel widens or closes it, the
+ * throttle keeps it, and without the throttle the car straightens.
+ * angle = size of the slide, side = where the nose points (1 left), path = how fast the direction of travel turns.
+ */
+export function slideAssist(
+  yawRate: number,
+  angle: number,
+  side: number,
+  path: number,
+  steer: number,
+  handbrake: number,
+  throttle: number,
+  cfg: CarConfig,
+): number {
+  const into = steer * side;
+  const { driftRate: rate, driftAngle: widest, driftRest: rest } = cfg;
+  let change: number;
+  if (into > 0.05) change = rate * into * (0.45 + 0.55 * throttle + 0.9 * handbrake) * clamp((widest + 0.35 * handbrake - angle) / 0.22, -1, 1);
+  else {
+    // The throttle holds what there is, up to a comfortable angle; the further past it, the sooner it comes back.
+    change = -clamp((angle - rest) * 2, 0, 1.2) * throttle - 1.5 * (1 - throttle) * (1 - handbrake) * clamp(angle / 0.35, 0.3, 1);
+    // Against the slide: closes it steadily, slower near the end, so the car does not whip over.
+    change += rate * into * clamp(angle / 0.3, 0.35, 1);
+  }
+  return clamp((path + side * change - yawRate) * 11, -13, 13);
 }
 
 /** Straight ahead a rear-drive car is kept in line; turning the wheel is a request to slide. */

@@ -1,4 +1,4 @@
-import { Color, Vector2, Vector3, type Material } from 'three';
+import { Color, ShaderChunk, Vector2, Vector3, type Material } from 'three';
 
 /** Values shared by every material in the world; changing one changes them all. */
 export const air = {
@@ -19,8 +19,16 @@ export const air = {
   uSkyLow: { value: new Color(0.8, 0.9, 1) },
   uSkyHigh: { value: new Color(0.2, 0.5, 0.8) },
   uGlint: { value: new Color(1, 1, 1) },
-  /** Car position in shifted coordinates, for grass that bends away. */
+  /** Car position in shifted coordinates: grass bends away from it, and distances of detail are measured from it. */
   uCar: { value: new Vector3() },
+  /** Where detailed trees take over from simple ones, and where things disappear, metres. */
+  uSpan: { value: new Vector2(165, 600) },
+  /** How far grass grows, metres, and how many tufts a full patch has. */
+  uMeadow: { value: new Vector2(92, 700) },
+  /** Where the built land ends, metres. Everything near this edge lies lower and rises out of the haze as one drives. */
+  uEdge: { value: 580 },
+  /** How far ruts, holes and stones on the road are shown. */
+  uTrack: { value: 84 },
 };
 
 export interface WeaveOptions {
@@ -46,6 +54,29 @@ export interface WeaveOptions {
   fragmentBody?: string;
 }
 
+/**
+ * Things stand up from the ground at the edge of sight instead of appearing at once. Near and far
+ * versions of a tree overlap for a few metres: the new one grows inside the old one.
+ * span: x = 0 always, 1 near version, 2 far version; y = how far this kind is drawn.
+ */
+export const RISE_HEAD = 'attribute vec2 span; uniform vec2 uSpan;';
+export const RISE_BODY = /* glsl */ `
+  #ifdef USE_INSTANCING
+    float away = distance((modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xz, uCar.xz);
+    float last = min(span.y, uSpan.y);
+    float rise = 1.0 - smoothstep(last * 0.84, last, away);
+    float mark = uSpan.x * (0.95 + 0.1 * fract(instanceMatrix[0].x * 7.31));
+    if (span.x > 1.5) rise *= away < mark - 4.0 ? 0.0 : mix(0.5, 1.0, smoothstep(mark - 4.0, mark, away));
+    else if (span.x > 0.5) rise *= away > mark + 4.0 ? 0.0 : mix(0.8, 1.0, smoothstep(mark + 4.0, mark, away));
+    transformed *= rise;
+  #endif`;
+
+/** Shadows end softly at the border of the shadow map. */
+const SOFT_EDGE = ShaderChunk.lights_fragment_begin.replace(
+  /getShadow\( directionalShadowMap\[ i \],([^?:]*?)vDirectionalShadowCoord\[ i \] \)/,
+  'mix(1.0, getShadow( directionalShadowMap[ i ],$1vDirectionalShadowCoord[ i ] ), airEdge(vDirectionalShadowCoord[ i ].xy))',
+);
+
 const HEAD = /* glsl */ `
 varying vec3 vAirView;
 uniform vec3 uSunDir;
@@ -55,6 +86,7 @@ uniform float uShade;
 uniform vec2 uDrift;
 uniform vec3 uThrough;
 uniform float uTime;
+float airEdge(vec2 p) { vec2 e = smoothstep(0.5, 0.41, abs(p - 0.5)); return e.x * e.y; }
 float airHash(vec2 p) { p = mod(p, 32.0); return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 float airNoise(vec2 p) {
   vec2 i = floor(p);
@@ -71,19 +103,27 @@ export function weave<T extends Material>(material: T, o: WeaveOptions = {}): T 
     const sway = `
       vec3 root = vec3(0.0);
       #ifdef USE_INSTANCING
-        root = instanceMatrix[3].xyz;
+        root = (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
       #endif
       float up = max(position.y, 0.0);
-      float phase = root.x * 0.13 + root.z * 0.17;
+      // Whole turns in 512 m, the step in which the world origin moves: the trees never notice it.
+      float phase = root.x * 0.1349903 + root.z * 0.1718059;
       float gust = up * up * 0.0032 * (0.35 + uWind * 1.7);
       transformed.x += (sin(uTime * 1.25 + phase) + 0.4 * sin(uTime * 3.1 + phase * 2.0)) * gust;
-      transformed.z += cos(uTime * 1.05 + phase * 1.3) * gust;`;
+      transformed.z += cos(uTime * 1.05 + phase * 2.0) * gust;`;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vAirView;\nuniform float uTime;\nuniform float uWind;\nuniform vec3 uCar;\n${o.vertexHead ?? ''}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vAirView;\nuniform float uTime;\nuniform float uWind;\nuniform vec3 uCar;\nuniform float uEdge;\n${o.vertexHead ?? ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${o.sway ? sway : ''}\n${o.vertexBody ?? ''}`)
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvAirView = mvPosition.xyz;');
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        ${o.far ? '' : `float brink = smoothstep(uEdge * 0.84, uEdge, length(mvPosition.xyz));
+        if (brink > 0.0) {
+          mvPosition.xyz -= viewMatrix[1].xyz * brink * brink * 70.0;
+          gl_Position = projectionMatrix * mvPosition;
+        }`}
+        vAirView = mvPosition.xyz;`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${HEAD}\n${o.fragmentHead ?? ''}`)
+      .replace('#include <lights_fragment_begin>', SOFT_EDGE)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${o.fragmentColor ?? ''}`)
       .replace(
         '#include <normal_fragment_begin>',

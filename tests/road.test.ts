@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_GRADE, MIN_RADIUS, ROAD_STEP } from '../src/world/road';
-import { scatterTile } from '../src/world/props';
+import { scatterTile, type Prop } from '../src/world/props';
 import { Terrain, newSample, type GroundSample } from '../src/world/terrain';
 import { World } from '../src/world/world';
 
@@ -72,7 +72,9 @@ describe('рельеф', () => {
     const g = sample();
     for (let iz = 0; iz < 12; iz++) {
       for (let ix = -4; ix < 4; ix++) {
-        for (const p of scatterTile(terrain, ix, iz)) {
+        const props: Prop[] = [];
+        for (const _ of scatterTile(terrain, ix, iz, props));
+        for (const p of props) {
           if (p.type !== 'solid') continue;
           terrain.sample(p.x, p.z, g);
           expect(g.d - p.radius).toBeGreaterThan(g.halfWidth + 1);

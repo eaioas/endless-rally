@@ -14,6 +14,7 @@ import {
   WebGLRenderer,
   type PerspectiveCamera,
 } from 'three';
+import { approach } from '../core/rng';
 import type { Quality } from '../core/save';
 import { air } from './atmosphere';
 import { Clouds } from './clouds';
@@ -110,7 +111,9 @@ export class Stage {
   readonly clouds = new Clouds();
   private mood: Mood = newMood();
   private readonly drift = new Vector3();
-  private sight = 608;
+  /** How far the haze lets one see, and where it is heading after a change of detail. */
+  sight = 608;
+  private goal = 608;
   private readonly fog = new Fog(0xffffff, 100, 400);
   private readonly fill = new HemisphereLight(0xffffff, 0x888888, 1.5);
   private readonly sun = new DirectionalLight(0xffffff, 2.7);
@@ -168,10 +171,11 @@ export class Stage {
     this.root.add(this.sky, this.clouds.mesh);
   }
 
-  /** Shadow sharpness and sight distance for a level of detail. */
-  setQuality(quality: Quality, land: number) {
+  /** Shadow sharpness and sight distance for a level of detail. smoothly = somebody is looking: the haze moves slowly. */
+  setQuality(quality: Quality, land: number, smoothly = false) {
     this.painter.quality = quality;
-    this.sight = land - 12;
+    this.goal = land - 12;
+    if (!smoothly) this.sight = this.goal;
     const size = quality === 'high' ? 2048 : quality === 'medium' ? 1536 : 1024;
     const { shadow } = this.sun;
     if (shadow.mapSize.x !== size) {
@@ -179,7 +183,14 @@ export class Stage {
       shadow.map?.dispose();
       shadow.map = null;
     }
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality === 'low' ? 1.5 : 2));
+    // With the pixel filter on, a sharper picture than this only heats the phone: the eye sees no difference.
+    const sharp = this.painter.lines > 0 ? { high: 2, medium: 1.5, low: 1.25 } : { high: 2, medium: 2, low: 1.5 };
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, sharp[quality]));
+  }
+
+  /** Call when a new world is in place, before anybody drives. */
+  warm(camera: PerspectiveCamera) {
+    this.painter.warm(this.renderer, this.scene, camera);
   }
 
   resize(camera: PerspectiveCamera) {
@@ -205,6 +216,8 @@ export class Stage {
     this.drift.x += dt * (3 + wind * 9);
     this.drift.z += dt * (1 + wind * 3);
     this.clouds.update(dt, around, mood.cloud, wind, mood.cloudColor);
+    this.sight = approach(this.sight, this.goal, dt * 45);
+    air.uEdge.value = this.sight - 10;
     this.fog.color.copy(mood.low);
     this.fog.far = Math.min(mood.fogFar, this.sight);
     this.fog.near = mood.fogNear * (this.fog.far / mood.fogFar);
@@ -230,10 +243,11 @@ export class Stage {
     u.slide.value.set(around.x / 90000, around.x / 45000, around.x / 22000);
   }
 
-  /** focus = where shadows are needed most, a little ahead of the car. */
-  render(camera: PerspectiveCamera, focus: Vector3) {
+  /** focus = where shadows are needed most, a little ahead of the car; car = where distances of detail are measured from. */
+  render(camera: PerspectiveCamera, focus: Vector3, car: Vector3) {
     // Whole steps only: a constantly sliding origin would make shadow edges swim.
     this.root.position.set(-Math.round(focus.x / 512) * 512, 0, -Math.round(focus.z / 512) * 512);
+    air.uCar.value.copy(car).add(this.root.position);
     const snap = 124 / 2048 / Math.max(this.sunDir.y, 0.2);
     const tx = Math.round(focus.x / snap) * snap;
     const tz = Math.round(focus.z / snap) * snap;

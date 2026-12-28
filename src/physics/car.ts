@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from 'three';
-import { approach, clamp } from '../core/rng';
-import { absScale, biteLimit, steerAngle, tractionScale, yawAssist } from './assists';
+import { approach, clamp, lerp } from '../core/rng';
+import { absScale, biteLimit, isSliding, slideAssist, slideSteer, steerAngle, tractionScale, yawAssist } from './assists';
 import { DEFAULT_CAR, type CarConfig } from './carConfig';
 import { CARS, type EngineSpec } from './cars';
 import { Drivetrain } from './drivetrain';
@@ -57,6 +57,8 @@ export interface Wheel {
 }
 
 const UP = new Vector3(0, 1, 0);
+/** After a slide the wheel wakes up over this time, seconds, so catching the car does not throw it the other way. */
+const SETTLE = 0.3;
 
 /** Points of the body shell that can hit the ground, in car space. */
 function hullPoints(c: CarConfig): [number, number, number][] {
@@ -93,6 +95,8 @@ export class Car {
   braking = false;
   /** Angle between the nose and the direction of travel, positive = sliding left. */
   drift = 0;
+  /** The driver is holding the car in a slide. */
+  sliding = false;
   /** Forward speed, m/s. */
   speed = 0;
   airTime = 0;
@@ -103,6 +107,8 @@ export class Car {
   /** Downward speed at the moment the wheels touch down after a jump, m/s; 0 on every other step. */
   landing = 0;
 
+  /** Seconds left of the calm after a slide. */
+  private settle = 0;
   private readonly forward = new Vector3();
   private readonly left = new Vector3();
   private readonly up = new Vector3();
@@ -164,6 +170,7 @@ export class Car {
     this.spin.set(0, 0, 0);
     this.steer = 0;
     this.drift = 0;
+    this.sliding = false;
     this.speed = 0;
     this.airTime = 0;
     this.impact = 0;
@@ -217,6 +224,12 @@ export class Car {
     let targetSteer = steerAngle(input.steer, Math.max(0, this.speed), this.drift, cfg);
     const travel = Math.atan2(vLeft + this.spin.dot(this.up) * cfg.frontAxle, Math.max(1, this.speed));
     targetSteer = biteLimit(targetSteer, travel, this.wheels[0].surface.peakLat, input.steer, this.speed, cfg);
+    this.sliding = isSliding(this.sliding, Math.abs(this.drift), this.speed, throttle, input.handbrake, cfg);
+    this.settle = this.sliding ? SETTLE : Math.max(0, this.settle - dt);
+    if (this.sliding) {
+      const side = -Math.sign(this.drift);
+      targetSteer = lerp(targetSteer, slideSteer(input.steer * side, side, travel, this.wheels[0].surface.peakLat), cfg.driftHold);
+    }
     this.steer = approach(this.steer, targetSteer, cfg.steerRate * dt);
 
     this.suspension(dt);
@@ -344,7 +357,7 @@ export class Car {
       spinSlip = Math.max(spinSlip, over / Math.max(Math.abs(this.speed), 4) / w.surface.peakLong);
     }
     // With rear drive only, pulling the handbrake also means pressing the clutch.
-    const power = open && rearOnly ? 0 : throttle * tractionScale(spinSlip, steerInput, cfg);
+    const power = open && rearOnly ? 0 : throttle * tractionScale(spinSlip, this.sliding ? 1 : steerInput, cfg);
     const drive = this.drivetrain.update(
       dt,
       power,
@@ -441,7 +454,22 @@ export class Car {
     const contacts = this.wheels.reduce((n, w) => n + (w.grounded ? 1 : 0), 0);
     if (contacts >= 2) {
       const yawRate = this.spin.dot(this.up);
-      const accel = yawAssist(yawRate, this.drift, flat, input.steer, input.handbrake, throttle, brake, this.wheels[0].surface.mu, cfg);
+      let accel = yawAssist(yawRate, this.drift, flat, input.steer * (1 - this.settle / SETTLE), input.handbrake, throttle, brake, this.wheels[0].surface.mu, cfg);
+      if (this.sliding) {
+        const { velocity: v, force: f } = this;
+        const square = Math.max(9, v.x * v.x + v.z * v.z);
+        const path = (f.x * v.z - f.z * v.x) / (cfg.mass * square);
+        const against = Math.min(0, f.x * v.x + f.z * v.z) / square;
+        f.x -= v.x * against * cfg.driftCarry * throttle * cfg.driftHold;
+        f.z -= v.z * against * cfg.driftCarry * throttle * cfg.driftHold;
+        // This is how the driver chooses the line: wheel into the slide tightens it, wheel against opens it.
+        const ask = clamp(0.4 - 0.6 * input.steer * Math.sign(this.drift), 0, 1);
+        const pull = (-Math.sin(this.drift) * cfg.driftPull * cfg.driftHold * ask * (0.35 + 0.65 * throttle) * cfg.mass * cfg.gravity * Math.min(1, this.wheels[2].surface.mu)) / Math.sqrt(square);
+        f.x += v.z * pull;
+        f.z -= v.x * pull;
+        const slide = slideAssist(yawRate, Math.abs(this.drift), -Math.sign(this.drift), path, input.steer, input.handbrake, throttle, cfg);
+        accel = lerp(accel, slide, cfg.driftHold);
+      }
       this.torque.addScaledVector(this.up, (accel * cfg.inertiaYaw * contacts) / 4);
     } else if (contacts === 0 && this.up.y > 0.2 && cfg.assistAir > 0) {
       const n = this.ground.normal(this.position.x, this.position.z, this.v1);

@@ -27,6 +27,8 @@ export class ChaseCamera {
   private time = 0;
   private readonly eye = new Vector3();
   private readonly look = new Vector3();
+  /** Where the camera points; the length means nothing. */
+  readonly direction = new Vector3(0, 0, 1);
   private readonly up = new Vector3(0, 1, 0);
   private readonly matrix = new Matrix4();
 
@@ -99,6 +101,7 @@ export class ChaseCamera {
       cam.fov += (fov - cam.fov) * (1 - Math.exp(-4 * dt));
       cam.updateProjectionMatrix();
     }
+    this.direction.subVectors(this.look, this.eye);
     // Set directly: Object3D.lookAt works in world space, and this camera lives in a shifted parent.
     cam.position.copy(this.eye);
     cam.quaternion.setFromRotationMatrix(this.matrix.lookAt(this.eye, this.look, this.up));

@@ -11,6 +11,7 @@ import { Life } from '../render/life';
 import { Water } from '../render/water';
 import { WorldView } from '../render/worldView';
 import type { ClimateOptions } from '../world/climate';
+import type { ReliefName } from '../world/relief';
 import { World } from '../world/world';
 import type { TimedRun } from './timedRun';
 
@@ -36,11 +37,12 @@ export interface SessionOptions {
   start: number;
   /** A timed rally has more spectators; `gates` are extra places with a crowd on both sides. */
   rally?: boolean;
+  relief?: ReliefName;
   gates?: number[];
 }
 
 export function createSession(o: SessionOptions, config: CarConfig, engine: EngineSpec, surface: SurfaceName | null, quality: Quality, root: Group): Session {
-  const world = new World(hashString(o.seed), o.climate, o.rally ?? false);
+  const world = new World(hashString(o.seed), o.climate, o.rally ?? false, o.relief);
   world.surfaceOverride = surface;
   const view = new WorldView(world);
   view.setQuality(quality);

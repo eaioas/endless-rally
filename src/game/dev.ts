@@ -1,6 +1,7 @@
 import type { AssistLevel } from '../physics/assists';
 import type { CarInput } from '../physics/car';
 import type { View } from '../render/camera';
+import type { ReliefName } from '../world/relief';
 import type { Season, WeatherKind } from '../world/climate';
 import { DT, type Game } from './game';
 
@@ -16,6 +17,7 @@ export interface Scene {
   livery?: number;
   view?: View;
   assists?: AssistLevel;
+  relief?: ReliefName;
   /** Timed rally: many more spectators. */
   rally?: boolean;
   /** Seconds the autopilot drives before the picture is taken. */
@@ -40,7 +42,7 @@ export class Dev {
     if (o.assists) game.settings.assists = o.assists;
     game.takeCar();
     game.settings.time = 'day';
-    game.build({ seed: o.seed ?? 'test1', climate: { season: o.season ?? 'summer', weather: o.weather ?? 'clear' }, start: 40, rally: o.rally });
+    game.build({ seed: o.seed ?? 'test1', climate: { season: o.season ?? 'summer', weather: o.weather ?? 'clear' }, start: 40, rally: o.rally, relief: o.relief });
     game.air.hour = o.hour ?? 10;
     game.chase.view = o.view ?? 'chase';
     game.enter('drive');
@@ -113,6 +115,50 @@ export class Dev {
     times.sort((a, b) => a - b);
     const at = (share: number) => +times[Math.min(frames - 1, Math.floor(frames * share))].toFixed(1);
     return { median: at(0.5), p95: at(0.95), p99: at(0.99), worst: at(1), over16: times.filter((t) => t > 16.6).length };
+  }
+
+  /**
+   * How often building the world was visible. In every frame the camera stands still and the picture is
+   * taken before and after the world was extended: any difference is something that popped up.
+   */
+  pops(seconds = 8, kmh = 130) {
+    const { game } = this;
+    const { car, world, view, effects, life } = game.session;
+    const { road } = world.terrain;
+    const shots = [0, 1].map(() => Object.assign(document.createElement('canvas'), { width: 370, height: 180 }).getContext('2d', { willReadFrequently: true })!);
+    const take = (k: number) => {
+      game.stage.render(game.chase.camera, car.position, car.position);
+      shots[k].drawImage(game.stage.renderer.domElement, 0, 0, 370, 180);
+      return shots[k].getImageData(0, 0, 370, 180).data;
+    };
+    game.enter('drive');
+    effects.root.visible = life.root.visible = false;
+    let s = game.s;
+    let pops = 0;
+    let worst = 0;
+    for (let i = 0; i < (seconds + 2) * 60; i++) {
+      s += kmh / 3.6 / 60;
+      car.place(road.at(road.x, s), road.at(road.z, s), road.at(road.heading, s));
+      game.chase.snap(car, car.position);
+      game.chase.update(1 / 60, car, car.position, car.rotation, (x, z) => world.height(x, z));
+      const build = () => view.update(car.position.x, car.position.z, 1 / 60, 4, game.chase.direction);
+      // The first two seconds only bring the building up to speed.
+      if (i < 120) {
+        build();
+        continue;
+      }
+      const before = take(0);
+      build();
+      const after = take(1);
+      let changed = 0;
+      for (let p = 0; p < before.length; p += 4) if (Math.max(Math.abs(before[p] - after[p]), Math.abs(before[p + 1] - after[p + 1]), Math.abs(before[p + 2] - after[p + 2])) > 10) changed++;
+      if (changed > 25) pops++;
+      worst = Math.max(worst, changed / (370 * 180));
+    }
+    effects.root.visible = life.root.visible = true;
+    game.putOnRoad(s);
+    this.freeze();
+    return { pops, worstShare: +(worst * 100).toFixed(2) };
   }
 
   /** Loads worlds one after another: the numbers must settle, not grow. */

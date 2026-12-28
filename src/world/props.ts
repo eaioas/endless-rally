@@ -6,6 +6,8 @@ import { newSample, type GroundSample, type Terrain } from './terrain';
 
 export type PropKind =
   | 'spruce' | 'pine' | 'birch' | 'oak' | 'dead'
+  | 'larch' | 'poplar' | 'willow' | 'rowan' | 'maple'
+  | 'juniper' | 'briar' | 'log' | 'fireweed'
   | 'rock' | 'bush' | 'stump' | 'mushroom' | 'haystack'
   | 'post' | 'fence' | 'arrow' | 'tape' | 'tent' | 'banner' | 'pole'
   | 'house' | 'barn' | 'mill';
@@ -29,12 +31,50 @@ const CELL = 8;
 
 export const tileKey = (ix: number, iz: number) => `${ix},${iz}`;
 
-/** Trees, rocks and bushes for one square of land. */
-export function scatterTile(terrain: Terrain, ix: number, iz: number): Prop[] {
-  const rng = mulberry32(hashInts(terrain.seed, 211, ix, iz));
+/** Some trees of the four old kinds become others. The place and size stay, so the world does not shift. */
+function variety(terrain: Terrain, kind: PropKind, x: number, z: number, gap: number, roll: number): PropKind {
+  const grove = terrain.noise(x / 150 + 300, z / 150);
+  if (kind === 'spruce' || kind === 'pine') return roll < clamp(0.1 + grove * 0.9, 0, 0.6) ? 'larch' : kind;
+  if (kind !== 'birch' && kind !== 'oak') return kind;
+  if (roll < 0.6) {
+    // Willows lean over water: look a few steps around for some.
+    const g = newSample();
+    for (const [dx, dz] of [[11, 0], [-11, 0], [0, 11], [0, -11]]) if (terrain.sample(x + dx, z + dz, g).water > g.y) return 'willow';
+  }
+  if (roll > (gap < 40 ? 0.76 : 0.9)) return 'rowan';
+  if (grove < -0.12 && roll < 0.42) return 'poplar';
+  return roll < (kind === 'oak' ? 0.5 : 0.2) + grove * 0.5 ? 'maple' : kind;
+}
+
+/** Bushes, tall flowers and fallen trunks between the trees, from their own dice. */
+function* undergrowth(terrain: Terrain, ix: number, iz: number, props: Prop[]): Generator<void, void> {
+  const rng = mulberry32(hashInts(terrain.seed, 403, ix, iz));
   const g: GroundSample = newSample();
-  const props: Prop[] = [];
+  for (let n = 0; n < 90; n++) {
+    if (n % 15 === 14) yield;
+    const x = (ix + rng()) * TILE;
+    const z = (iz + rng()) * TILE;
+    const [roll, size, turn, tint] = [rng(), rng(), rng() * Math.PI * 2, rng()];
+    const patch = terrain.noise(x / 60 + 500, z / 60);
+    const forest = terrain.noise(x / 230 + 90, z / 230);
+    const kind: PropKind | null =
+      patch > 0.42 && roll < 0.85 ? 'fireweed' : patch < -0.45 && roll < 0.4 ? 'juniper' : roll > 0.93 ? 'briar' : forest > 0 && roll > 0.89 ? 'log' : null;
+    if (!kind) continue;
+    terrain.sample(x, z, g);
+    const gap = g.d - g.halfWidth;
+    if (gap < (kind === 'log' ? 6 : kind === 'juniper' ? 3.4 : 2.2) || g.water > g.y - 0.25 || terrain.land.plotAt(g) !== 'wild') continue;
+    const scale = lerp(0.75, 1.3, size);
+    props.push({ x, y: g.y, z, turn, tint, broken: false, kind, scale, radius: 0.5 * scale, height: 0.7 * scale, type: 'soft' });
+  }
+}
+
+/** Trees, rocks and bushes for one square of land, added to `props`. May be stopped at any `yield` and continued later. */
+export function* scatterTile(terrain: Terrain, ix: number, iz: number, props: Prop[]): Generator<void, void> {
+  const rng = mulberry32(hashInts(terrain.seed, 211, ix, iz));
+  const own = mulberry32(hashInts(terrain.seed, 401, ix, iz));
+  const g: GroundSample = newSample();
   for (let cz = 0; cz < TILE; cz += CELL) {
+    yield;
     for (let cx = 0; cx < TILE; cx += CELL) {
       const x = ix * TILE + cx + rng() * CELL;
       const z = iz * TILE + cz + rng() * CELL;
@@ -42,6 +82,7 @@ export function scatterTile(terrain: Terrain, ix: number, iz: number): Prop[] {
       const size = rng();
       const turn = rng() * Math.PI * 2;
       const tint = rng();
+      const other = own();
       const forest = clamp(0.34 + 0.72 * terrain.noise(x / 230 + 90, z / 230), 0.04, 0.88);
       if (roll > forest * 0.84 + 0.26) continue;
       terrain.sample(x, z, g);
@@ -69,7 +110,8 @@ export function scatterTile(terrain: Terrain, ix: number, iz: number): Prop[] {
           else props.push({ ...base, kind: 'bush', scale: scale * 2.4, radius: 0.5, height: 0.8, type: 'soft' });
           continue;
         }
-        const kind: PropKind = pick > 0.965 ? 'dead' : zone > 0.28 ? 'spruce' : zone > 0.02 ? 'pine' : zone > -0.38 ? 'birch' : 'oak';
+        let kind: PropKind = pick > 0.965 ? 'dead' : zone > 0.28 ? 'spruce' : zone > 0.02 ? 'pine' : zone > -0.38 ? 'birch' : 'oak';
+        kind = variety(terrain, kind, x, z, gap, other);
         const scale = lerp(0.75, 1.45, size);
         props.push({ ...base, kind, scale, radius: (kind === 'oak' ? 0.42 : 0.3) * scale, height: 6 * scale, type: 'solid' });
       } else if (roll < treeChance + 0.035) {
@@ -89,7 +131,7 @@ export function scatterTile(terrain: Terrain, ix: number, iz: number): Prop[] {
       }
     }
   }
-  return props;
+  yield* undergrowth(terrain, ix, iz, props);
 }
 
 export const POLE_STEP = 18;

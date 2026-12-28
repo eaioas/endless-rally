@@ -59,6 +59,20 @@ export interface CarConfig {
   /** Angle of slide the help above aims for, radians: past it the car is on its own. */
   turnAngle: number;
 
+  /** Command over a slide, 0..1: the wheel sets its angle and the throttle keeps it. 0 = the car straightens by itself. */
+  driftHold: number;
+  /** Angles of slide, radians: the widest one the wheel asks for, and the widest the throttle alone keeps. */
+  driftAngle: number;
+  driftRest: number;
+  /** How fast the wheel changes the angle, rad/s. */
+  driftRate: number;
+  /** How far past an ordinary corner a slide begins with the throttle open, radians. */
+  driftFrom: number;
+  /** Share of the speed lost to sliding that the throttle gives back. */
+  driftCarry: number;
+  /** How strongly a sliding car is drawn to where its nose points, shares of gravity. */
+  driftPull: number;
+
   assistCounterSteer: number;
   assistYawDamp: number;
   assistSpin: number;
@@ -120,6 +134,14 @@ export const DEFAULT_CAR: CarConfig = {
   turnLift: 1.2,
   turnBrake: 1.8,
   turnAngle: 0.3,
+
+  driftHold: 1,
+  driftAngle: 0.8,
+  driftRest: 0.62,
+  driftRate: 1.1,
+  driftFrom: 0.32,
+  driftCarry: 0.5,
+  driftPull: 0.6,
 
   assistCounterSteer: 0.35,
   assistYawDamp: 3.3,
