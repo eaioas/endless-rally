@@ -3,7 +3,7 @@ import { Course, RAIL_CLEAR, between, layRail, padShape, pathDistance, railShape
 import type { Canyon } from './canyon';
 import { RARE } from './climate';
 import { PLOT_LENGTH, type Land } from './land';
-import { landMix, type Lands } from './lands';
+import { COLD, landMix, type Lands } from './lands';
 import { ROAD_STEP, type Road } from './road';
 
 /** Things to do and to meet along a free drive. Nothing is lost by passing them. */
@@ -39,6 +39,8 @@ export interface Find {
 const ROUND: DeedKind[] = ['drift', 'radar', 'jump', 'traffic', 'herd', 'tree', 'drift', 'train', 'wash', 'jump', 'traffic', 'dust'];
 /** These go into the album, so only every RARE-th of them takes place. Where another one would have been the road is just a road. */
 const SCARCE: DeedKind[] = ['herd', 'train', 'dust'];
+/** These need solid ground. */
+const ASHORE: DeedKind[] = ['traffic', 'herd', 'train', 'tree', 'wash'];
 /** Metres between two finds, on average as rare as everything in the album. */
 const FIND_GAP: [number, number] = [1000 * RARE, 2100 * RARE];
 /** Lengths of a stretch for slides, in steps of a hundred metres: the number stands on its arch. */
@@ -50,6 +52,8 @@ const RAMP = 12;
 const LIP = 1.05;
 const DROP = 2.6;
 const DUSTY = landMix({ steppe: 1, red: 1, desert: 1 });
+/** It never rains there, so no flood takes the road away. */
+const RAINLESS = landMix({ desert: 1 });
 /** Length of the drive beside a railway, the longest that fits. */
 const RACES = [600, 480, 380];
 /** Events are looked up by pieces of road of this length. */
@@ -223,7 +227,14 @@ export class DeedPlan {
     return turn > (b - a) * 0.0045;
   }
 
+  /** Cows, trees, trains and tractors have nothing to do on the frozen sea. */
+  private ashore(a: number, b: number): boolean {
+    return this.lands.value(a, COLD) === 0 && this.lands.value(b, COLD) === 0;
+  }
+
   private *find(kind: DeedKind, from: number, side: number): Generator<void, Omit<Deed, 'id' | 'kind' | 'side'> | null> {
+    if (ASHORE.includes(kind) && !this.ashore(from, from + 1400)) return null;
+    if (kind === 'wash' && (this.lands.value(from, RAINLESS) > 0 || this.lands.value(from + 800, RAINLESS) > 0)) return null;
     if (kind === 'drift') return yield* this.slide(from);
     let course: Course | null = null;
     for (let s = from; s < from + 700; s += 8) {
@@ -278,7 +289,7 @@ export class DeedPlan {
     road.ensureLength(from + 1200);
     for (let s = from; s < from + 700; s += 14) {
       this.findFrom = s;
-      if (!this.free(s - 30, s + 30) || Math.abs(this.bend(s)) > 1 / 60) continue;
+      if (!this.free(s - 30, s + 30) || Math.abs(this.bend(s)) > 1 / 60 || !this.ashore(s - 60, s + 60)) continue;
       if (this.list.some((d) => d.rail && s > d.from - 60 && s < d.to + 60)) continue;
       const i = Math.round(s / ROAD_STEP);
       const h = road.heading[i];

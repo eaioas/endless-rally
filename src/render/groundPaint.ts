@@ -43,13 +43,16 @@ const DARK = hex(0x120d0c);
 /** The floor of the jungle, light and dark, and the clay of its road. */
 const JUNGLE = { deep: [hex(0x3f7a2c), hex(0x275526), hex(0x8f4b2c)], bright: [hex(0x6fb03c), hex(0x4a9038), hex(0xb5683a)] };
 
+/** Snow over the ice in the light, in the hollows, and ice that looks out of it; clear ice, deep and shallow; the road through both. */
+const SEA = { snow: [hex(0xfbfdff), hex(0xb4d2e6), hex(0x7fc4da)], glass: [hex(0x0f5668), hex(0x2f98a4), hex(0x55bcc0)], road: { pack: hex(0x6fb9d2), glass: hex(0xdfeaf0) }, slush: hex(0xb9d3de) };
+
 /** Colours of the land by place and season. Every method writes into `out` and returns it. */
 export class GroundPaint {
   private mix: SeasonMix = { summer: 1, autumn: 0, winter: 0, spring: 0 };
   /** Seasons change over hundreds of metres, so one answer serves a strip of eight. */
   private readonly strips = new Map<number, SeasonMix>();
   private readonly extras = new Map<number, { touch: Touch; lands: LandMix; look: LandLook }>();
-  private extra: { touch: Touch; lands: LandMix; look: LandLook } = { touch: { bloom: 0, heat: 0, bare: 0, thaw: 0 }, lands: landMix({ forest: 1 }), look: { desert: 'dunes', jungle: 'deep', canyon: 'red' } };
+  private extra: { touch: Touch; lands: LandMix; look: LandLook } = { touch: { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 }, lands: landMix({ forest: 1 }), look: { desert: 'dunes', jungle: 'deep', canyon: 'red', sea: 'pack' } };
   private readonly state: RoadState = { dirt: 0, mud: 0, wet: 0, snow: 0, ice: 0, leaves: 0 };
   private readonly c2 = new Color();
   private readonly c3 = new Color();
@@ -68,7 +71,7 @@ export class GroundPaint {
       mix = this.world.climate.mix(this.world.routeAt(strip * 8 + 4), { summer: 0, autumn: 0, winter: 0, spring: 0 });
       this.strips.set(strip, mix);
       const s = this.world.routeAt(strip * 8 + 4);
-      extra = { touch: this.world.climate.touch(s, { bloom: 0, heat: 0, bare: 0, thaw: 0 }), lands: this.world.terrain.lands.mix(s, landMix()), look: this.world.terrain.lands.look(s) };
+      extra = { touch: this.world.climate.touch(s, { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 }), lands: this.world.terrain.lands.mix(s, landMix()), look: this.world.terrain.lands.look(s) };
       this.extras.set(strip, extra);
     }
     this.extra = extra;
@@ -118,11 +121,37 @@ export class GroundPaint {
     }
     const snow = groundSnow(mix.winter, t.noise2, x, z);
     if (snow > 0) out.lerp(this.c2.copy(SNOW[0]).lerp(SNOW[1], clamp(0.3 + b + slope * 0.8, 0, 1)), snow * (1 - 0.5 * smoothstep(0.7, 1.2, slope)));
+    if (lands.sea > 0) out.lerp(this.frozen(x, z, slope, look.sea, touch.melt), smoothstep(0.4, 0.9, lands.sea));
     return out;
   }
 
-  private readonly roadTouch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0 };
-  private readonly roadLook: { s: number; heat: number; lands: LandMix; look: LandLook } = { s: NaN, heat: 0, lands: landMix(), look: { desert: 'dunes', jungle: 'deep', canyon: 'red' } };
+  /** The sea: snow in waves with ice between them, or clear ice whose cracks and snow the shader draws. */
+  private frozen(x: number, z: number, slope: number, look: LandLook['sea'], melt: number): Color {
+    const t = this.world.terrain;
+    const ridge = t.sea.ridge(x, z, look);
+    if (look === 'glass') {
+      const [deep, middle, shallow] = SEA.glass;
+      return this.c2.copy(deep).lerp(middle, clamp(0.5 + 0.7 * t.noise(x / 120, z / 160), 0, 1)).lerp(shallow, clamp(t.noise2(x / 60, z / 44), 0, 1) * 0.6 + ridge * 0.4);
+    }
+    const [light, shade, bare] = SEA.snow;
+    const wave = 0.5 + 0.5 * t.noise(x / 26, z / 9);
+    this.c2.copy(light).lerp(shade, clamp(0.75 * (1 - wave) ** 1.5 + slope * 1.4 + ridge * 0.35, 0, 1));
+    this.c2.lerp(bare, smoothstep(0.42, 0.62, t.noise2(x / 52, z / 30) + (1 - wave) * 0.12) * 0.85);
+    return this.c2.lerp(SEA.slush, melt * 0.4);
+  }
+
+  /** For the shader of the ground, three numbers: how clear the ice is at this place, how much water stands on it, and whether snow drifts here. */
+  ice(z: number, out: Float32Array | number[], at: number) {
+    this.season(z);
+    const { lands, look, touch } = this.extra;
+    if (lands.sea <= 0) return;
+    out[at + 2] = smoothstep(0.7, 1, lands.sea);
+    out[at] = look.sea === 'glass' ? smoothstep(0.55, 0.98, lands.sea) : 0;
+    out[at + 1] = touch.melt * smoothstep(0.75, 1, lands.sea);
+  }
+
+  private readonly roadTouch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
+  private readonly roadLook: { s: number; heat: number; lands: LandMix; look: LandLook } = { s: NaN, heat: 0, lands: landMix(), look: { desert: 'dunes', jungle: 'deep', canyon: 'red', sea: 'pack' } };
 
   private roadExtra(s: number) {
     const look = this.roadLook;
@@ -148,6 +177,13 @@ export class GroundPaint {
     }
     if (st.snow > 0) out.lerp(this.c2.copy(PACKED_SNOW).multiplyScalar(1 - 0.13 * rut + 0.04 * t.noise2(s / 6, u)), st.snow);
     if (st.ice > 0) out.lerp(ICE, st.ice * 0.85);
+    if (lands.sea > 0) {
+      // Swept ice with the scratches of all who came this way, or a white track over the blue.
+      const scratch = 0.5 + 0.5 * t.noise2(s / 14, u * 3.1);
+      const swept = look.sea === 'pack' ? st.ice : 0.25;
+      this.c2.copy(PACKED_SNOW).lerp(SEA.road[look.sea], swept).multiplyScalar(0.93 + 0.1 * scratch - 0.1 * rut * (look.sea === 'pack' ? 0.4 : 1));
+      out.lerp(this.c2, lands.sea);
+    }
     this.dim(s, out);
     // Ramps are laid with boards.
     if (t.deeds?.onRamp(s)) out.lerp(BOARDS, 0.8).multiplyScalar(Math.floor(s) % 2 ? 1.06 : 0.86);

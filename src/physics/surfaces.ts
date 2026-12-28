@@ -15,7 +15,7 @@ export interface Surface {
   rough: number;
 }
 
-export type SurfaceName = 'gravel' | 'dirt' | 'mud' | 'grass' | 'snow' | 'ice' | 'deepSnow' | 'ford' | 'sand' | 'deepSand' | 'clay';
+export type SurfaceName = 'gravel' | 'dirt' | 'mud' | 'grass' | 'snow' | 'ice' | 'deepSnow' | 'ford' | 'sand' | 'deepSand' | 'clay' | 'seaIce';
 
 export const SURFACES: Record<SurfaceName, Surface> = {
   gravel: { mu: 1.04, peakLat: 0.19, peakLong: 0.16, slide: 0.9, drag: 0.018, rough: 0.016 },
@@ -30,6 +30,8 @@ export const SURFACES: Record<SurfaceName, Surface> = {
   deepSand: { mu: 0.68, peakLat: 0.3, peakLong: 0.28, slide: 0.95, drag: 0.092, rough: 0.02 },
   // Damp red earth: firm until it lets go.
   clay: { mu: 0.97, peakLat: 0.2, peakLong: 0.17, slide: 0.82, drag: 0.026, rough: 0.013 },
+  // Ice of the sea, rough with frost and swept by a plough: it lets go early and gently, and nothing holds the car back.
+  seaIce: { mu: 0.61, peakLat: 0.25, peakLong: 0.2, slide: 0.96, drag: 0.008, rough: 0.005 },
   ice: { mu: 0.32, peakLat: 0.13, peakLong: 0.1, slide: 0.78, drag: 0.008, rough: 0.003 },
 };
 
@@ -45,6 +47,7 @@ export const SURFACE_LABELS: Record<SurfaceName, string> = {
   sand: 'Песок',
   deepSand: 'Глубокий песок',
   clay: 'Красная глина',
+  seaIce: 'Морской лёд',
 };
 
 export function mixSurface(a: Surface, b: Surface, t: number, out: Surface): Surface {

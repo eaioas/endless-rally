@@ -6,6 +6,7 @@ import { Land } from './land';
 import { Lands, landMix, type LandLook } from './lands';
 import { RELIEFS, RoadRelief, type ReliefName } from './relief';
 import { ROAD_STEP, Road, type RoadHit } from './road';
+import { Sea } from './sea';
 
 /** How far from the centreline the ground is shaped by the road. */
 export const ROAD_REACH = 62;
@@ -29,6 +30,7 @@ export class Terrain {
   readonly land: Land;
   readonly lands: Lands;
   readonly canyon: Canyon;
+  readonly sea: Sea;
   readonly deeds: DeedPlan | null;
   readonly relief: RoadRelief;
   private readonly wet = { level: -Infinity };
@@ -48,9 +50,10 @@ export class Terrain {
     this.lands = new Lands(seed, varied);
     this.noise = createNoise2D(mulberry32(hashInts(seed, 7)));
     this.noise2 = createNoise2D(mulberry32(hashInts(seed, 8)));
-    this.road = new Road(seed, (x, z) => this.hills(x, z));
+    this.road = varied ? new Road(seed, (x, z, s) => Sea.lower(this.hills(x, z), this.lands.coast(s)), (s) => this.lands.coast(s)) : new Road(seed, (x, z) => this.hills(x, z));
     this.land = new Land(seed, this.road, this.lands);
     this.canyon = new Canyon(seed, this.road, this.land, this.lands, this.noise, this.noise2);
+    this.sea = new Sea(seed, this.road, this.land, this.lands, this.noise, this.noise2);
     this.deeds = eventful ? new DeedPlan(seed, this.road, this.land, this.lands, this.canyon, (x, z) => this.natural(x, z)) : null;
     this.relief = new RoadRelief(seed, this.noise, this.noise2, RELIEFS[relief]);
   }
@@ -67,6 +70,8 @@ export class Terrain {
     const y = this.hills(x, z) + 0.5 * this.noise2(x / 17, z / 17);
     if (!this.lands.varied) return y;
     const s = this.road.indexAtZ(z) * ROAD_STEP;
+    const coast = this.lands.coast(s);
+    if (coast > 0) return Sea.lower(y, coast) + this.sea.swell(x, z, this.lands.look(s).sea) * this.sea.share(s);
     const sand = this.lands.value(s, SANDY);
     return sand > 0 ? y + this.dunes(x, z, this.lands.look(s).desert) * sand : y;
   }
@@ -79,6 +84,11 @@ export class Terrain {
     const crest = t < 0.72 ? (t / 0.72) ** 1.7 : (1 - t) / 0.28;
     const high = 0.55 + 0.45 * this.noise2(x / 130 + 9, z / 210);
     return crest * high * (look === 'dunes' ? 15 : 3);
+  }
+
+  /** How much of the ruts, holes and stones a road has here: none at a ford, few on the ice. */
+  uneven(s: number): number {
+    return this.land.dry(s) * (1 - 0.85 * this.sea.share(s));
   }
 
   /** Distance along the road judged by Z alone, to ask in which country a place lies. */
@@ -152,18 +162,20 @@ export class Terrain {
     const t = out.s / ROAD_STEP - i;
     const hw = lerp(road.halfWidth[i], road.halfWidth[i + 1], t);
     out.halfWidth = hw;
+    const ice = this.sea.share(out.s);
 
     let y = sum / weights;
     if (out.d < 16) {
       const k = lerp(road.curvature[i], road.curvature[i + 1], t);
       // Corners lean towards the inside, straights follow the hillside.
-      const lean = this.relief.lean(k, lerp(road.hillside[i], road.hillside[i + 1], t));
-      const surface = lerp(road.y[i], road.y[i + 1], t) + lean * out.u * smoothstep(16, hw + 1, out.d) + (out.d < hw + 0.1 ? this.relief.at(out.s, out.u, hw) * this.land.dry(out.s) + (this.deeds ? this.deeds.surface(out.s, out.u, hw) : 0) : 0);
+      const lean = this.relief.lean(k, lerp(road.hillside[i], road.hillside[i + 1], t)) * (1 - 0.9 * ice);
+      const surface = lerp(road.y[i], road.y[i + 1], t) + lean * out.u * smoothstep(16, hw + 1, out.d) + (out.d < hw + 0.1 ? this.relief.at(out.s, out.u, hw) * this.uneven(out.s) + (this.deeds ? this.deeds.surface(out.s, out.u, hw) : 0) : 0);
       y = lerp(surface, y, smoothstep(9, 16, out.d));
     }
     // A shallow ditch marks the edge of the road.
     const edge = out.d - hw;
-    if (edge > 0.3 && edge < 4) y -= 0.26 * smoothstep(0.3, 1.6, edge) * smoothstep(4, 2, edge);
+    if (edge > 0.3 && edge < 4) y -= 0.26 * smoothstep(0.3, 1.6, edge) * smoothstep(4, 2, edge) * (1 - ice);
+    if (ice > 0) y += ice * this.sea.bank(out.s, out.u, edge, this.lands.look(out.s).sea);
 
     // On the road itself the wild hills do not matter.
     out.y = out.d <= hw + 2.5 ? y : lerp(y, this.wild(x, z), smoothstep(hw + 2.5, ROAD_REACH, out.d));

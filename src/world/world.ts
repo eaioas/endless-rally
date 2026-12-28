@@ -7,6 +7,7 @@ import { STRETCH, TILE, roadsideProps, scatterTile, tileKey, type Prop } from '.
 import type { ReliefName } from './relief';
 import { ROAD_STEP } from './road';
 import { Terrain, newSample, type GroundSample } from './terrain';
+import type { Touch } from './year';
 
 /** The driveable world: the terrain plus everything standing on it. Works without graphics. */
 export class World implements Ground {
@@ -27,6 +28,8 @@ export class World implements Ground {
   private nearX = Infinity;
   private nearZ = Infinity;
 
+  private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
+  private readonly frost: Surface = { ...SURFACES.ice };
   private readonly state: RoadState = { dirt: 0, mud: 0, wet: 0, snow: 0, ice: 0, leaves: 0 };
 
   constructor(
@@ -86,6 +89,13 @@ export class World implements Ground {
       out.wet = Math.max(out.wet, washed * (1 - cold));
       out.ice = Math.max(out.ice, washed * 0.55 * cold);
     }
+    // The plough leaves bare ice, the wind covers it with snow again. In the polar summer water stands on it.
+    const sea = this.terrain.sea.share(s);
+    if (sea > 0) {
+      out.snow = lerp(out.snow, 1, sea);
+      out.ice = lerp(out.ice, lerp(0.25, 0.95, smoothstep(-0.35, 0.3, this.terrain.noise(s / 85, 91))), sea);
+      out.wet = lerp(out.wet, 0.62 * this.climate.touch(s, this.touch).melt, sea);
+    }
     // Nothing falls through the roof of a tunnel: no puddles, no snow, no leaves.
     const roof = this.terrain.canyon.roof(s);
     if (roof > 0) for (const k of ['wet', 'mud', 'snow', 'ice', 'leaves'] as const) out[k] *= 1 - roof;
@@ -111,7 +121,8 @@ export class World implements Ground {
     r.mu *= (1 - 0.1 * st.wet) * (1 - 0.06 * st.leaves);
     mixSurface(r, SURFACES.mud, st.mud, r);
     mixSurface(r, SURFACES.snow, st.snow, r);
-    mixSurface(r, SURFACES.ice, st.ice, r);
+    const sea = this.terrain.sea.share(g.s);
+    mixSurface(r, sea > 0 ? mixSurface(SURFACES.ice, SURFACES.seaIce, sea, this.frost) : SURFACES.ice, st.ice, r);
     if (edge < -0.3) return Object.assign(out, r);
     return mixSurface(r, this.offRoad(x, z, this.wild), smoothstep(-0.3, 0.6, edge), out);
   }
@@ -124,6 +135,9 @@ export class World implements Ground {
   private offRoad(x: number, z: number, out: Surface): Surface {
     mixSurface(SURFACES.grass, SURFACES.deepSnow, this.snowAt(x, z), out);
     const s = this.routeAt(z);
+    const sea = this.terrain.sea.share(s);
+    // The snow over the ice is thin and hard, and on blue ice there is hardly any.
+    if (sea > 0) return mixSurface(out, this.terrain.lands.look(s).sea === 'glass' ? SURFACES.seaIce : SURFACES.snow, sea, out);
     const { dry } = this.climate.nature(s);
     // Around an oasis there is grass again.
     return dry > 0 ? mixSurface(out, SURFACES.deepSand, dry * (1 - this.terrain.land.oasis(x, z, s)), out) : out;
@@ -138,7 +152,7 @@ export class World implements Ground {
     mu = lerp(lerp(mu, SURFACES.sand.mu, dry * this.sandy(s)), SURFACES.clay.mu, wet);
     mu = lerp(mu, SURFACES.mud.mu, st.mud);
     mu = lerp(mu, SURFACES.snow.mu, st.snow);
-    return lerp(mu, SURFACES.ice.mu, st.ice);
+    return lerp(mu, lerp(SURFACES.ice.mu, SURFACES.seaIce.mu, this.terrain.sea.share(s)), st.ice);
   }
 
   /** Name for the display only. */
@@ -148,9 +162,10 @@ export class World implements Ground {
     if (g.water > g.y) return this.frozen(z) ? 'ice' : 'ford';
     const { dry, wet } = this.climate.nature(g.d < 60 ? g.s : this.routeAt(z));
     const [sand, clay] = [dry > 0.5, wet > 0.5];
-    if (g.d > g.halfWidth) return this.snowAt(x, z) > 0.5 ? 'deepSnow' : sand ? 'deepSand' : 'grass';
+    const sea = this.terrain.sea.share(g.d < 60 ? g.s : this.routeAt(z)) > 0.5;
+    if (g.d > g.halfWidth) return sea ? (this.terrain.lands.look(this.routeAt(z)).sea === 'glass' ? 'seaIce' : 'snow') : this.snowAt(x, z) > 0.5 ? 'deepSnow' : sand ? 'deepSand' : 'grass';
     const st = this.roadState(g.s, this.state);
-    if (st.ice > 0.4) return 'ice';
+    if (st.ice > 0.4) return sea ? 'seaIce' : 'ice';
     if (st.snow > 0.5) return 'snow';
     if (st.mud > 0.45) return 'mud';
     if (sand) return 'sand';

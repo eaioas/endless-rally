@@ -11,6 +11,8 @@ export interface Touch {
   bare: number;
   /** Snow is going: puddles and dripping. */
   thaw: number;
+  /** Summer on the frozen sea: pools of meltwater on the ice, and a sun that does not set. */
+  melt: number;
 }
 export type PeriodName = 'summer' | 'heat' | 'gold' | 'bare' | 'firstSnow' | 'winter' | 'thaw' | 'spring' | 'bloom';
 
@@ -107,7 +109,7 @@ export class Year {
   }
 
   touch(s: number, out: Touch): Touch {
-    out.bloom = out.heat = out.bare = out.thaw = 0;
+    out.bloom = out.heat = out.bare = out.thaw = out.melt = 0;
     const i = this.find(s);
     const t = this.share(i, s);
     for (const [k, w] of [[i, 1 - t], [i + 1, t]]) {

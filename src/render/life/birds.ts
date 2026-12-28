@@ -2,6 +2,7 @@ import { BufferAttribute, BufferGeometry, Color, DoubleSide, IcosahedronGeometry
 import type { Car } from '../../physics/car';
 import type { Tunnel } from '../../world/canyon';
 import type { World } from '../../world/world';
+import type { Touch } from '../../world/year';
 import { weave } from '../atmosphere';
 import { merge, paint } from '../shapes';
 import { box } from './species';
@@ -17,11 +18,14 @@ export interface Bird {
   /** 0 = sitting on the ground. */
   up: number;
   stretch: number;
-  /** One of PARROTS; without it the bird is black. */
+  /** One of PARROTS or GULL; without it the bird is black. */
   hue?: number;
 }
 
 export const PARROTS = [0xe8372c, 0x2f7fe0, 0x38b04a, 0xf6b81e].map((c) => new Color(c));
+/** Number for a gull instead of a parrot. */
+export const GULL = 9;
+const GULLS = [0xf2f5f6, 0xc4ced4].map((c) => new Color(c));
 /** Bats: pale enough to be seen in the light of the lamps, dark against the sky. */
 const FUR = new Color(0xc9b39e);
 const DUSK = new Color(0x3a302b);
@@ -37,6 +41,7 @@ export class Birds extends Troupe {
   /** Eagles over a canyon, and the place on the road above which they circle. */
   private readonly eagles: InstancedMesh;
   private nest = -Infinity;
+  private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
   /** They sleep under the roof of the next tunnel and leave it in front of the car. */
   private colony: Tunnel | null = null;
   private bats: { s: number; u: number; h: number; flown: number; beat: number }[] = [];
@@ -144,28 +149,38 @@ export class Birds extends Troupe {
       const turn = b.up > 0 ? Math.atan2(b.vx, b.vz) : (b.x * 7.3) % 6.28;
       this.m.compose(this.p.set(b.x - this.base.x, b.y, b.z - this.base.z), this.q.setFromEuler(this.e.set(0, turn, 0)), this.s.setScalar(parrot ? 1.25 : 1));
       mesh.setMatrixAt(n, this.m);
-      if (parrot) mesh.setColorAt(n, PARROTS[(b.hue! + (n % 5 === 0 ? 1 : 0)) % PARROTS.length]);
+      if (b.hue === GULL) mesh.setColorAt(n, GULLS[n % 3 ? 0 : 1]);
+      else if (parrot) mesh.setColorAt(n, PARROTS[(b.hue! + (n % 5 === 0 ? 1 : 0)) % PARROTS.length]);
     }
     const s = this.world.routeAt(car.position.z);
     brightFlew = this.leave(dt, car, time, s, brightFlew);
     const soaring = this.world.terrain.canyon.share(s) > 0.6;
     this.circle(soaring && !hidden, s, time);
+    // Over the ice only gulls fly, in summer and around a ship.
+    const { sea } = this.world.terrain;
+    const icy = sea.share(s) > 0.5;
+    const wreck = icy ? sea.wreckAt(s) : null;
+    const gulls = icy && (this.world.climate.touch(s, this.touch).melt > 0.3 || (wreck !== null && Math.abs(wreck.s - s) < 350));
     // One flock always wheels high above the road ahead.
-    if (!hidden && !soaring) {
+    if (!hidden && !soaring && (!icy || gulls)) {
       const far = Math.hypot(this.flock.x - car.position.x, this.flock.z - car.position.z);
       if (!this.flock.on || far > 420) {
         this.flock.on = true;
         this.flock.x = car.position.x + (Math.random() - 0.5) * 220;
         this.flock.z = car.position.z + 220 + Math.random() * 120;
       }
-      for (let i = 0; i < 11 && flew < 70; i++) {
+      for (let i = 0; i < 11 && flew < 70 && brightFlew < 60; i++) {
         const a = time * 0.32 + i * 0.16 + Math.sin(i * 5) * 0.2;
         const r = 34 + Math.sin(i * 2.3) * 9;
         const x = this.flock.x + Math.sin(a) * r;
         const z = this.flock.z + Math.cos(a) * r;
         const y = car.position.y + 34 + Math.sin(time * 0.5 + i) * 3 + (i % 3) * 2;
         this.m.compose(this.p.set(x - this.base.x, y, z - this.base.z), this.q.setFromEuler(this.e.set(0, a + Math.PI / 2, 0.25)), this.s.setScalar(1.5));
-        this.flying.setMatrixAt(flew++, this.m);
+        if (!icy) this.flying.setMatrixAt(flew++, this.m);
+        else {
+          this.bright.flying.setColorAt(brightFlew, GULLS[i % 3 ? 0 : 1]);
+          this.bright.flying.setMatrixAt(brightFlew++, this.m);
+        }
       }
     }
     this.flush(this.flying, Math.min(flew, 70));

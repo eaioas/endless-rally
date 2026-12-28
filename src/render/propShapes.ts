@@ -3,11 +3,12 @@ import type { PropKind } from '../world/props';
 import { canyonParts } from './canyonShapes';
 import { deedParts } from './deedShapes';
 import { hotParts } from './hotShapes';
+import { iceParts } from './iceShapes';
 import { beads, blob, box, branch, crown, merge, paint, pole, soften } from './shapes';
 import { villageParts } from './villageShapes';
 
 /** How a part gets its colour: as painted, or from the season. */
-export type Role = 'plain' | 'leaf' | 'needle' | 'bush' | 'stone' | 'hay' | 'mushroom' | 'window' | 'berry' | 'bloom' | 'wall' | 'log' | 'roof' | 'trim' | 'crop' | 'pumpkin' | 'snow' | 'garland' | 'cloth';
+export type Role = 'plain' | 'leaf' | 'needle' | 'bush' | 'stone' | 'hay' | 'mushroom' | 'window' | 'berry' | 'bloom' | 'wall' | 'log' | 'roof' | 'trim' | 'case' | 'crop' | 'pumpkin' | 'snow' | 'garland' | 'cloth';
 
 export interface Part {
   kind: PropKind;
@@ -266,6 +267,7 @@ export function propParts(): Part[] {
     ...newPlants(),
     ...hotParts(),
     ...canyonParts(),
+    ...iceParts(),
     ...villageParts(),
     ...deedParts(),
   ];

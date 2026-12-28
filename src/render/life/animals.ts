@@ -21,15 +21,18 @@ export interface Animal {
   mood: number;
   stretch: number;
   tame: boolean;
+  /** Seals flee into the water, and there they stay. */
+  hole?: { x: number; z: number };
+  gone?: boolean;
 }
 
 const LIMIT = 48;
-const KINDS: SpeciesName[] = ['deer', 'fox', 'hare', 'cow', 'sheep', 'camel', 'elephant', 'monkey', 'goat'];
+const KINDS: SpeciesName[] = ['deer', 'fox', 'hare', 'cow', 'sheep', 'camel', 'elephant', 'monkey', 'goat', 'bear', 'seal'];
 
 /** Herds graze, wild animals run from the car, always away from the road. */
 export class Animals extends Troupe {
   readonly list: Animal[] = [];
-  private readonly count: Record<SpeciesName, number> = { deer: 0, fox: 0, hare: 0, cow: 0, sheep: 0, camel: 0, elephant: 0, monkey: 0, goat: 0 };
+  private readonly count: Record<SpeciesName, number> = { deer: 0, fox: 0, hare: 0, cow: 0, sheep: 0, camel: 0, elephant: 0, monkey: 0, goat: 0, bear: 0, seal: 0 };
   private readonly species = makeSpecies();
   private readonly meshes: Record<SpeciesName, { body: InstancedMesh; legs: InstancedMesh }>;
 
@@ -46,6 +49,7 @@ export class Animals extends Troupe {
     for (const k of KINDS) count[k] = 0;
     const speed = car.velocity.length();
     for (const a of this.list) {
+      if (a.gone) continue;
       const sp = this.species[a.kind];
       const dx = a.x - car.position.x;
       const dz = a.z - car.position.z;
@@ -56,7 +60,12 @@ export class Animals extends Troupe {
       let wanted = 0;
       if (a.fear > 0) {
         wanted = sp.run;
-        let turn = a.out + Math.sin(a.mood) * 0.35 - a.heading;
+        const [hx, hz] = a.hole ? [a.hole.x - a.x, a.hole.z - a.z] : [0, 0];
+        if (a.hole && Math.hypot(hx, hz) < 0.7) {
+          a.gone = true;
+          continue;
+        }
+        let turn = (a.hole ? Math.atan2(hx, hz) : a.out + Math.sin(a.mood) * 0.35) - a.heading;
         turn = Math.atan2(Math.sin(turn), Math.cos(turn));
         a.heading += clamp(turn, -7 * dt, 7 * dt);
       } else if (a.tame && Math.sin(time * 0.21 + a.mood * 3) > 0.55) {

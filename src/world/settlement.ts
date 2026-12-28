@@ -6,7 +6,7 @@ import { ROAD_STEP } from './road';
 import type { Terrain } from './terrain';
 
 /** Kinds of places people live in. Every kind has its own plan, not just other houses. */
-export type Plan = 'street' | 'dachas' | 'fair' | 'farm' | 'harbour' | 'lumber' | 'resort' | 'mine' | 'kasbah' | 'huts';
+export type Plan = 'street' | 'dachas' | 'fair' | 'farm' | 'harbour' | 'lumber' | 'resort' | 'mine' | 'kasbah' | 'huts' | 'station';
 /** In the land of cacti people live like in an old film, between the dunes in a town of clay. */
 const CACTI: Plan[] = ['mine'];
 const PLANS: Record<LandName, Plan[]> = {
@@ -19,6 +19,7 @@ const PLANS: Record<LandName, Plan[]> = {
   jungle: ['huts'],
   // Nobody lives at the bottom.
   canyon: ['street'],
+  sea: ['station'],
 };
 
 /** The one thing every place is proud of, and the name it got from it. */
@@ -37,9 +38,12 @@ export const PRIDES = [
   { kind: 'bigCat', name: 'Котово', about: 'кот, который всё видит' },
 ] as const satisfies { kind: PropKind; name: string; about: string }[];
 
+/** What a station on the ice is proud of. It has only this one, so it is not in the list where every place takes its turn. */
+export const AXIS = { kind: 'axis', name: 'Земная Ось', about: 'здесь она торчит прямо изо льда' } as const satisfies { kind: PropKind; name: string; about: string };
+
 export interface Settlement {
   plan: Plan;
-  pride: (typeof PRIDES)[number];
+  pride: (typeof PRIDES)[number] | typeof AXIS;
   /** Road point in its middle. */
   middle: number;
 }
@@ -69,6 +73,7 @@ export function settlementAt(terrain: Terrain, stretch: number, points: number):
   const land = terrain.lands.at(s);
   const plans = (land === 'desert' && terrain.lands.look(s).desert === 'cacti' ? CACTI : PLANS[land]).filter((p) => p !== 'harbour' || shore);
   const first = mulberry32(hashInts(terrain.seed, 320))() * PRIDES.length;
+  if (land === 'sea') return { plan: 'station', pride: AXIS, middle };
   return { plan: plans[Math.floor(dice() * plans.length)], pride: PRIDES[Math.floor(first + orderOf(terrain, twin) * 5) % PRIDES.length], middle };
 }
 
@@ -80,6 +85,7 @@ const BODY: Partial<Record<PropKind, [radius: number, height: number, type?: Pro
   barn: [4.6, 7], church: [5.6, 14], mill: [2.6, 7], shed: [2, 2.6], sawmill: [5, 5], silo: [1.8, 9], windpump: [0.9, 9], tower: [1.9, 9], headframe: [2.6, 11], lighthouse: [2, 13],
   greenhouse: [1.7, 2], stall: [1.3, 2.4], logstack: [1.8, 2], tractor: [1.5, 2], haystack: [1.5, 2.4], bale: [0.8, 1.4], boat: [1.2, 1], well: [0.8, 2.2], woodpile: [0.9, 1.2], apple: [0.25, 3],
   lamp: [0.18, 4.6], pylon: [0.4, 9], adobe: [4.2, 6], domed: [3.4, 5], windTower: [1.6, 9], hut: [2.6, 6], longhouse: [4.8, 6], totem: [0.6, 5], palm: [0.28, 6], xmasTree: [1.2, 9], snowFort: [2.6, 2], cart: [0.9, 1.2],
+  module: [3.4, 4.4], radome: [2.3, 7], aerial: [0.6, 15], crawler: [1.9, 2.6], axis: [1.9, 9],
   mail: [1.1, 2.6], picket: [0.9, 0.9, 'breakable'], fence: [0.9, 1, 'breakable'], barrel: [0.4, 1, 'breakable'], beehive: [0.35, 1, 'breakable'], parasol: [0.4, 2.2, 'breakable'],
   samovar: [2.2, 8], goose: [1.8, 7], rocket: [1.8, 13], busHouse: [2.6, 3], ship: [4.2, 6], saucer: [3, 2.5], dolls: [2.2, 6], boot: [2.4, 6], bigPumpkin: [2.6, 4], dino: [2.4, 6], toadstool: [2.4, 6], bigCat: [2.6, 6],
 };
@@ -190,7 +196,7 @@ export function settle(terrain: Terrain, place: Settlement, season: Season, put:
 
   const s1 = rng() < 0.5 ? 1 : -1;
   // The pride of the place stands where nobody can miss it.
-  const prideAt: Record<Plan, [number, number]> = { street: [-46, 12], dachas: [-70, 11], fair: [26, 13], farm: [-60, 13], harbour: [60, 13], lumber: [-52, 13], resort: [44, 13], mine: [-62, 13], kasbah: [-58, 13], huts: [-54, 13] };
+  const prideAt: Record<Plan, [number, number]> = { street: [-46, 12], dachas: [-70, 11], fair: [26, 13], farm: [-60, 13], harbour: [60, 13], lumber: [-52, 13], resort: [44, 13], mine: [-62, 13], kasbah: [-58, 13], huts: [-54, 13], station: [44, 12] };
   const [pd, pu] = prideAt[place.plan];
   at(pd, -s1 * pu, place.pride.kind, 0, 1);
   const mail = terrain.deeds && mailAt(terrain, middle >> 7);
@@ -342,6 +348,21 @@ export function settle(terrain: Terrain, place: Settlement, season: Season, put:
       for (const d of [-9, 9]) at(d, s1 * 9, 'stall', jitter(0.2));
       heart(12, -s1 * 10);
       lamps(-60, 60, 30);
+      break;
+    }
+    case 'station': {
+      // Bright boxes on legs, so that the snow blows through beneath them, and everything that listens to the sky.
+      for (const [d, u] of [[-37, 12], [-26, 13], [-8, 12], [4, 13], [16, 12]]) at(d, s1 * u, 'module', jitter(0.06));
+      for (const [d, u] of [[-32, 25], [-2, 26], [12, 27]]) at(d, s1 * u, 'module', jitter(0.2));
+      for (const d of [-22, -8, 8]) if (free(d, -s1)) at(d, -s1 * 14, 'module', jitter(0.08));
+      at(32, s1 * 20, 'radome');
+      at(-50, s1 * 21, 'aerial');
+      at(-17, -s1 * 27, 'radome', 0, 0.7);
+      at(24, s1 * 7.5, 'crawler', 1.3);
+      at(-33, -s1 * 9, 'crawler', -0.9);
+      for (const [d, u] of [[-17, 8], [-16, 9.2], [-18.4, 9], [27, 14], [28.4, 14.6]]) at(d, s1 * u, 'barrel', rng() * 6);
+      at(18, -s1 * 11, 'xmasTree', 0, 0.7);
+      lamps(-48, 40, 16);
       break;
     }
     case 'mine': {

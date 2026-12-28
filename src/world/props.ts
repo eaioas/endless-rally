@@ -15,6 +15,8 @@ export type PropKind =
   | 'juniper' | 'briar' | 'log' | 'fireweed' | 'mesa'
   | 'palm' | 'kapok' | 'treefern' | 'banana' | 'hibiscus' | 'cactus' | 'pear' | 'agave' | 'bones'
   | 'mouth' | 'ring' | 'boulder'
+  | 'toros' | 'berg' | 'bergGate' | 'schooner' | 'icebreaker' | 'wand' | 'sprig' | 'hole'
+  | 'module' | 'radome' | 'aerial' | 'crawler' | 'axis'
   | 'adobe' | 'domed' | 'windTower' | 'hut' | 'longhouse' | 'totem'
   | 'rock' | 'bush' | 'stump' | 'mushroom' | 'haystack'
   | 'post' | 'fence' | 'arrow' | 'tape' | 'tent' | 'banner' | 'pole'
@@ -48,10 +50,10 @@ const CELL = 8;
 export const tileKey = (ix: number, iz: number) => `${ix},${iz}`;
 
 /** Habits of every country: how much wood there is, which trees prefer it, how many and how big the stones are. */
-const WOODS: LandMix = { forest: 1, steppe: 0.2, lakes: 0.78, taiga: 1.4, red: 0.07, desert: 0.1, jungle: 1.5, canyon: 0.35 };
-const NORTHERN: LandMix = { forest: 0, steppe: -0.45, lakes: -0.12, taiga: 0.55, red: 0.1, desert: 0, jungle: 0, canyon: 0.35 };
-const STONY: LandMix = { forest: 0.035, steppe: 0.015, lakes: 0.035, taiga: 0.06, red: 0.11, desert: 0.02, jungle: 0.015, canyon: 0.09 };
-const BOULDERS: LandMix = { forest: 1, steppe: 0.8, lakes: 1, taiga: 1.3, red: 2.3, desert: 1.5, jungle: 1.2, canyon: 1.5 };
+const WOODS: LandMix = { forest: 1, steppe: 0.2, lakes: 0.78, taiga: 1.4, red: 0.07, desert: 0.1, jungle: 1.5, canyon: 0.35, sea: 0 };
+const NORTHERN: LandMix = { forest: 0, steppe: -0.45, lakes: -0.12, taiga: 0.55, red: 0.1, desert: 0, jungle: 0, canyon: 0.35, sea: 0 };
+const STONY: LandMix = { forest: 0.035, steppe: 0.015, lakes: 0.035, taiga: 0.06, red: 0.11, desert: 0.02, jungle: 0.015, canyon: 0.09, sea: 0 };
+const BOULDERS: LandMix = { forest: 1, steppe: 0.8, lakes: 1, taiga: 1.3, red: 2.3, desert: 1.5, jungle: 1.2, canyon: 1.5, sea: 1 };
 const ONLY_RED = landMix({ red: 1 });
 
 /** Some trees of the four old kinds become others. The place and size stay, so the world does not shift. */
@@ -106,7 +108,7 @@ function* hotGrowth(terrain: Terrain, ix: number, iz: number, share: { desert: n
 /** Bushes, tall flowers and fallen trunks between the trees, from their own dice. */
 function* undergrowth(terrain: Terrain, ix: number, iz: number, props: Prop[]): Generator<void, void> {
   const country = terrain.lands.at(terrain.routeAt((iz + 0.5) * TILE));
-  if (country === 'desert' || country === 'jungle') return;
+  if (country === 'desert' || country === 'jungle' || country === 'sea') return;
   const rng = mulberry32(hashInts(terrain.seed, 403, ix, iz));
   const g: GroundSample = newSample();
   for (let n = 0; n < 90; n++) {
@@ -143,6 +145,71 @@ function mesas(terrain: Terrain, ix: number, iz: number, s: number, props: Prop[
   props.push({ x, y: g.y - 1, z, kind: 'mesa', scale, turn: rng() * 6.28, tint: rng(), radius: 9.5 * scale, height: 20 * scale, type: 'solid', broken: false });
 }
 
+/** The frozen sea: floes heaped up along lines, loose blocks between them, and now and then a mountain of ice. */
+function* iceField(terrain: Terrain, ix: number, iz: number, props: Prop[]): Generator<void, void> {
+  const rng = mulberry32(hashInts(terrain.seed, 411, ix, iz));
+  const { sea, lands } = terrain;
+  const g: GroundSample = newSample();
+  const step = TILE / 16;
+  for (let cz = 0; cz < 16; cz++) {
+    if (cz % 3 === 2) yield;
+    const s = terrain.routeAt((iz + 0.5) * TILE);
+    const look = lands.look(s).sea;
+    for (let cx = 0; cx < 16; cx++) {
+      const x = ix * TILE + (cx + rng()) * step;
+      const z = iz * TILE + (cz + rng()) * step;
+      const [roll, size, turn, tint] = [rng(), rng(), rng() * Math.PI * 2, rng()];
+      const ridge = sea.ridge(x, z, look);
+      const loose = ridge < 0.12;
+      if (loose ? roll > 0.012 : roll > 0.3 + 0.6 * ridge) continue;
+      if (sea.share(terrain.routeAt(z)) < 0.96) continue;
+      terrain.sample(x, z, g);
+      const scale = loose ? lerp(0.35, 0.95, size) : lerp(0.55, 1.35, size) * (0.55 + 1.25 * ridge);
+      if (terrain.land.plotAt(g) !== 'wild' || nearHole(terrain, x, z, g.d < ROAD_REACH ? g.s : s)) continue;
+      if (g.d - g.halfWidth < 6.5 + scale || nearWreck(terrain, x, z, g.d < ROAD_REACH ? g.s : s, 24)) continue;
+      props.push({ x, y: g.y - 0.12, z, turn, tint, broken: false, kind: 'toros', scale, radius: 1.35 * scale, height: 1.4 * scale, type: scale > 0.5 ? 'solid' : 'soft' });
+    }
+  }
+  const x = (ix + 0.2 + rng() * 0.6) * TILE;
+  const z = (iz + 0.2 + rng() * 0.6) * TILE;
+  const [roll, size, turn, kind, tint] = [rng(), rng(), rng() * 6.28, rng(), rng()];
+  const s = terrain.routeAt(z);
+  if (sea.share(s) < 1 || roll > (lands.look(s).sea === 'glass' ? 0.42 : 0.12)) return;
+  terrain.sample(x, z, g);
+  const scale = lerp(0.55, 1.9, size ** 1.6);
+  if (g.d < 26 + 11 * scale || nearWreck(terrain, x, z, s, 70) || (g.d < 90 && sea.inhabited(s, 60)) || nearHole(terrain, x, z, s, 14 * scale)) return;
+  props.push({ x, y: g.y - 0.4, z, turn, tint, broken: false, kind: kind < 0.3 ? 'bergGate' : 'berg', scale, radius: 7.5 * scale, height: 13 * scale, type: 'solid' });
+}
+
+const nearWreck = (terrain: Terrain, x: number, z: number, s: number, room: number) => {
+  const w = terrain.sea.wreckAt(s);
+  return w !== null && Math.hypot(w.x - x, w.z - z) < room;
+};
+
+const nearHole = (terrain: Terrain, x: number, z: number, s: number, room = 6) => {
+  const k = Math.floor(s / ROAD_STEP / STRETCH);
+  for (const n of [k - 1, k, k + 1]) {
+    const h = n >= 0 ? terrain.sea.holeOn(n, STRETCH) : null;
+    if (h && Math.hypot(h.x - x, h.z - z) < room) return true;
+  }
+  return false;
+};
+
+/** The ship, and what one runs into instead of its picture. */
+function wreckProps(terrain: Terrain, first: number, props: Prop[]) {
+  const [a, b] = [first * ROAD_STEP, (first + STRETCH) * ROAD_STEP];
+  const hole = terrain.sea.holeOn(first / STRETCH, STRETCH);
+  if (hole) props.push({ x: hole.x, y: terrain.height(hole.x, hole.z), z: hole.z, kind: 'hole', scale: 1, turn: hole.i, tint: 0.5, radius: 0.01, height: 0.1, type: 'soft', broken: false });
+  const w = terrain.sea.wreckAt((a + b) / 2);
+  if (!w || w.s < a || w.s >= b) return;
+  const y = terrain.height(w.x, w.z);
+  const glass = terrain.lands.look(w.s).sea === 'glass';
+  const add = (x: number, z: number, kind: PropKind, radius: number, height: number, type: Prop['type']) => props.push({ x, y, z, kind, scale: 1, turn: w.turn, tint: 0.55, radius, height, type, broken: false });
+  add(w.x, w.z, glass ? 'icebreaker' : 'schooner', 0.01, 1, 'soft');
+  const [half, wide] = glass ? [17, 5.6] : [12.5, 4.4];
+  for (let m = -half; m <= half; m += 3.2) add(w.x + Math.sin(w.turn) * m, w.z + Math.cos(w.turn) * m, 'leg', wide * (Math.abs(m) > half * 0.75 ? 0.75 : 1), 8, 'solid');
+}
+
 /** Trees, rocks and bushes for one square of land, added to `props`. May be stopped at any `yield` and continued later. */
 export function* scatterTile(terrain: Terrain, ix: number, iz: number, props: Prop[]): Generator<void, void> {
   const rng = mulberry32(hashInts(terrain.seed, 211, ix, iz));
@@ -158,6 +225,7 @@ export function* scatterTile(terrain: Terrain, ix: number, iz: number, props: Pr
   const hot = share.desert + share.jungle > 0;
   const look = lands.look(s);
   const gorge = (mixed?.canyon ?? 0) > 0.6;
+  const ice = mixed?.sea ?? 0;
   for (let cz = 0; cz < TILE; cz += CELL) {
     yield;
     for (let cx = 0; cx < TILE; cx += CELL) {
@@ -177,6 +245,8 @@ export function* scatterTile(terrain: Terrain, ix: number, iz: number, props: Pr
       else if (oasis) forest = 0.5;
       else if (country === 'desert') forest *= look.desert === 'cacti' ? 2.6 : 0.3;
       if (roll > forest * 0.84 + 0.26) continue;
+      // Trees and bushes end at the shore.
+      if (ice > 0 && tint < ice * 1.7) continue;
       terrain.sample(x, z, g);
       if (g.water > g.y - 0.25) continue;
       const gap = g.d - g.halfWidth;
@@ -245,14 +315,15 @@ export function* scatterTile(terrain: Terrain, ix: number, iz: number, props: Pr
   }
   yield* undergrowth(terrain, ix, iz, props);
   if (hot) yield* hotGrowth(terrain, ix, iz, share, look, props);
+  if (ice > 0) yield* iceField(terrain, ix, iz, props);
 }
 
 export const POLE_STEP = 18;
 
 /** Side of the road that carries the power line at this point, 0 = none. Runs last about 800 m. */
 export function polesAt(terrain: Terrain, i: number): number {
-  // No line leads through the rock.
-  if (terrain.canyon.share(i * ROAD_STEP) > 0) return 0;
+  // No line leads through the rock or over the ice.
+  if (terrain.canyon.share(i * ROAD_STEP) > 0 || terrain.sea.share(i * ROAD_STEP) > 0) return 0;
   const roll = mulberry32(hashInts(terrain.seed, 311, Math.floor(i / 396)))();
   return roll < 0.28 ? 1 : roll < 0.56 ? -1 : 0;
 }
@@ -266,7 +337,7 @@ export interface Crowd {
 
 /** Where people come to watch: slow corners and jumps. At a timed rally there are many more of them. */
 export function crowdSpot(terrain: Terrain, stretch: number, rally: boolean): Crowd | null {
-  if (stretch < 1) return null;
+  if (stretch < 1 || terrain.sea.share((stretch + 0.5) * STRETCH * ROAD_STEP) > 0) return null;
   const { road, land } = terrain;
   const first = stretch * STRETCH;
   road.ensureLength((first + STRETCH + 24) * ROAD_STEP);
@@ -444,7 +515,7 @@ export function roadsideProps(terrain: Terrain, stretch: number, rally = false, 
   };
 
   const country = terrain.lands.at(first * ROAD_STEP);
-  const fenced = rng() < 0.2 && country !== 'desert' && country !== 'jungle' && country !== 'canyon';
+  const fenced = rng() < 0.2 && country !== 'desert' && country !== 'jungle' && country !== 'canyon' && country !== 'sea';
   const fenceSide = rng() < 0.5 ? 1 : -1;
   const { land } = terrain;
   const plots = { left: land.plot(stretch, 1), right: land.plot(stretch, -1) };
@@ -458,8 +529,10 @@ export function roadsideProps(terrain: Terrain, stretch: number, rally = false, 
     if (sharp && i % 5 === 0) {
       add(i, outside * (hw + 2.3), 'arrow', road.heading[i] + (k > 0 ? 0 : Math.PI), 0.35, 1.3);
     } else if (!sharp && i % 14 === 0) {
-      add(i, hw + 1.5, 'post', road.heading[i], 0.16, 0.9);
-      add(i, -hw - 1.5, 'post', road.heading[i], 0.16, 0.9);
+      // Over the ice it is marked so that it can be found in a blizzard.
+      const ice = terrain.sea.share(i * ROAD_STEP) > 0.6;
+      const kind = !ice ? 'post' : terrain.lands.look(i * ROAD_STEP).sea === 'glass' ? 'sprig' : 'wand';
+      for (const side of [1, -1]) add(i, side * (hw + (ice ? 2 : 1.5)), kind, road.heading[i], 0.16, 0.9, 'breakable', 0.5, kind === 'sprig' ? 0.8 : 1);
     }
     for (const side of [1, -1]) {
       const plot = side > 0 ? plots.left : plots.right;
@@ -484,7 +557,10 @@ export function roadsideProps(terrain: Terrain, stretch: number, rally = false, 
       add(i, u, kind, turn, radius, height, type, room, scale, tint);
     });
   }
-  if (terrain.lands.varied) tunnelProps(terrain, first, props);
+  if (terrain.lands.varied) {
+    tunnelProps(terrain, first, props);
+    wreckProps(terrain, first, props);
+  }
   if (terrain.deeds) deedProps(terrain, first, props);
   if (crowd) {
     const { index, side } = crowd;

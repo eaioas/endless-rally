@@ -1,7 +1,7 @@
 import { BoxGeometry, ConeGeometry, IcosahedronGeometry, type BufferGeometry } from 'three';
 import { bar, merge, paint, taper } from '../shapes';
 
-export type SpeciesName = 'deer' | 'fox' | 'hare' | 'cow' | 'sheep' | 'camel' | 'elephant' | 'monkey' | 'goat';
+export type SpeciesName = 'deer' | 'fox' | 'hare' | 'cow' | 'sheep' | 'camel' | 'elephant' | 'monkey' | 'goat' | 'bear' | 'seal';
 
 export interface Species {
   body: BufferGeometry;
@@ -26,6 +26,7 @@ export function makeSpecies(): Record<SpeciesName, Species> {
   const camel = 0xc99a5e;
   const grey = 0x8b8983;
   const fur = 0x7a5236;
+  const cream = 0xfff6e2;
   return {
     deer: {
       body: merge([
@@ -162,6 +163,40 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 7.5,
       shy: 24,
       leap: 0.3,
+    },
+    bear: {
+      body: merge([
+        // Higher behind than in front, with a long neck: that is how one tells it from a brown one.
+        taper(0.72, 1.5, [0.46, 0.35, -1.15], [0.36, 0.25, -0.98], cream),
+        taper(0.7, 1.42, [0.42, 1.0, 0.2], [0.32, 0.92, 0.2], cream),
+        bar([0, 1.12, 0.8], [0, 1.2, 1.5], 0.27, cream),
+        taper(1.02, 1.42, [0.2, 1.78, 1.36], [0.16, 1.68, 1.36], cream),
+        box(0.2, 0.18, 0.34, 0, 1.13, 1.9, 0xe6d8b8),
+        box(0.13, 0.09, 0.05, 0, 1.18, 2.08, 0x1d1a1a),
+        ...[1, -1].flatMap((s) => [box(0.09, 0.1, 0.06, s * 0.15, 1.46, 1.44, 0xe0d0ae), box(0.05, 0.05, 0.04, s * 0.11, 1.3, 1.76, 0x1d1a1a)]),
+        box(0.16, 0.14, 0.12, 0, 1.2, -1.14, 0xe6d8b8),
+      ]),
+      leg: leg(0.27, 0.8, 0xe9dcbd, 0xd6c7a4),
+      hips: legs(0.29, 0.82, 0.72),
+      run: 8,
+      shy: 34,
+      leap: 0.12,
+    },
+    seal: {
+      body: merge([
+        // Fat in the middle, thin at both ends, head up.
+        taper(0.02, 0.46, [0.3, 0.42, -0.45], [0.2, 0.36, -0.4], 0x9aa3a8),
+        taper(0.03, 0.34, [0.2, -0.42, -0.95], [0.12, -0.38, -0.85], 0x8c969c),
+        taper(0.1, 0.52, [0.22, 0.72, 0.36], [0.15, 0.7, 0.3], 0xa9b1b5),
+        paint(new IcosahedronGeometry(0.17, 1).scale(1, 0.95, 1.15).translate(0, 0.52, 0.78), 0x9aa3a8),
+        box(0.14, 0.1, 0.08, 0, 0.48, 0.97, 0xc9cfd1),
+        ...[1, -1].flatMap((s) => [box(0.05, 0.06, 0.03, s * 0.08, 0.57, 0.93, 0x14171a), paint(new BoxGeometry(0.16, 0.05, 0.34).rotateY(s * 0.4).translate(s * 0.1, 0.08, -1.05), 0x6f7a80), box(0.1, 0.02, 0.14, s * 0.12, 0.465, -0.1 + s * 0.12, 0x6f7a80)]),
+      ]),
+      leg: merge([box(0.24, 0.05, 0.13, 0, -0.06, 0, 0x6f7a80)]),
+      hips: [[0.34, 0.12, 0.3], [-0.34, 0.12, 0.3], [0.3, 0.1, 0.12], [-0.3, 0.1, 0.12]],
+      run: 3,
+      shy: 24,
+      leap: 0.07,
     },
     goat: {
       body: merge([

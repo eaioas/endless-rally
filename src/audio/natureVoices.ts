@@ -91,7 +91,8 @@ function throat(seconds: number, rate: number, pitch: (x: number) => number, for
 export type NatureVoice =
   | 'chiffchaff' | 'tit' | 'blackbird' | 'cuckoo' | 'woodpecker' | 'lark' | 'nightingale' | 'swallow' | 'crow' | 'owl' | 'cranes'
   | 'cricket' | 'grasshopper' | 'frog' | 'rooster' | 'dog' | 'cow' | 'sheep' | 'bell' | 'cowbell' | 'chickadee'
-  | 'parrot' | 'monkey' | 'cicada' | 'toucan' | 'camel' | 'elephant';
+  | 'parrot' | 'monkey' | 'cicada' | 'toucan' | 'camel' | 'elephant'
+  | 'iceSong' | 'iceCrack' | 'iceGroan' | 'gull' | 'seal' | 'bear' | 'timber' | 'iron';
 
 const VOICES: Record<NatureVoice, (rate: number, rng: Rng) => Float32Array> = {
   // Two notes in an order that never settles.
@@ -356,6 +357,80 @@ const VOICES: Record<NatureVoice, (rate: number, rng: Rng) => Float32Array> = {
     const f = 0.9 + rng() * 0.2;
     return throat(1.5, rate, glide(310 * f, 520 * f, 610 * f, 560 * f, 380 * f), [[900, 3, 1], [1700, 4, 0.9], [2900, 5, 0.5]], (x) => Math.min(1, x * 9) * Math.min(1, (1 - x) * 5), 0.28, rng, 0.25);
   },
+  // Clear ice sings: a crack far away reaches the ear high notes first, low ones last. That is why it whistles downwards like a toy ray gun.
+  iceSong(rate, rng) {
+    const top = 3600 + rng() * 2600;
+    const low = 170 + rng() * 130;
+    const notes: Note[] = [];
+    for (let i = 0, at = 0.02; i < 1 + Math.floor(rng() * 3); i++, at += 0.28 + rng() * 0.5) {
+      const level = 0.6 * 0.7 ** i;
+      const fall = (x: number) => low + (top * (1 - 0.18 * i) - low) / (1 + 26 * x) ** 1.05;
+      notes.push({ at, length: 1.1 + rng() * 0.6, pitch: fall, level, second: 0.12, rise: 0.003, fall: 0.8 });
+      notes.push({ at: at + 0.012, length: 0.9, pitch: (x) => fall(x) * 1.51, level: level * 0.22, rise: 0.003, fall: 0.6 });
+    }
+    return sing(3.2, rate, notes, rng);
+  },
+  // A dry crack that runs away over the ice, and a dull boom behind it.
+  iceCrack(rate, rng) {
+    const out = new Float32Array(Math.ceil(rate * 1.9));
+    let at = 0.01;
+    for (let n = 0; n < 9 + Math.floor(rng() * 7); n++) {
+      const from = Math.floor(at * rate);
+      const level = 0.9 * 0.84 ** n * (0.5 + rng() * 0.5);
+      let soft = 0;
+      for (let k = 0; k < rate * 0.05 && from + k < out.length; k++) {
+        const t = k / rate;
+        soft += (rng() * 2 - 1 - soft) * 0.55;
+        out[from + k] += level * (soft * Math.exp(-t * 130) + 0.5 * Math.sin(TAU * (900 + 260 * n) * t) * Math.exp(-t * 90)) * Math.min(1, t / 0.0008);
+      }
+      at += 0.012 + rng() * 0.06 * (1 + n * 0.25);
+    }
+    for (let k = 0; k < out.length; k++) {
+      const t = k / rate;
+      out[k] += 0.5 * Math.sin(TAU * (74 * t - 9 * t * t)) * Math.exp(-t * 3.4) * Math.min(1, t / 0.02) * Math.min(1, (1.9 - t) * 8);
+    }
+    return out;
+  },
+  // Floes push against each other.
+  iceGroan(rate, rng) {
+    const f = 0.85 + rng() * 0.4;
+    return throat(3.2, rate, glide(62 * f, 88 * f, 71 * f, 96 * f, 54 * f), [[170 * f, 6, 1], [340 * f, 7, 0.6], [810 * f, 9, 0.22]], (x) => Math.min(1, x * 5) * Math.min(1, (1 - x) * 3) * (0.55 + 0.45 * Math.sin(x * 23 + rng() * 0.02)), 0.3, rng, 0.75);
+  },
+  // Two or three long cries and then a laugh that hurries down.
+  gull(rate, rng) {
+    const f = 0.9 + rng() * 0.25;
+    const long = 1 + Math.floor(rng() * 3);
+    const short = 3 + Math.floor(rng() * 5);
+    const out = new Float32Array(Math.ceil(rate * (long * 0.55 + short * 0.2 + 0.3)));
+    const put = (at: number, seconds: number, high: number) => {
+      const cry = throat(seconds, rate, glide(640 * high, 1060 * high, 980 * high, 700 * high), [[1250 * f, 4, 1], [2500 * f, 5, 0.8], [3900, 6, 0.3]], (x) => Math.min(1, x * 12) * Math.min(1, (1 - x) * 5), 0.12, rng, 0.12);
+      const from = Math.floor(at * rate);
+      for (let k = 0; k < cry.length && from + k < out.length; k++) out[from + k] += cry[k];
+    };
+    for (let i = 0; i < long; i++) put(0.02 + i * 0.55, 0.42, f);
+    for (let i = 0; i < short; i++) put(0.02 + long * 0.55 + i * 0.2, 0.15, f * (1.06 - i * 0.03));
+    return out;
+  },
+  // Half a bark, half a yawn.
+  seal(rate, rng) {
+    const f = 0.85 + rng() * 0.35;
+    return throat(1.1, rate, glide(190 * f, 260 * f, 235 * f, 150 * f), [[480 * f, 4, 1], [1050 * f, 5, 0.6], [2300, 6, 0.15]], (x) => Math.min(1, x * 14) * Math.min(1, (1 - x) * 4) * (0.65 + 0.35 * Math.cos(x * 19)), 0.16, rng, 0.45);
+  },
+  bear(rate, rng) {
+    const f = 0.85 + rng() * 0.3;
+    return throat(1.8, rate, glide(78 * f, 96 * f, 88 * f, 60 * f), [[260 * f, 4, 1], [620 * f, 5, 0.6], [1500, 6, 0.2]], (x) => Math.min(1, x * 6) * Math.min(1, (1 - x) * 3), 0.35, rng, 0.85);
+  },
+  // The old ship: wood that has not moved for a hundred years, almost.
+  timber(rate, rng) {
+    const f = 0.8 + rng() * 0.5;
+    const turn = 0.3 + rng() * 0.4;
+    return creak(1.9, rate, (x) => 26 + 46 * Math.sin(Math.min(1, x / turn) * 1.57) - 34 * Math.max(0, x - turn), [[310 * f, 14, 1], [540 * f, 16, 0.8], [1180 * f, 18, 0.5]], rng);
+  },
+  // The icebreaker: plates of steel that groan in the frost.
+  iron(rate, rng) {
+    const f = 0.8 + rng() * 0.45;
+    return creak(2.8, rate, (x) => 58 + 40 * Math.sin(x * 5) + 22 * Math.sin(x * 13), [[142 * f, 40, 1], [231 * f, 46, 0.8], [517 * f, 60, 0.45], [905 * f, 60, 0.2]], rng);
+  },
   // The church beyond the hill.
   bell(rate) {
     const out = new Float32Array(Math.ceil(rate * 5));
@@ -382,6 +457,34 @@ const VOICES: Record<NatureVoice, (rate: number, rng: Rng) => Float32Array> = {
     return out;
   },
 };
+
+/** Something large that rubs against something else: short grips that follow each other in an uneven rhythm, heard through a body with tones of its own. */
+function creak(seconds: number, rate: number, grips: (x: number) => number, body: [number, number, number][], rng: Rng): Float32Array {
+  const out = new Float32Array(Math.ceil(seconds * rate));
+  const state = body.map(() => [0, 0]);
+  let due = 0;
+  let kick = 0;
+  for (let i = 0; i < out.length; i++) {
+    const x = i / out.length;
+    due -= grips(x) / rate;
+    if (due <= 0) {
+      due = 0.6 + rng() * 0.8;
+      kick = 0.4 + rng() * 0.6;
+    }
+    kick *= 0.9;
+    let v = 0;
+    body.forEach(([f, q, level], k) => {
+      const w = (TAU * f) / rate;
+      const r = Math.exp(-w / (2 * q));
+      const y = kick * (rng() * 1.2 + 0.2) + 2 * r * Math.cos(w) * state[k][0] - r * r * state[k][1];
+      state[k][1] = state[k][0];
+      state[k][0] = y;
+      v += y * (1 - r) * level;
+    });
+    out[i] = v * Math.min(1, x * 6) * Math.min(1, (1 - x) * 4);
+  }
+  return out;
+}
 
 /** The same seed always gives the same call; different seeds give different birds of one kind. */
 export function natureVoice(name: NatureVoice, rate: number, seed: number): Float32Array {

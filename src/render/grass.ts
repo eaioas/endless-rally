@@ -119,7 +119,7 @@ export class Grass {
   private reach = 0;
   private dense = 0;
   private readonly g = newSample();
-  private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0 };
+  private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
   private readonly lands: LandMix = landMix({ forest: 1 });
   private readonly mix: SeasonMix = { summer: 0, autumn: 0, winter: 0, spring: 0 };
   private readonly tint = new Color();
@@ -193,7 +193,7 @@ export class Grass {
     const route = world.routeAt(oz + PATCH / 2);
     const mix = world.climate.mix(route, this.mix);
     const touch = world.climate.touch(route, this.touch);
-    const { red, steppe, desert, jungle, canyon } = t.lands.mix(route, this.lands);
+    const { red, steppe, desert, jungle, canyon, sea } = t.lands.mix(route, this.lands);
     const sandstone = canyon > 0 && t.lands.look(route).canyon === 'red' ? canyon : 0;
     let n = 0;
     let low = Infinity;
@@ -217,6 +217,7 @@ export class Grass {
       // Sand is bare, except around water.
       const green = desert > 0 ? Math.max(1 - desert, t.land.oasis(x, z, route)) : 1;
       if (green < 1 && c * 0.96 + 0.02 > green) continue;
+      if (sea > 0 && (c * 7.3) % 1 < sea * 1.8) continue;
       let scale = lerp(0.65, 1.35, b) * (0.7 + lush * 0.5) * (1 + 0.4 * steppe + 0.45 * jungle);
       let flower = 0;
       this.groundColor(x, z, tint);

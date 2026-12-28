@@ -9,7 +9,7 @@ import { newSample } from '../../world/terrain';
 import type { World } from '../../world/world';
 import { Animals, type Animal } from './animals';
 import { Balloons } from './balloons';
-import { Birds, PARROTS } from './birds';
+import { Birds, GULL, PARROTS } from './birds';
 import { Crowd, SHIRTS, type Person } from './crowd';
 import { Fireworks } from './fireworks';
 import { Railway } from './railway';
@@ -161,6 +161,42 @@ export class Life {
     }
   }
 
+  /** The frozen sea: a bear alone or a mother with her cubs, seals around their hole, gulls where there is something to find. */
+  private settleSea(k: number) {
+    const { road, sea } = this.world.terrain;
+    const first = k * STRETCH;
+    const rng = mulberry32(hashInts(this.world.seed, 815, k));
+    const hole = sea.holeOn(k, STRETCH);
+    if (hole) {
+      const own = mulberry32(hashInts(this.world.seed, 817, k));
+      const h = road.heading[hole.i];
+      for (let n = 1 + Math.floor(own() * 4), i = 0; i < n; i++) {
+        const [a, r, size] = [own() * 6.28, 2 + own() * 2.6, lerp(0.85, 1.25, own())];
+        const [x, z] = [hole.x + Math.sin(a) * r, hole.z + Math.cos(a) * r];
+        this.animals.list.push({ kind: 'seal', x, z, y: this.world.height(x, z), heading: own() * 6.28, out: h + (hole.side * Math.PI) / 2, fear: 0, gait: own() * 6, pace: 0, size, mood: own() * 10, stretch: k, tame: false, hole });
+      }
+    }
+    const wreck = sea.wreckAt((first + STRETCH / 2) * 2);
+    const near = wreck !== null && Math.floor(wreck.s / 2 / STRETCH) === k;
+    if (near || (sea.inhabited(first * 2 + 64, 0) && rng() < 0.6)) {
+      const spot = near ? { x: wreck.x + (road.at(road.x, wreck.s) - wreck.x) * 0.4, z: wreck.z + (road.at(road.z, wreck.s) - wreck.z) * 0.4, ok: true } : this.place(first + 20, road.halfWidth[first + 20] + 9);
+      for (let n = 0; n < 9 && spot.ok; n++) this.birds.list.push({ x: spot.x + rng() * 6 - 3, z: spot.z + rng() * 6 - 3, y: 0, vx: 0, vy: 0, vz: 0, up: 0, stretch: k, hue: GULL });
+    }
+    // Bears keep away from people, and from each other's dinner.
+    if (hole || near || sea.inhabited(first * 2 + 64, 130)) return;
+    const [roll, side, at, out] = [rng(), rng() < 0.5 ? 1 : -1, first + 8 + Math.floor(rng() * (STRETCH - 16)), 9 + rng() * 14];
+    // One meeting in a kilometre: it has to stay something to look out for.
+    if (roll > 0.13) return;
+    const cubs = roll < 0.06 ? 1 + Math.floor(rng() * 2) : 0;
+    const turn = rng() * 6.28;
+    for (let n = 0; n <= cubs; n++) {
+      const i = at + n * 2;
+      const place = this.place(i, side * (road.halfWidth[i] + out + n * 1.3));
+      if (!place.ok) continue;
+      this.animals.list.push({ kind: 'bear', x: place.x, z: place.z, y: this.world.height(place.x, place.z), heading: turn + n * 0.4, out: road.heading[i] + (side * Math.PI) / 2, fear: 0, gait: rng() * 6, pace: 0, size: n ? lerp(0.42, 0.52, rng()) : lerp(1, 1.18, rng()), mood: rng() * 10, stretch: k, tame: false });
+    }
+  }
+
   /** Goats stand on the first ledge of a canyon and look down at the road. */
   private settleLedges(k: number) {
     const { road, canyon } = this.world.terrain;
@@ -211,7 +247,9 @@ export class Life {
       });
     };
     const country = terrain.lands.hotAt((first + STRETCH / 2) * 2);
-    const strange = terrain.lands.value((first + STRETCH / 2) * 2, HOT) > 0.5;
+    const sea = terrain.sea.share((first + STRETCH / 2) * 2);
+    const strange = terrain.lands.value((first + STRETCH / 2) * 2, HOT) > 0.5 || sea > 0.3;
+    if (sea === 1) this.settleSea(k);
     if (country && k > 1) this.settleHot(country, k, add);
     if (terrain.canyon.share((first + STRETCH / 2) * 2) === 1) this.settleLedges(k);
     for (const side of [1, -1]) {
@@ -250,7 +288,7 @@ export class Life {
     const cold = climate.winter(first * 2) > 0.5;
     if (festive(terrain, k >> 1)) {
       // On a holiday the whole village stands along the road.
-      for (const side of [1, -1]) if (land.plot(k, side) === 'village') for (const at of [16, 48]) spots.push({ index: first + at, side, people: 11, close: true });
+      for (const side of [1, -1]) if (land.plot(k, side) === 'village') for (const at of [16, 48]) spots.push({ index: first + at, side, people: sea > 0 ? 4 : 11, close: true });
     }
     for (const { index, side, people, close } of spots) {
       for (let n = 0; n < people; n++) {

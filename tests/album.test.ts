@@ -4,7 +4,7 @@ import { ALBUM, GROUPS, albumEntry } from '../src/modes/album';
 import { propParts } from '../src/render/propShapes';
 import { Climate } from '../src/world/climate';
 import { FINDS } from '../src/world/deeds';
-import { festive, PRIDES } from '../src/world/settlement';
+import { AXIS, festive, PRIDES } from '../src/world/settlement';
 import { STRETCH, roadsideProps } from '../src/world/props';
 import { World } from '../src/world/world';
 
@@ -12,7 +12,7 @@ describe('альбом', () => {
   it('страниц столько, сколько есть чего найти, и ни одна не повторяется', () => {
     expect(new Set(ALBUM.map((e) => e.id)).size).toBe(ALBUM.length);
     expect(ALBUM.filter((e) => e.group === 'finds').map((e) => e.id)).toEqual([...FINDS]);
-    expect(ALBUM.filter((e) => e.group === 'places')).toHaveLength(PRIDES.length);
+    expect(ALBUM.filter((e) => e.group === 'places').map((e) => e.id)).toEqual([...PRIDES.map((p) => p.kind), AXIS.kind]);
     for (const e of ALBUM) {
       expect(GROUPS[e.group].title).toBeTruthy();
       expect(e.name && e.hint).toBeTruthy();

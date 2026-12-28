@@ -42,6 +42,8 @@ export interface Mood {
   /** Rainbow after the rain and falling stars, 0..1. */
   rainbow: number;
   meteors: number;
+  /** 1 = nothing on the horizon, 0 = mountains all around. */
+  open: number;
 }
 
 export const newMood = (): Mood => ({
@@ -73,6 +75,7 @@ export const newMood = (): Mood => ({
   aurora: 0,
   rainbow: 0,
   meteors: 0,
+  open: 0,
 });
 
 const DAY = { high: hex(0x2f86c9), sun: hex(0xffeccb), sky: hex(0xbfdcf0), ground: hex(0x8f8a55) };
@@ -97,17 +100,24 @@ const SAND_PEAKS = { dunes: hex(0xcf9f63), cacti: hex(0xa56a4c) };
 const GREEN_AIR = { deep: hex(0xa9cdb0), bright: hex(0xc9eef0) };
 const GREEN_PEAKS = { deep: hex(0x3c7060), bright: hex(0x3f9080) };
 const NOWHERE: Partial<LandMix> = {};
-const FIRST: LandLook = { desert: 'dunes', jungle: 'deep', canyon: 'red' };
+const FIRST: LandLook = { desert: 'dunes', jungle: 'deep', canyon: 'red', sea: 'pack' };
+const SEA_AIR = { pack: hex(0xe6edf4), glass: hex(0xd3eef0) };
+const SEA_HIGH = { pack: hex(0x6fa6d6), glass: hex(0x2f8fc4) };
+const LOW_SUN = hex(0xffe6cc);
+const ICE_FILL = hex(0xd4e8fb);
+const ICE_BOUNCE = hex(0xb9d3ea);
 const CANYON_AIR = { red: hex(0xf3cfa4), gorge: hex(0xb9c8cc) };
 const CANYON_PEAKS = { red: hex(0xa8603f), gorge: hex(0x56656c) };
-const NO_TOUCH: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0 };
+const NO_TOUCH: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
 const WHITE = hex(0xffffff);
 const c = new Color();
 const c2 = new Color();
 
 export function computeMood(hour: number, weather: Weather, season: SeasonMix, flash: number, out: Mood, touch: Touch = NO_TOUCH, lands: Partial<LandMix> = NOWHERE, aurora = 0, look: LandLook = FIRST): Mood {
-  const { red = 0, desert = 0, jungle = 0, canyon = 0 } = lands;
-  const height = Math.sin(((hour - 6) / 12) * Math.PI);
+  const { red = 0, desert = 0, jungle = 0, canyon = 0, sea = 0 } = lands;
+  let height = Math.sin(((hour - 6) / 12) * Math.PI);
+  // The sun of the far north stays low, and in summer it does not set.
+  if (sea > 0) height = lerp(height, Math.max(Math.min(height, 0.35 + height * 0.3), lerp(-1, 0.13, smoothstep(0.35, 0.8, touch.melt))), sea);
   const day = smoothstep(-0.08, 0.38, height);
   const dusk = Math.exp(-(((height - 0.08) / 0.2) ** 2)) * 0.92;
 
@@ -147,12 +157,15 @@ export function computeMood(hour: number, weather: Weather, season: SeasonMix, f
     c.lerp(CANYON_AIR[look.canyon], canyon * 0.6);
     out.mountain.lerp(CANYON_PEAKS[look.canyon], canyon * 0.8);
   }
+  out.open = sea;
+  if (sea > 0) c.lerp(SEA_AIR[look.sea], sea * 0.75);
   out.peaks *= (1 - red * 0.9) * (1 - desert) * (1 - jungle);
   out.saturation += touch.bloom * 0.06 - touch.bare * 0.16 - touch.heat * 0.04;
   out.saturation += jungle * 0.05;
   out.lightTint.x += touch.heat * 0.03 + red * 0.02 + desert * 0.03;
-  out.lightTint.z -= touch.heat * 0.03 + desert * 0.025;
-  out.high.copy(NIGHT.high).lerp(DAY.high, day).lerp(DUSK.high, dusk);
+  out.lightTint.z -= touch.heat * 0.03 + desert * 0.025 - sea * 0.02;
+  out.shadowTint.z += sea * 0.02;
+  out.high.copy(NIGHT.high).lerp(sea > 0 ? c2.copy(DAY.high).lerp(SEA_HIGH[look.sea], sea) : DAY.high, day).lerp(DUSK.high, dusk);
   out.low.copy(NIGHT.low).lerp(c, day).lerp(DUSK.low, dusk);
   out.skyFill.copy(NIGHT.sky).lerp(DAY.sky, day).lerp(DUSK.sky, dusk);
   out.groundFill.copy(NIGHT.ground).lerp(DAY.ground, day).lerp(DUSK.ground, dusk);
@@ -166,7 +179,7 @@ export function computeMood(hour: number, weather: Weather, season: SeasonMix, f
   out.lightTint.z -= dusk * 0.03;
 
   if (height > 0) {
-    out.sun.copy(DAY.sun).lerp(DUSK.sun, dusk);
+    out.sun.copy(DAY.sun).lerp(LOW_SUN, sea * 0.6).lerp(DUSK.sun, dusk);
     out.sunPower = 3 * smoothstep(0, 0.28, height);
     const turn = ((hour - 12) / 12) * Math.PI;
     out.sunDir.set(-Math.sin(turn) * 0.9, Math.max(0.24, height * 0.8), 0.5).normalize();
@@ -176,6 +189,13 @@ export function computeMood(hour: number, weather: Weather, season: SeasonMix, f
     out.sunDir.set(-0.45, 0.75, 0.35).normalize();
   }
   out.fill = lerp(0.9, 1.4, day) + dusk * 0.7 + season.winter * 0.2 * day;
+  if (sea > 0) {
+    // White from below and from above: shadows on the ice are blue, never dark.
+    out.fill += 0.55 * sea * day;
+    out.sunPower *= 1 + 0.18 * sea * day;
+    out.skyFill.lerp(ICE_FILL, sea * 0.7 * day * (1 - dusk));
+    out.groundFill.lerp(ICE_BOUNCE, sea * 0.8 * day);
+  }
 
   // Bad weather flattens the light and drains the colour.
   const light = lerp(0.16, 1, day);

@@ -21,6 +21,14 @@ export interface Surroundings {
   /** How much of a desert or a jungle this is: other creatures live there. */
   desert: number;
   jungle: number;
+  /** The frozen sea, 0..1; how much of it is clear ice; how near its ship lies, and whether that is made of steel; seals around. */
+  sea: number;
+  glass: number;
+  wreck: number;
+  steel: boolean;
+  seals: number;
+  /** Summer up there. */
+  melt: number;
   pasture: number;
   /** Speed of the car, m/s: sounds slide past, and the wind in the ears hides the quiet ones. */
   speed: number;
@@ -64,7 +72,7 @@ const CALLERS: Caller[] = [
   { anywhere: true, voice: 'cricket', often: (p) => 34 * p.dark * (1 - p.rain) * (p.season.summer + p.season.autumn * 0.25), from: 6, to: 35, level: 0.2 },
   { voice: 'grasshopper', often: (p) => 30 * day(p) * p.season.summer * (0.3 + p.field), from: 5, to: 25, level: 0.16 },
   { anywhere: true, voice: 'frog', often: (p) => 40 * p.water * (0.25 + 0.75 * p.dark) * warm(p), from: 40, to: 160, level: 0.4 },
-  { anywhere: true, voice: 'rooster', often: (p) => 5 * p.village * (1 - p.dark * 0.8), from: 100, to: 320, level: 0.6 },
+  { anywhere: true, voice: 'rooster', often: (p) => 5 * p.village * (1 - p.dark * 0.8) * (1 - p.sea), from: 100, to: 320, level: 0.6 },
   { anywhere: true, voice: 'dog', often: (p) => 7 * p.village, from: 80, to: 360, level: 0.6 },
   { voice: 'cow', often: (p) => 5 * p.pasture * (1 - p.dark) * (1 - p.season.winter), from: 60, to: 240, level: 0.7 },
   { voice: 'cowbell', often: (p) => 14 * p.pasture * (1 - p.dark) * (1 - p.season.winter), from: 50, to: 180, level: 0.3 },
@@ -75,6 +83,14 @@ const CALLERS: Caller[] = [
   { anywhere: true, voice: 'elephant', often: (p) => 1 * p.jungle, from: 150, to: 420, level: 0.85 },
   { anywhere: true, voice: 'cicada', often: (p) => (1 - p.rain) * (22 * p.jungle + 7 * p.desert * (1 - p.dark)), from: 8, to: 45, level: 0.17 },
   { anywhere: true, voice: 'camel', often: (p) => 1.8 * p.desert * (1 - p.dark), from: 60, to: 260, level: 0.7 },
+  { anywhere: true, voice: 'iceSong', often: (p) => 7 * p.sea * p.glass, from: 60, to: 420, level: 0.6 },
+  { anywhere: true, voice: 'iceCrack', often: (p) => p.sea * (2.2 + 2.4 * p.melt), from: 60, to: 380, level: 0.7 },
+  { anywhere: true, voice: 'iceGroan', often: (p) => 3 * p.sea * (1 - 0.75 * p.glass), from: 90, to: 360, level: 0.8 },
+  { anywhere: true, voice: 'gull', often: (p) => day(p) * p.sea * (6 * p.melt + 7 * p.wreck + 3 * p.village), from: 30, to: 170, level: 0.5 },
+  { anywhere: true, voice: 'seal', often: (p) => 9 * p.seals, from: 25, to: 110, level: 0.6 },
+  { anywhere: true, voice: 'bear', often: (p) => 0.35 * p.sea * (1 - p.village), from: 90, to: 300, level: 0.7 },
+  { anywhere: true, voice: 'timber', often: (p) => (p.steel ? 0 : 15 * p.wreck), from: 15, to: 60, level: 0.5 },
+  { anywhere: true, voice: 'iron', often: (p) => (p.steel ? 12 * p.wreck : 0), from: 15, to: 70, level: 0.6 },
   { voice: 'bell', often: (p) => 1.6 * p.village * day(p), from: 300, to: 600, level: 0.9 },
 ];
 /** Different individuals of each kind. */
@@ -226,15 +242,15 @@ export class Ambience {
   /** dt = seconds since the last call. A few times a second is enough. */
   update(dt: number, p: Surroundings) {
     this.time += dt;
-    const home = 1 - Math.min(1, p.desert + p.jungle);
+    const home = 1 - Math.min(1, p.desert + p.jungle + p.sea);
     const t = this.ctx.currentTime;
     const set = (param: AudioParam, v: number, time = 0.5) => param.setTargetAtTime(v, t, time);
     const s = this.time;
     // Gusts: slow waves that never line up.
     const gust = clamp(0.5 + 0.3 * Math.sin(s * 0.43) + 0.24 * Math.sin(s * 0.97 + 1.7) + 0.16 * Math.sin(s * 2.3 + 0.4), 0, 1.2);
     const other = clamp(0.5 + 0.3 * Math.sin(s * 0.39 + 2) + 0.24 * Math.sin(s * 1.13) + 0.16 * Math.sin(s * 2.1 + 3), 0, 1.2);
-    // Nothing stops the wind between the dunes.
-    const w = Math.min(1, 0.18 + p.wind * 0.82 + 0.22 * p.desert);
+    // Nothing stops the wind between the dunes, and still less over the ice.
+    const w = Math.min(1, 0.18 + p.wind * 0.82 + 0.22 * p.desert + 0.16 * p.sea);
     const green = p.season.summer + p.season.spring * 0.6 + p.season.autumn * 0.8;
     const b = this.beds;
     set(b.low.gain.gain, 0.16 * w * (0.5 + 0.5 * gust));
@@ -247,7 +263,7 @@ export class Ambience {
     set(b.leavesR.gain.gain, 0.055 * w * green * (0.25 + p.forest) * other ** 2 * (1 + p.season.autumn * 0.7));
     set(b.leavesL.filter.frequency, lerp(3000, 4800, p.season.autumn));
     // Winter wind sings in bare branches and wires.
-    const howl = p.season.winter * clamp(p.wind * 1.3, 0.12, 1);
+    const howl = p.season.winter * clamp(p.wind * 1.3, 0.12, 1) * (1 - 0.45 * p.sea);
     set(b.whistle.gain.gain, 0.5 * howl * gust ** 2);
     set(b.whistle2.gain.gain, 0.32 * howl * other ** 2);
     set(b.whistle.filter.frequency, 480 + 330 * gust, 0.7);

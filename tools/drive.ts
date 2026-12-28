@@ -1,5 +1,5 @@
 import { easeKeys, type Keys } from '../src/core/input';
-import { clamp } from '../src/core/rng';
+import { clamp, hashString } from '../src/core/rng';
 import { Car, type CarInput } from '../src/physics/car';
 import type { CarConfig } from '../src/physics/carConfig';
 import { CARS, type CarSpec } from '../src/physics/cars';
@@ -16,7 +16,7 @@ import { DT, IDLE, pad, run } from '../tests/helpers';
  *   npm run drive -- spark '{"turnIn":3.6}'       one car before and after a change
  */
 const DEG = 180 / Math.PI;
-const SURFACES: [SurfaceName, string][] = [['gravel', 'гравий'], ['snow', 'снег']];
+const SURFACES: [SurfaceName, string][] = [['gravel', 'гравий'], ['snow', 'снег'], ['seaIce', 'морской лёд']];
 const PEDALS: [string, Partial<CarInput>][] = [['газ', { throttle: 1 }], ['накат', {}], ['тормоз', { brake: 0.5 }]];
 
 function rolling(spec: CarSpec, config: CarConfig, surface: SurfaceName, kmh: number): Car {
@@ -49,18 +49,26 @@ function calm(car: Car): string {
   return `${t.toFixed(2)} с`;
 }
 
+type Where = 'summer' | 'winter' | 'sea';
+/** Roads that soon lead onto a frozen sea. */
+const SEAS = ['лёд 5', 'море 2', 'шхуна 5'];
+
 /** Drives like a person with a keyboard: keys are only on or off, eyes look ahead, reactions take a tenth of a second. */
-function player(spec: CarSpec, config: CarConfig, season: 'summer' | 'winter', seed: number, pace: number) {
-  const world = new World(seed, { season, weather: 'clear' });
-  const { road } = world.terrain;
+function player(spec: CarSpec, config: CarConfig, where: Where, seed: number, pace: number) {
+  const sea = where === 'sea';
+  const world = new World(sea ? hashString(SEAS[seed % 3]) : seed, { season: sea ? 'winter' : where, weather: 'clear', lively: sea });
+  const { road, lands } = world.terrain;
+  let start = 40;
+  if (sea) while (!lands.seaAt(start)) start += 100;
   const car = new Car(world, config, spec.engine);
   const put = (s: number) => car.place(road.at(road.x, s), road.at(road.z, s), road.at(road.heading, s));
-  put(40);
+  put(start);
   const input = { ...IDLE };
   const keys: Keys = { steer: 0, gas: false, brake: false, hand: false };
   const spot = newSample();
-  let [s, time, off, stuck, still, slide] = [40, 0, 0, 0, 0, 0];
-  for (let i = 0; s < 3500 && time < 260; i++) {
+  let [s, time, off, stuck, still, slide] = [start, 0, 0, 0, 0, 0];
+  const end = sea ? start + 2000 : 3500;
+  for (let i = 0; s < end && time < 260; i++) {
     if (i % 10 === 0) {
       world.locate(car.position.x, car.position.z, spot);
       s = world.progress(car.position.x, car.position.z);
@@ -93,8 +101,8 @@ function player(spec: CarSpec, config: CarConfig, season: 'summer' | 'winter', s
   return { time, off, stuck, slide: slide * DEG };
 }
 
-function trip(spec: CarSpec, config: CarConfig, season: 'summer' | 'winter', pace: number): string {
-  const runs = [31, 32, 33].map((seed) => player(spec, config, season, seed, pace));
+function trip(spec: CarSpec, config: CarConfig, where: Where, pace: number): string {
+  const runs = [31, 32, 33].map((seed) => player(spec, config, where, seed, pace));
   const mean = (pick: (r: (typeof runs)[number]) => number) => runs.reduce((n, r) => n + pick(r), 0) / runs.length;
   const stuck = runs.reduce((n, r) => n + r.stuck, 0);
   return `${mean((r) => r.time).toFixed(0)} с, вне дороги ${mean((r) => r.off).toFixed(1)} с, застрял ${stuck}, занос до ${Math.round(Math.max(...runs.map((r) => r.slide)))}°`;
@@ -111,9 +119,9 @@ function report(title: string, spec: CarSpec, config: CarConfig) {
     console.log(`    ${name}: успокаивается за ${calm(rolling(spec, config, surface, 70))}`);
   }
   console.log('  Игрок на клавиатуре, 3,5 км, среднее по трём дорогам');
-  for (const season of ['summer', 'winter'] as const) {
+  for (const [where, title] of [['summer', 'лето'], ['winter', 'зима'], ['sea', 'море, 2 км']] as const) {
     for (const [pace, name] of [[0.7, 'спокойно'], [0.9, 'быстро']] as const) {
-      console.log(`    ${season === 'summer' ? 'лето' : 'зима'}, ${name}: ${trip(spec, config, season, pace)}`);
+      console.log(`    ${title}, ${name}: ${trip(spec, config, where, pace)}`);
     }
   }
 }

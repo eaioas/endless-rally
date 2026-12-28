@@ -2,9 +2,12 @@ import type { Surroundings } from '../audio/ambience';
 import { clamp } from '../core/rng';
 import { STRETCH } from '../world/props';
 import type { World } from '../world/world';
+import type { Touch } from '../world/year';
 import type { Air } from './air';
 
-const around: Surroundings = { season: { summer: 0, autumn: 0, winter: 0, spring: 0 }, dark: 0, early: 0, rain: 0, wind: 0, forest: 0, field: 0, water: 0, stream: 0, village: 0, desert: 0, jungle: 0, pasture: 0, speed: 0 };
+const around: Surroundings = { season: { summer: 0, autumn: 0, winter: 0, spring: 0 }, dark: 0, early: 0, rain: 0, wind: 0, forest: 0, field: 0, water: 0, stream: 0, village: 0, desert: 0, jungle: 0, sea: 0, glass: 0, wreck: 0, steel: false, seals: 0, melt: 0, pasture: 0, speed: 0 };
+
+const touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
 
 /** What can be heard from where the car is: the wood, the fields, the nearest water and houses. */
 export function surroundings(world: World, air: Air, x: number, z: number, s: number, speed: number): Surroundings {
@@ -23,6 +26,24 @@ export function surroundings(world: World, air: Air, x: number, z: number, s: nu
   around.jungle = wet;
   // No leaves rustle over the sand, in the jungle they do everywhere.
   around.forest = Math.max(around.forest, wet) * (1 - dry);
+  // Over the ice there is only the wind.
+  const sea = terrain.sea.share(s);
+  around.forest *= 1 - sea;
+  around.wind = Math.max(around.wind, 0.35 * sea);
+  around.sea = sea;
+  around.wreck = around.seals = 0;
+  around.melt = climate.touch(s, touch).melt;
+  if (sea > 0) {
+    around.steel = terrain.lands.look(s).sea === 'glass';
+    around.glass = around.steel ? sea : 0;
+    const w = terrain.sea.wreckAt(s);
+    if (w) around.wreck = clamp(1.25 - Math.hypot(w.x - x, w.z - z) / 130, 0, 1);
+    const k = Math.floor(s / 2 / STRETCH);
+    for (const n of [k - 1, k, k + 1]) {
+      const hole = n >= 0 ? terrain.sea.holeOn(n, STRETCH) : null;
+      if (hole) around.seals = Math.max(around.seals, clamp(1.3 - Math.hypot(hole.x - x, hole.z - z) / 90, 0, 1));
+    }
+  }
   // In a tunnel the country falls silent.
   const open = 1 - terrain.canyon.roof(s);
   around.forest *= open * (1 - 0.6 * terrain.canyon.share(s));

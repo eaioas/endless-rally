@@ -43,6 +43,7 @@ const PAINTS: Partial<Record<Role, Color[]>> = {
   wall: [hex(0xf0e6cf), hex(0xdcb562), hex(0x7fa6bd), hex(0x93b07e), hex(0xcf9474), hex(0xe9e6de)],
   log: [hex(0x8f6340), hex(0xa1764c), hex(0x74502f), hex(0x9a8468)],
   roof: [hex(0xa8452f), hex(0x5c7d5b), hex(0x5f676e), hex(0x7d4b36), hex(0x3c677c)],
+  case: [hex(0xe8702a), hex(0x2f7fb8), hex(0xf0b52c), hex(0xd23f35)],
   trim: [hex(0x3f7fa6), hex(0x4d8f5f), hex(0xf1ede2), hex(0xc9573f), hex(0xd9a93c)],
 };
 const PUMPKIN = hex(0xe8812a);
@@ -73,7 +74,7 @@ const PROP_DISTANCE = 600;
 /** How far each kind of thing is drawn; anything not listed is small and disappears early. */
 const REACH: Partial<Record<PropKind, number>> = {
   spruce: PROP_DISTANCE, pine: PROP_DISTANCE, birch: PROP_DISTANCE, oak: PROP_DISTANCE, dead: 420, mesa: 610,
-  palm: PROP_DISTANCE, kapok: PROP_DISTANCE, treefern: 360, banana: 300, cactus: 520, hibiscus: 200, bones: 260, mouth: 610, ring: 420, boulder: 420, adobe: 610, domed: 610, windTower: 610, hut: 610, longhouse: 610, totem: 420,
+  palm: PROP_DISTANCE, kapok: PROP_DISTANCE, treefern: 360, banana: 300, cactus: 520, hibiscus: 200, bones: 260, mouth: 610, ring: 420, boulder: 420, toros: PROP_DISTANCE, berg: 610, bergGate: 610, schooner: 610, icebreaker: 610, wand: 420, sprig: 420, hole: 200, module: 610, radome: 610, aerial: 610, crawler: 360, axis: 610, adobe: 610, domed: 610, windTower: 610, hut: 610, longhouse: 610, totem: 420,
   larch: PROP_DISTANCE, poplar: PROP_DISTANCE, willow: PROP_DISTANCE, rowan: PROP_DISTANCE, maple: PROP_DISTANCE,
   house: 610, barn: 610, mill: 610, izba: 610, cottage: 610, church: 610, shop: 610, farmhouse: 610, stilt: 610, chalet: 610, barrack: 610, saloon: 610, dacha: 520,
   silo: 610, windpump: 520, tower: 610, headframe: 610, lighthouse: 610, sawmill: 520, pylon: 420, xmasTree: 420, bale: 320, greenhouse: 300, logstack: 320, stall: 300,
@@ -146,7 +147,7 @@ export class PropField {
   private readonly lookFrom = new Vector3();
   private readonly sunSide = new Vector3();
   private readonly sunUp = new Vector3();
-  private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0 };
+  private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
   private readonly mix: SeasonMix = { summer: 1, autumn: 0, winter: 0, spring: 0 };
   private readonly color = new Color();
   private readonly lands = landMix();
@@ -498,6 +499,7 @@ export class PropField {
       case 'wall':
       case 'log':
       case 'trim':
+      case 'case':
         out.copy(PAINTS[role]![Math.floor(pick * PAINTS[role]!.length)]).multiplyScalar(lerp(0.94, 1.06, p.tint)).lerp(WHITE, snow * 0.12);
         return 1;
       case 'roof':

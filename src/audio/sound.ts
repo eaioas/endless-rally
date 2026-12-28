@@ -17,6 +17,8 @@ export interface SoundFrame {
   grounded: boolean;
   /** 0 = loose stones, 1 = snow or mud: softer and duller. */
   soft: number;
+  /** 1 = bare ice of the sea: no stones, a thin hiss, and a scraping sound in a slide. */
+  ice: number;
   rain: number;
   wind: number;
   boost: number;
@@ -200,9 +202,10 @@ export class Sound {
     const touch = f.grounded ? 1 : 0;
     set(this.road.gain.gain, touch * v * 0.5);
     set(this.road.filter.frequency, 150 + v * 420);
-    set(this.stones.gain.gain, touch * v * 0.16 * (1 - f.soft * 0.85));
-    set(this.skid.gain.gain, touch * f.slide * clamp(f.speed / 8, 0, 1) * lerp(0.3, 0.2, f.soft));
-    set(this.skid.filter.frequency, lerp(950, 480, f.soft) + v * 300);
+    set(this.stones.gain.gain, touch * v * (0.16 * (1 - f.soft * 0.85) * (1 - f.ice) + 0.05 * f.ice));
+    set(this.stones.filter.frequency, lerp(1900, 4300, f.ice), 0.2);
+    set(this.skid.gain.gain, touch * f.slide * clamp(f.speed / 8, 0, 1) * lerp(lerp(0.3, 0.2, f.soft), 0.24, f.ice));
+    set(this.skid.filter.frequency, lerp(lerp(950, 480, f.soft), 1750, f.ice) + v * lerp(300, 900, f.ice));
     set(this.air.gain.gain, v * v * 0.22 + f.wind * 0.12 * open, 0.2);
     set(this.air.filter.frequency, 300 + v * 900 + f.wind * 200, 0.2);
     set(this.rain.gain.gain, f.rain * 0.12 * open, 0.3);

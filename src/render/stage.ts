@@ -42,6 +42,7 @@ uniform vec3 hazeSun;
 uniform vec3 mountain;
 uniform float peaks;
 uniform float mist;
+uniform float open;
 uniform vec3 slide;
 uniform float aurora;
 uniform float rainbow;
@@ -81,17 +82,17 @@ void main() {
   float h = d.y;
   vec3 c = mix(low, high, smoothstep(0.02, 0.55, h));
   float s = max(dot(d, sunDir), 0.0);
-  float open = 1.0 - cover * 0.92;
-  c += sunColor * (smoothstep(0.9982, 0.9988, s) * 0.9 + pow(s, 40.0) * 0.22) * open;
+  float bare = 1.0 - cover * 0.92;
+  c += sunColor * (smoothstep(0.9982, 0.9988, s) * 0.9 + pow(s, 40.0) * 0.22) * bare;
   vec2 cell = floor(d.xz / (abs(h) + 0.35) * 120.0);
-  c += vec3(0.85, 0.9, 1.0) * step(0.9955, hash(cell)) * stars * smoothstep(0.08, 0.4, h) * open;
+  c += vec3(0.85, 0.9, 1.0) * step(0.9955, hash(cell)) * stars * smoothstep(0.08, 0.4, h) * bare;
   vec2 q = d.xz / (max(h, 0.0) + 0.14) * 1.3 + vec2(time * 0.012, time * 0.004);
   float n = noise(q) * 0.55 + noise(q * 2.3) * 0.3 + noise(q * 5.1) * 0.15;
   float edge = mix(0.74, 0.22, cover);
   c = mix(c, cloudColor, smoothstep(edge, edge + 0.14, n) * smoothstep(0.02, 0.2, h) * 0.85);
   vec3 glow = mix(low, hazeSun, pow(s, 5.0) * 0.8);
   c = mix(c, glow, smoothstep(0.2, 0.0, h) * 0.75);
-  if (h < 0.4 && h > -0.2) {
+  if (h < 0.4 && h > -0.2 && open < 1.0) {
     float a = atan(d.x, d.z) / 6.2831853 + 0.5;
     float y = h / length(d.xz);
     for (int i = 0; i < 3; i++) {
@@ -99,6 +100,7 @@ void main() {
       float cells = 13.0 + k * 6.0;
       float at = a + (i == 0 ? slide.x : i == 1 ? slide.y : slide.z);
       float top = mix(0.2, 0.055, k / 2.0) * range(at, cells, 3.0 + k * 11.0) + mix(0.035, 0.012, k / 2.0);
+      top = mix(top, -0.03, open);
       if (y < top) {
         // Two tones per slope: the side facing the sun and the side facing away.
         float turn = facet(at + 0.0008, cells, 3.0 + k * 11.0) - facet(at - 0.0008, cells, 3.0 + k * 11.0);
@@ -201,6 +203,7 @@ export class Stage {
           mountain: { value: new Color() },
           peaks: { value: 0 },
           mist: { value: 0 },
+          open: { value: 0 },
           slide: { value: new Vector3() },
           aurora: { value: 0 },
           rainbow: { value: 0 },
@@ -318,6 +321,7 @@ export class Stage {
     u.hazeSun.value.copy(mood.hazeSun);
     u.mountain.value.copy(mood.mountain);
     u.peaks.value = mood.peaks;
+    u.open.value = mood.open;
     u.aurora.value = mood.aurora;
     u.rainbow.value = mood.rainbow;
     this.shoot(dt, mood.meteors);

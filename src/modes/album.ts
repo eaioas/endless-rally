@@ -1,5 +1,5 @@
 import { FINDS, type FindKind } from '../world/deeds';
-import { PRIDES } from '../world/settlement';
+import { AXIS, PRIDES } from '../world/settlement';
 
 export type AlbumGroup = 'finds' | 'places' | 'wonders';
 export interface AlbumEntry {
@@ -31,6 +31,9 @@ const WONDERS: [string, string, string][] = [
   ['aurora', 'Северное сияние', 'зимней ночью'],
   ['fireworks', 'Салют', 'вечером в деревне, где праздник'],
   ['dust', 'Пыльная буря', 'в степи и у красных скал'],
+  ['schooner', 'Парусник во льдах', 'на замёрзшем море, где снег и торосы'],
+  ['icebreaker', 'Вмёрзший ледокол', 'на замёрзшем море, где лёд синий'],
+  ['bear', 'Белый медведь', 'на замёрзшем море, вдали от людей'],
 ];
 
 export const GROUPS: Record<AlbumGroup, { title: string; hint: string }> = {
@@ -42,7 +45,7 @@ export const GROUPS: Record<AlbumGroup, { title: string; hint: string }> = {
 /** Everything that can be collected, in the order of the pages. */
 export const ALBUM: AlbumEntry[] = [
   ...FINDS.map((id): AlbumEntry => ({ id, group: 'finds', name: FIND_NAMES[id][0], hint: FIND_NAMES[id][1] })),
-  ...PRIDES.map((p): AlbumEntry => ({ id: p.kind, group: 'places', name: p.name, hint: p.about })),
+  ...[...PRIDES, AXIS].map((p): AlbumEntry => ({ id: p.kind, group: 'places', name: p.name, hint: p.about })),
   ...WONDERS.map(([id, name, hint]): AlbumEntry => ({ id, group: 'wonders', name, hint })),
 ];
 export const albumEntry = (id: string) => ALBUM.find((e) => e.id === id)!;

@@ -65,7 +65,15 @@ export class Scout {
     const pride = this.nearestPride(s);
     if (pride && !this.known.has(pride.kind) && ahead(pride.x, pride.z, 0.72) < 40) return found(pride.kind, pride.x, pride.y + 3.4, pride.z, 17);
 
+    // The ship in the ice is seen from afar, but the picture is taken from where one can see its holes.
+    const wreck = terrain.sea.wreckAt(s);
+    if (wreck) {
+      const id = terrain.lands.look(wreck.s).sea === 'glass' ? 'icebreaker' : 'schooner';
+      if (!this.known.has(id) && ahead(wreck.x, wreck.z, 0.6) < 52) return found(id, wreck.x, world.height(wreck.x, wreck.z) + 7, wreck.z, 38);
+    }
+
     const { company, life } = this;
+    if (!this.known.has('bear')) for (const a of life.cast) if (a.kind === 'bear' && a.size > 0.8 && ahead(a.x, a.z, 0.75) < 40) return found('bear', a.x, a.y + 0.9, a.z, 9);
     if (company?.herd?.walking && !this.known.has('herd')) {
       const b = company.herd.beasts[Math.floor(company.herd.beasts.length / 2)];
       if (ahead(b.x, b.z, 0.8) < 34) return found('herd', b.x, world.height(b.x, b.z) + 1, b.z, 11);

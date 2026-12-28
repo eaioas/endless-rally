@@ -74,6 +74,78 @@ export const WET = {
   }`,
 };
 
+/**
+ * For the frozen sea. ice: x = how clear it is, y = how much meltwater stands on it, z = whether snow drifts here at all. Patterns repeat after 512 m or a whole
+ * part of it, the step in which the world origin moves. Needs uSkyLow and uSkyHigh.
+ */
+export const ICE = {
+  vertexHead: 'attribute vec3 ice; varying vec4 vIce; varying float vDrift;',
+  vertexBody: 'vIce = vec4(ice.xy, (modelMatrix * vec4(position, 1.0)).xz); vDrift = ice.z;',
+  fragmentHead: /* glsl */ `
+  varying vec4 vIce;
+  varying float vDrift;
+  uniform vec3 uGlint;
+  uniform float uWind;
+  float iceShine;
+  // 0 on a crack between two floes, more inside them.
+  float iceSeam(vec2 p) {
+    vec2 c = floor(p);
+    vec2 f = p - c;
+    float a = 8.0;
+    float b = 8.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec2 o = vec2(x, y);
+      vec2 q = o + vec2(airHash(c + o), airHash(c + o + 17.0)) - f;
+      float d = dot(q, q);
+      if (d < a) { b = a; a = d; } else if (d < b) b = d;
+    }
+    return sqrt(b) - sqrt(a);
+  }`,
+  fragmentColor: /* glsl */ `
+  iceShine = 0.0;
+  if (vIce.x + vIce.y > 0.01) {
+    vec2 q = vIce.zw;
+    float away = length(vAirView);
+    float lay = airNoise(q / 16.0) * 0.62 + airNoise(q / 5.33333 + 7.0) * 0.38;
+    if (vIce.x > 0.01) {
+      float clear = smoothstep(lay * 0.8, lay * 0.8 + 0.2, vIce.x);
+      // The wind has left the snow in long tongues.
+      float tongue = airNoise(vec2((q.x + q.y) / 16.0, (q.y - q.x) / 5.33333)) * 0.66 + airNoise(vec2((q.x + q.y) / 8.0, (q.y - q.x) / 2.0)) * 0.34;
+      float snow = smoothstep(0.6, 0.68, tongue);
+      float fine = 0.016 + away * 0.0003;
+      float crack = smoothstep(fine * 1.7, 0.0, iceSeam(q / 16.0)) / (1.0 + away * 0.004);
+      if (away < 90.0) crack = max(crack, smoothstep(fine * 2.2, 0.0, iceSeam(q / 5.33333 + 5.0)) * 0.6 * smoothstep(90.0, 40.0, away));
+      vec3 ice = diffuseColor.rgb * (0.72 + 0.5 * airNoise(q / 8.0 + 3.0));
+      ice = mix(ice, vec3(0.62, 0.86, 0.9), crack * 0.85);
+      ice = mix(ice, vec3(0.8, 0.88, 0.93), snow);
+      diffuseColor.rgb = mix(vec3(0.8, 0.88, 0.93), ice, clear);
+      iceShine = clear * (1.0 - snow) * (1.0 - 0.6 * crack);
+    }
+    if (vIce.y > 0.01) {
+      float level = airNoise(q / 16.0 + 11.0) * 0.7 + airNoise(q / 5.33333 + 2.0) * 0.3 - (1.0 - 0.4 * vIce.y);
+      float pool = smoothstep(0.0, 0.03, level);
+      diffuseColor.rgb = mix(diffuseColor.rgb * mix(1.0, 0.82, smoothstep(-0.07, 0.0, level)), mix(vec3(0.16, 0.6, 0.64), vec3(0.02, 0.28, 0.38), smoothstep(0.02, 0.2, level)), pool);
+      iceShine = max(iceShine, pool);
+    }
+  }
+  if (vDrift > 0.01 && uWind > 0.25) {
+    // Snow runs over the ice in long snakes, along the wind.
+    vec2 run = vec2(vIce.z + vIce.w, vIce.w - vIce.z);
+    float snake = airNoise(vec2(run.x / 16.0 - uTime * (0.35 + uWind * 0.9), run.y / 2.0 + airNoise(vec2(run.x / 16.0, uTime * 0.2)) * 2.0)) * (0.45 + 0.55 * airNoise(vec2(run.x / 8.0 - uTime * (0.5 + uWind * 1.4), run.y / 4.0 + 9.0)));
+    float drift = smoothstep(0.34, 0.6, snake) * smoothstep(0.25, 0.9, uWind) * vDrift * 0.75;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.92, 0.96), drift);
+    iceShine *= 1.0 - drift;
+  }`,
+  fragmentBody: /* glsl */ `
+  if (iceShine > 0.01) {
+    float iceEdge = pow(1.0 - max(-airDir.y, 0.0), 4.0);
+    vec3 iceUp = reflect(airDir, normalize(vec3(airNoise(vIce.zw * 0.5) * 0.05 - 0.025, 1.0, airNoise(vIce.zw * 0.5 + 9.0) * 0.05 - 0.025)));
+    vec3 iceSky = mix(uSkyLow, uSkyHigh, smoothstep(0.03, 0.6, iceUp.y));
+    outgoingLight = mix(outgoingLight, iceSky, iceShine * (0.07 + 0.55 * iceEdge));
+    outgoingLight += uGlint * pow(max(dot(iceUp, uSunDir), 0.0), 160.0) * iceShine * 0.8;
+  }`,
+};
+
 export interface WeaveOptions {
   /** Moves the vertices in the wind. */
   sway?: 'tree';

@@ -7,7 +7,7 @@ import { merge, paint } from '../shapes';
 import { Troupe } from './troupe';
 
 /** Top of the chimney of every kind of house: to the left, up, forward. */
-const CHIMNEYS: Partial<Record<PropKind, [number, number, number]>> = { izba: [0.7, 5.9, -1.2], house: [1.3, 6.2, -1.8], cottage: [-1.4, 8.1, -1.2], farmhouse: [2.6, 8.5, -1], stilt: [-1.2, 6.5, -1], chalet: [-1.6, 7.1, -1.2], barrack: [0, 4.9, -2.4], busHouse: [0.6, 5, -2], toadstool: [1.2, 6.1, -0.6], ship: [0, 8.6, -3.6], samovar: [0.9, 8.4, 0.3] };
+const CHIMNEYS: Partial<Record<PropKind, [number, number, number]>> = { izba: [0.7, 5.9, -1.2], house: [1.3, 6.2, -1.8], cottage: [-1.4, 8.1, -1.2], farmhouse: [2.6, 8.5, -1], stilt: [-1.2, 6.5, -1], chalet: [-1.6, 7.1, -1.2], barrack: [0, 4.9, -2.4], busHouse: [0.6, 5, -2], toadstool: [1.2, 6.1, -0.6], ship: [0, 8.6, -3.6], samovar: [0.9, 8.4, 0.3], module: [2.5, 5.2, -0.6] };
 const PUFFS = 12;
 const HOUSES = 12;
 

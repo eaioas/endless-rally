@@ -36,7 +36,7 @@ describe('мотор', () => {
 
 describe('голоса природы', () => {
   it('все звучат, не перегружены и не щёлкают на концах', () => {
-    const names: NatureVoice[] = ['chiffchaff', 'tit', 'blackbird', 'cuckoo', 'woodpecker', 'lark', 'nightingale', 'swallow', 'crow', 'owl', 'cranes', 'cricket', 'grasshopper', 'frog', 'rooster', 'dog', 'cow', 'sheep', 'bell', 'cowbell', 'chickadee', 'parrot', 'monkey', 'cicada', 'toucan', 'camel', 'elephant'];
+    const names: NatureVoice[] = ['chiffchaff', 'tit', 'blackbird', 'cuckoo', 'woodpecker', 'lark', 'nightingale', 'swallow', 'crow', 'owl', 'cranes', 'cricket', 'grasshopper', 'frog', 'rooster', 'dog', 'cow', 'sheep', 'bell', 'cowbell', 'chickadee', 'parrot', 'monkey', 'cicada', 'toucan', 'camel', 'elephant', 'iceSong', 'iceCrack', 'iceGroan', 'gull', 'seal', 'bear', 'timber', 'iron'];
     for (const name of names) {
       const x = natureVoice(name, RATE, 3);
       expect(x.every((v) => Number.isFinite(v) && Math.abs(v) <= 1.0001)).toBe(true);

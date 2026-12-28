@@ -5,7 +5,7 @@ import { STRETCH, TILE, tileKey } from '../world/props';
 import { newSample, type GroundSample } from '../world/terrain';
 import type { RoadState } from '../world/climate';
 import type { World } from '../world/world';
-import { WET, weave } from './atmosphere';
+import { ICE, WET, weave } from './atmosphere';
 import { Builder, type Job, type Task } from './builder';
 import { Grass } from './grass';
 import { EARTH, GroundPaint } from './groundPaint';
@@ -84,15 +84,23 @@ export class WorldView {
   readonly grass: Grass;
   readonly props: PropField;
   private readonly detail: RoadDetail;
-  private readonly ground = weave(new MeshLambertMaterial({ vertexColors: true, flatShading: true }), { ...WET, key: 'road' });
+  private readonly ground = weave(new MeshLambertMaterial({ vertexColors: true, flatShading: true }), {
+    key: 'road',
+    vertexHead: WET.vertexHead + ICE.vertexHead,
+    vertexBody: WET.vertexBody + ICE.vertexBody,
+    fragmentHead: WET.fragmentHead + ICE.fragmentHead,
+    fragmentColor: WET.fragmentColor + ICE.fragmentColor,
+    fragmentBody: WET.fragmentBody + ICE.fragmentBody,
+  });
   /**
    * Land knows the shape and colour of its next coarser version and flows into it with distance,
    * so exchanging one tile for the other changes nothing on the screen. plain: x = height, y = where it is fully plain.
    */
   private readonly land = weave(new MeshLambertMaterial({ vertexColors: true, flatShading: true }), {
     key: 'land',
-    vertexHead: 'attribute vec2 plain; attribute vec3 plainColor; attribute vec2 rock; varying vec3 vRock;',
-    fragmentHead: 'varying vec3 vRock;',
+    vertexHead: 'attribute vec2 plain; attribute vec3 plainColor; attribute vec2 rock; varying vec3 vRock;' + ICE.vertexHead,
+    fragmentHead: 'varying vec3 vRock; uniform vec3 uSkyLow; uniform vec3 uSkyHigh;' + ICE.fragmentHead,
+    fragmentBody: ICE.fragmentBody,
     // Layers of old seabeds in the walls of a canyon: every one has its own thickness and tone.
     fragmentColor: `if (vRock.x > 0.02) {
         float level = vRock.y * 0.42 + 0.5 * sin(vRock.z * 0.0981748) + 0.3 * sin(vRock.z * 0.2945243 + 1.0);
@@ -100,12 +108,14 @@ export class WorldView {
         float tone = airHash(vec2(layer, 3.0));
         float seam = smoothstep(0.0, 0.14, fract(level)) * smoothstep(1.0, 0.9, fract(level));
         diffuseColor.rgb *= mix(1.0, (0.74 + 0.52 * tone) * mix(0.72, 1.0, seam), vRock.x);
-      }`,
-    vertexBody: `float settle = smoothstep(plain.y * 0.66, plain.y, distance((modelMatrix * vec4(position, 1.0)).xz, uCar.xz));
+      }${ICE.fragmentColor}`,
+    // Far levels flow late and quickly: the finer tile that comes next knows only the level itself, not one that is half way to the next.
+    // Six metres early at the end, because the plan of work is made only every six metres.
+    vertexBody: `float settle = smoothstep(max(plain.y * 0.66, plain.y - 26.0), plain.y - 6.0, distance((modelMatrix * vec4(position, 1.0)).xz, uCar.xz));
       transformed.y = mix(transformed.y, plain.x, settle);
       vColor.rgb = mix(vColor.rgb, plainColor, settle);
       vec3 stone = (modelMatrix * vec4(transformed, 1.0)).xyz;
-      vRock = vec3(mix(rock.x, rock.y, settle), stone.y, stone.x + stone.z);`,
+      vRock = vec3(mix(rock.x, rock.y, settle), stone.y, stone.x + stone.z);${ICE.vertexBody}`,
   });
   private readonly builder = new Builder();
   /** Where the plan of work was made last, and whether anything of it is left. */
@@ -296,6 +306,7 @@ export class WorldView {
     const col = new Float32Array(count * 3);
     const across = new Float32Array(count);
     const wet = new Float32Array(count * 3);
+    const ice = new Float32Array(count * 3);
     const base = Math.floor((first * 2) / 320) * 320;
     const last = COLUMNS.length - 1;
     let n = 0;
@@ -306,6 +317,8 @@ export class WorldView {
       const sin = Math.sin(road.heading[i]);
       const hw = road.halfWidth[i];
       const damp = this.world.roadState(s, this.state).wet;
+      // The hem goes under the land beside it. On bare snow no grass hides it, so there it is hardly bent.
+      const hem = 0.6 - 0.42 * terrain.sea.share(s);
       yield;
       for (let c = 0; c <= last; c++) {
         const side = c <= CENTER ? 1 : -1;
@@ -316,13 +329,16 @@ export class WorldView {
         const x = road.x[i] + cos * u;
         const z = road.z[i] - sin * u;
         const ground = terrain.sample(x, z, this.g);
-        const y = ground.y - (c === 0 || c === last ? 0.6 : 0);
+        const y = ground.y - (c === 0 || c === last ? hem : 0);
         across[n / 3] = u;
         pos[n] = x - ox;
         pos[n + 1] = y;
         pos[n + 2] = z - oz;
         const onRoad = c >= 7 && c <= last - 7;
         wet.set([u, s - base, onRoad ? damp : 0], n);
+        this.paint.ice(z, ice, n);
+        // The road is swept: only the snow runs across it.
+        if (onRoad) ice[n] = ice[n + 1] = 0;
         if (onRoad) this.paint.road(s, u, this.color).multiplyScalar(dentTone(terrain.relief.ruts(s, u)));
         else {
           this.paint.field(ground, x, z, this.paint.wild(x, z, 0, this.color));
@@ -334,6 +350,7 @@ export class WorldView {
     }
     const mesh = this.groundMesh(this.ground, pos, col, this.roadIndex, ox, oz);
     mesh.geometry.setAttribute('wetness', new BufferAttribute(wet, 3));
+    if (ice.some((k) => k > 0)) mesh.geometry.setAttribute('ice', new BufferAttribute(ice, 3));
     this.stretches.set(k, mesh);
     this.offsets.set(k, across);
     this.root.add(mesh);
@@ -358,6 +375,7 @@ export class WorldView {
     const plainCol = new Float32Array(count * 3);
     // As here, and as in the coarser version.
     const rock = new Float32Array(count * 2);
+    const ice = new Float32Array(count * 3);
     const far = next === level ? 1e6 : lod.within - CORNER;
     for (let r = 0; r < side; r++) {
       for (let c = 0; c < side; c++) {
@@ -380,6 +398,7 @@ export class WorldView {
             ? values[a * k + o] + (values[b * k + o] - values[a * k + o]) * u + (values[d * k + o] - values[a * k + o]) * v
             : values[e * k + o] + (values[d * k + o] - values[e * k + o]) * (1 - u) + (values[b * k + o] - values[e * k + o]) * (1 - v);
         rock[i * 2] = fine.rock[from];
+        this.paint.ice(oz + pos[i * 3 + 2], ice, i * 3);
         rock[i * 2 + 1] = mix(coarse.rock, 1, 0);
         plain[i * 2] = mix(coarse.y, 1, 0) - skirt;
         plain[i * 2 + 1] = far;
@@ -395,6 +414,7 @@ export class WorldView {
     mesh.geometry.setAttribute('plainColor', new BufferAttribute(plainCol, 3));
     // Without rock there is no such attribute, and the shader reads 0.
     if (rock.some((r) => r > 0)) mesh.geometry.setAttribute('rock', new BufferAttribute(rock, 2));
+    if (ice.some((k) => k > 0)) mesh.geometry.setAttribute('ice', new BufferAttribute(ice, 3));
     // Only walls like these are high enough to throw a shadow on the road.
     mesh.castShadow = level === 0 && rock.some((r) => r > 0.5);
     const key = tileKey(ix, iz);

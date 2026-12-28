@@ -52,11 +52,13 @@ export class Road {
 
   constructor(
     seed: number,
-    private readonly hills: (x: number, z: number) => number,
+    private readonly hills: (x: number, z: number, s: number) => number,
+    /** How flat and wide the land lies there, 0..1: over a frozen sea there are no humps, and the road is broader. */
+    private readonly plain: (s: number) => number = () => 0,
   ) {
     this.rng = mulberry32(hashInts(seed, 101));
     this.phase = this.rng() * 1000;
-    this.baseY = hills(0, 0);
+    this.baseY = hills(0, 0, 0);
     this.push(0, 0, 0, 0);
   }
 
@@ -135,10 +137,10 @@ export class Road {
     this.heading.push(heading);
     this.curvature.push(curvature);
     const [cx, cz] = [Math.cos(heading) * 9, Math.sin(heading) * 9];
-    const slope = (this.hills(x + cx, z - cz) - this.hills(x - cx, z + cz)) / 18;
+    const slope = (this.hills(x + cx, z - cz, s) - this.hills(x - cx, z + cz, s)) / 18;
     this.hillside.push(lerp(this.hillside[this.hillside.length - 1] ?? slope, slope, 0.12));
     // Wider in the slow corners, gently varying elsewhere.
-    this.halfWidth.push(3.5 + 0.45 * Math.sin(s / 170 + this.phase) + 0.9 * smoothstep(0.012, 0.045, Math.abs(curvature)));
+    this.halfWidth.push(3.5 + 0.45 * Math.sin(s / 170 + this.phase) + 0.9 * smoothstep(0.012, 0.045, Math.abs(curvature)) + 0.7 * this.plain(s));
   }
 
   private grow() {
@@ -156,7 +158,7 @@ export class Road {
 
     // The road follows the hills ahead, but its slope changes slowly.
     const ahead = 65;
-    const wanted = clamp((this.hills(x + Math.sin(hm) * ahead, z + Math.cos(hm) * ahead) - this.baseY) / 80, -MAX_GRADE, MAX_GRADE);
+    const wanted = clamp((this.hills(x + Math.sin(hm) * ahead, z + Math.cos(hm) * ahead, this.length + ahead) - this.baseY) / 80, -MAX_GRADE, MAX_GRADE);
     this.grade += clamp(wanted - this.grade, -0.0042, 0.0042);
     this.baseY += this.grade * ROAD_STEP;
 
@@ -181,6 +183,7 @@ export class Road {
         const crest = 34 + r() * 16;
         const at = s + (length - crest) * (0.3 + r() * 0.4);
         const height = 0.7 + r() * 0.8;
+        if (this.plain(at + crest / 2) > 0.1) return;
         this.crests.push({ at, length: crest, height });
         this.jumps.push({ s: at + crest / 2, height });
       }
