@@ -1,0 +1,226 @@
+/* Driving display */
+#hud,
+#toast,
+#telemetry {
+  position: fixed;
+  user-select: none;
+  pointer-events: none;
+}
+#hud {
+  inset: 0;
+}
+#trip,
+#dash,
+#timing,
+#toast,
+#telemetry,
+.note {
+  clip-path: var(--notch);
+  background: rgb(18 38 42 / 0.86);
+}
+#trip {
+  position: absolute;
+  left: 20px;
+  bottom: 20px;
+  display: grid;
+  padding: 10px 18px 12px;
+  color: var(--mist);
+}
+#distance {
+  font-size: 35px;
+  line-height: 1.15;
+  color: var(--paper);
+}
+#dash {
+  position: absolute;
+  right: 20px;
+  bottom: 20px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: end;
+  gap: 4px 18px;
+  min-width: 224px;
+  padding: 8px 18px 16px;
+}
+#gear {
+  font-size: 47px;
+  line-height: 1.2;
+  color: var(--yellow);
+}
+#speedbox {
+  text-align: right;
+}
+#speed {
+  font-size: 73px;
+  line-height: 1;
+}
+#speedbox small {
+  margin-left: 8px;
+  font-size: 20px;
+  color: var(--mist);
+}
+#rpmbar {
+  grid-column: 1 / -1;
+  height: 9px;
+  background: var(--ink-3);
+}
+#rpm {
+  height: 100%;
+  background: var(--paper);
+  transform-origin: left;
+  transform: scaleX(0);
+}
+#rpm.hot {
+  background: var(--red);
+}
+#notes {
+  position: absolute;
+  top: 20px;
+  left: 50%;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  transform: translateX(-50%);
+}
+.note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 18px 8px 10px;
+  background: var(--paper);
+  color: var(--ink);
+  white-space: nowrap;
+}
+/* The next sign is large, the ones after it step back. */
+.note + .note {
+  padding: 5px 14px 5px 7px;
+  gap: 7px;
+}
+.note + .note svg {
+  width: 38px;
+  height: 38px;
+}
+.note + .note b {
+  font-size: 20px;
+}
+.note + .note + .note {
+  opacity: 0.86;
+}
+.note svg {
+  width: 56px;
+  height: 56px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 4;
+}
+.note .head {
+  fill: currentColor;
+  stroke: none;
+}
+.note b {
+  display: block;
+  font-size: 28px;
+  line-height: 1.1;
+}
+.note.medium {
+  background: var(--yellow);
+}
+.note.slow {
+  background: var(--red);
+  color: var(--paper);
+}
+.note.jump,
+.note.ford {
+  background: #8fd0e8;
+}
+.note.climb,
+.note.descent {
+  background: #cfe3c4;
+}
+.note.steep {
+  background: #f29a4a;
+}
+#timing {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  width: 232px;
+  padding: 10px 16px 8px;
+}
+#clock {
+  font-size: 42px;
+  line-height: 1.1;
+}
+#split {
+  min-height: 24px;
+  color: var(--mist);
+}
+#split.ahead {
+  color: var(--green);
+}
+#split.behind {
+  color: #ff9a86;
+}
+#map {
+  display: block;
+  width: 100%;
+}
+#map path,
+.stage path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+}
+#here {
+  fill: var(--yellow);
+}
+#count {
+  position: absolute;
+  inset: 24% 0 auto;
+  text-align: center;
+  font-size: 177px;
+  line-height: 1;
+  font-weight: 700;
+  color: var(--yellow);
+  -webkit-text-stroke: 12px var(--ink);
+  paint-order: stroke fill;
+}
+#toast {
+  left: 50%;
+  top: 22%;
+  transform: translateX(-50%);
+  padding: 10px 22px;
+  font-size: 24px;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+#toast.on {
+  opacity: 1;
+}
+#telemetry {
+  display: none;
+  left: 20px;
+  bottom: 140px;
+  grid-template-columns: 34px 34px;
+  gap: 8px 22px;
+  padding: 14px;
+}
+#telemetry.on {
+  display: grid;
+}
+#telemetry div {
+  position: relative;
+  height: 48px;
+  background: var(--ink-3);
+}
+#telemetry i {
+  position: absolute;
+  inset: 0;
+  transform-origin: bottom;
+}
+#telemetry b {
+  position: absolute;
+  inset: auto 0 2px;
+  font-size: 15px;
+  text-align: center;
+}

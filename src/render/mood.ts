@@ -1,5 +1,6 @@
 import { Color, Vector3 } from 'three';
 import { clamp, lerp, smoothstep } from '../core/rng';
+import { hex } from './color';
 import { SEASONS, type SeasonMix, type Weather } from '../world/climate';
 
 /** Everything about light, air and colour at one moment. */
@@ -64,7 +65,6 @@ export const newMood = (): Mood => ({
   dark: 0,
 });
 
-const hex = (h: number) => new Color(h);
 const DAY = { high: hex(0x2f86c9), sun: hex(0xffeccb), sky: hex(0xbfdcf0), ground: hex(0x8f8a55) };
 const DUSK = { high: hex(0x4a5aa8), low: hex(0xffa873), sun: hex(0xff9a55), sky: hex(0xc0a0c8), ground: hex(0x86584a) };
 const NIGHT = { high: hex(0x0a1636), low: hex(0x243c66), sun: hex(0x9fbcec), sky: hex(0x4a66a8), ground: hex(0x1f2a42) };

@@ -1,0 +1,37 @@
+:root {
+  --ink: #12262a;
+  --ink-2: #20393e;
+  --ink-3: #35545a;
+  --paper: #f4f7f2;
+  --mist: #b5cac8;
+  --yellow: #f7c92b;
+  --red: #d8382b;
+  --green: #7fd07a;
+  /* Stepped corners, the shape of a pixel-drawn plate. */
+  --notch: polygon(6px 0, calc(100% - 6px) 0, calc(100% - 6px) 3px, calc(100% - 3px) 3px, calc(100% - 3px) 6px, 100% 6px, 100% calc(100% - 6px), calc(100% - 3px) calc(100% - 6px), calc(100% - 3px) calc(100% - 3px), calc(100% - 6px) calc(100% - 3px), calc(100% - 6px) 100%, 6px 100%, 6px calc(100% - 3px), 3px calc(100% - 3px), 3px calc(100% - 6px), 0 calc(100% - 6px), 0 6px, 3px 6px, 3px 3px, 6px 3px);
+  font-family: 'Handjet', ui-rounded, system-ui, sans-serif;
+  font-size: 21px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--paper);
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+html,
+body {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  overflow: hidden;
+  background: var(--ink);
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+#game canvas {
+  display: block;
+}

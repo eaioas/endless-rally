@@ -1,0 +1,230 @@
+import { Color, Group, Vector3, type PerspectiveCamera } from 'three';
+import { clamp, lerp } from '../../core/rng';
+import type { Car } from '../../physics/car';
+import type { RoadState, SeasonMix, Weather } from '../../world/climate';
+import { newSample, type GroundSample } from '../../world/terrain';
+import type { World } from '../../world/world';
+import type { Mood } from '../mood';
+import type { GroundPaint } from '../groundPaint';
+import { Debris } from './debris';
+import { Precipitation } from './precipitation';
+import { Motes, Puffs } from './puffs';
+import { Tracks } from './tracks';
+
+const SPLASH = new Color(0xa9bcc6);
+const GRASS_BIT = new Color(0x6d6a38);
+const POWDER = new Color(0xf4f8fa);
+const DUST = new Color(0xf3e3c4);
+const LEAVES = [new Color(0xe0a035), new Color(0xc8572b), new Color(0xdcbc45)];
+
+/** Everything the car and the weather throw into the air or leave on the ground. */
+export class Effects {
+  readonly root = new Group();
+  private readonly puffs = new Puffs();
+  private readonly motes = new Motes();
+  private readonly hard = new Debris(420);
+  private readonly hot = new Debris(90, true);
+  /** How dirty the car is, 0..1, and with what. */
+  dirt = 0;
+  readonly dirtColor = new Color(0x8a6a48);
+  private readonly sunLight = new Color();
+  private readonly fillLight = new Color();
+  private readonly tracks = new Tracks();
+  private readonly fall = new Precipitation();
+  private readonly due = [0, 0, 0, 0];
+  private readonly g: GroundSample = newSample();
+  private readonly state: RoadState = { dirt: 0, mud: 0, wet: 0, snow: 0, ice: 0, leaves: 0 };
+  private readonly color = new Color();
+  private readonly c2 = new Color();
+  private readonly at = new Vector3();
+  private readonly v = new Vector3();
+  private readonly side = new Vector3();
+  private readonly wind = new Vector3();
+  private readonly lastCamera = new Vector3();
+  private readonly cameraSpeed = new Vector3();
+
+  constructor(
+    private readonly world: World,
+    private readonly paint: GroundPaint,
+  ) {
+    this.root.add(this.tracks.mesh, this.hard.mesh, this.hot.mesh, this.puffs.mesh, this.motes.points, this.fall.group);
+  }
+
+  reset() {
+    this.tracks.clear();
+  }
+
+  update(dt: number, car: Car, position: Vector3, camera: PerspectiveCamera, weather: Weather, season: SeasonMix, mood: Mood, light: Color, dot: number) {
+    if (dt > 0) {
+      this.cameraSpeed.copy(camera.position).sub(this.lastCamera).divideScalar(dt).clampLength(0, 70);
+      this.wheels(dt, car);
+      this.wind.set(weather.wind * 5, 0, weather.wind * 2);
+      this.sunLight.copy(mood.sun).multiplyScalar(mood.sunPower * 0.24);
+      this.fillLight.copy(mood.skyFill).multiplyScalar(mood.fill * 0.3);
+      this.puffs.update(dt, position, this.wind, camera, mood.sunDir, this.sunLight, this.fillLight);
+      this.hard.update(dt, position, this.wind);
+      this.hot.update(dt, position, this.wind);
+      const daylight = Math.min(1.1, mood.sunPower * 0.28 + mood.fill * 0.22);
+      this.motes.update(dt, camera, season, mood.dark, weather.fall, weather.wind, daylight, dot);
+      this.soil(dt, car, weather);
+    }
+    this.lastCamera.copy(camera.position);
+    const winter = this.world.climate.winter(this.world.routeAt(position.z));
+    this.fall.update(dt, camera, this.cameraSpeed, weather, winter, light, dot);
+  }
+
+  private wheels(dt: number, car: Car) {
+    const speed = car.velocity.length();
+    this.side.set(1, 0, 0).applyQuaternion(car.rotation);
+    car.wheels.forEach((w, i) => {
+      if (!w.grounded) {
+        this.tracks.lay(i, w.contact, this.side, this.color, 0);
+        return;
+      }
+      const { x, z } = w.contact;
+      const g = this.world.locate(x, z, this.g);
+      const onRoad = g.d < g.halfWidth;
+      const st = this.world.roadState(g.s, this.state);
+      const snow = onRoad ? st.snow * (1 - st.ice) : this.world.snowAt(x, z);
+      const mud = onRoad ? st.mud : 0;
+      const spinning = Math.abs(w.omega * car.config.wheelRadius) > 2 || speed > 1;
+      const slide = spinning ? clamp((w.slip - 0.7) / 1.4, 0, 1) : 0;
+      this.paint.at(g, x, z, this.color);
+
+      const mark = snow > 0.4 ? 0.5 : mud > 0.4 ? 0.55 : onRoad ? slide * 0.45 : 0.12 + slide * 0.4;
+      this.c2.copy(this.color).multiplyScalar(snow > 0.4 ? 0.74 : 0.5);
+      this.tracks.lay(i, w.contact, this.side, this.c2, st.ice > 0.4 && onRoad ? slide * 0.3 : mark);
+
+      const roll = clamp((speed - 4) / 26, 0, 1);
+      const rate = (roll * (w.front ? 0.2 : 0.62) + slide * 1.15) * 52;
+      this.due[i] = Math.min(this.due[i] + rate * dt, 6);
+      while (this.due[i] >= 1) {
+        this.due[i] -= 1;
+        this.throwUp(car, w.contact, onRoad, snow, mud, st, slide, speed);
+      }
+    });
+  }
+
+  private throwUp(car: Car, contact: Vector3, onRoad: boolean, snow: number, mud: number, st: RoadState, slide: number, speed: number) {
+    const r = Math.random;
+    this.at.copy(contact);
+    this.at.x += (r() - 0.5) * 0.3;
+    this.at.z += (r() - 0.5) * 0.3;
+    this.at.y += 0.08;
+    const power = 0.5 + slide + speed * 0.03;
+    this.v.copy(car.velocity).multiplyScalar(0.12 + r() * 0.2);
+    this.v.x += (r() - 0.5) * 2.4 * power;
+    this.v.z += (r() - 0.5) * 2.4 * power;
+    this.v.y = (0.5 + r() * 1.3) * power;
+    const c = this.c2.copy(this.color);
+    if (onRoad && st.leaves > 0.4 && r() < 0.16) {
+      this.v.y += 1.6;
+      this.hard.spawn(this.at, this.v, LEAVES[Math.floor(r() * 3)], 0.13, 0, 1.6, 2.6, 1.6);
+      return;
+    }
+    if (snow > 0.4) {
+      c.copy(POWDER);
+      if (r() < 0.72) this.puffs.spawn(this.at, this.v, c, 0.2 + r() * 0.12, 2.6 + slide, 1.0 + r() * 0.5, 0.5, 1.6, 0.55);
+      else this.hard.spawn(this.at, this.v.multiplyScalar(1.5), c, 0.1, 0, 0.7, 9, 0.4);
+    } else if (onRoad && st.ice > 0.4) {
+      if (slide > 0.3) this.hard.spawn(this.at, this.v, c.copy(POWDER), 0.06, 0, 0.5, 8, 0.5);
+    } else if (mud > 0.4) {
+      this.v.y *= 1.9;
+      this.hard.spawn(this.at, this.v, c.multiplyScalar(0.8), 0.08 + r() * 0.08, 0, 0.9, 11, 0.2);
+    } else if (onRoad && st.wet > 0.45) {
+      this.v.y *= 1.7;
+      if (r() < 0.6) this.puffs.spawn(this.at, this.v, c.copy(SPLASH), 0.16, 1.8, 0.5, 5, 0.8, 0.4);
+      else this.hard.spawn(this.at, this.v, c.multiplyScalar(0.8), 0.07, 0, 0.7, 11, 0.2);
+    } else if (!onRoad) {
+      this.v.y *= 1.6;
+      this.hard.spawn(this.at, this.v, r() < 0.5 ? c.multiplyScalar(0.9) : GRASS_BIT, 0.08, 0, 0.7, 10, 0.3);
+    } else {
+      // Dry road: light dust that hangs in the air behind the car.
+      c.lerp(DUST, 0.45);
+      this.puffs.spawn(this.at, this.v, c, 0.3 + r() * 0.2, lerp(3, 5, slide), 1.4 + r() * 1.5, -0.35, 1.4, lerp(0.5, 0.78, slide));
+      if (r() < 0.12) this.hard.spawn(this.at, this.v.multiplyScalar(1.8), c.multiplyScalar(0.7), 0.05, 0, 0.6, 10, 0.2);
+    }
+  }
+
+  /** Mud and dust stick to the car; rain and fords wash it. */
+  private soil(dt: number, car: Car, weather: Weather) {
+    const speed = car.velocity.length();
+    const g = this.world.locate(car.position.x, car.position.z, this.g);
+    if (car.depth > 0.05 && speed > 1) {
+      this.dirt = Math.max(0, this.dirt - dt * 0.9);
+      this.ford(car, speed);
+      return;
+    }
+    const onRoad = g.d < g.halfWidth;
+    const st = this.world.roadState(g.s, this.state);
+    const mud = onRoad ? st.mud : 0;
+    const snow = onRoad ? st.snow : this.world.snowAt(car.position.x, car.position.z);
+    if (car.grounded && speed > 3) {
+      const rate = (0.006 + mud * 0.05 + st.wet * 0.016 + snow * 0.016) * Math.min(1.5, speed / 20);
+      this.dirt = Math.min(1, this.dirt + rate * dt);
+      this.paint.at(g, car.position.x, car.position.z, this.color);
+      if (snow < 0.4) this.color.multiplyScalar(0.72);
+      this.dirtColor.lerp(this.color, Math.min(1, dt * 0.12));
+    }
+    this.dirt = Math.max(0, this.dirt - weather.fall * (1 - snow) * (1 - mud) * 0.014 * dt);
+  }
+
+  private ford(car: Car, speed: number) {
+    const n = Math.min(5, Math.ceil(speed / 6));
+    for (let i = 0; i < n; i++) {
+      const s = i % 2 ? 1 : -1;
+      this.at.copy(car.position).addScaledVector(this.side, s * 0.85);
+      this.at.addScaledVector(car.forwardAxis as Vector3, 1.2 - Math.random() * 1.6);
+      this.at.y -= 0.35;
+      this.v.copy(car.velocity).multiplyScalar(0.35).addScaledVector(this.side, s * (1.5 + speed * 0.16) * (0.6 + Math.random()));
+      this.v.y = 1.6 + Math.random() * (1 + speed * 0.12);
+      if (Math.random() < 0.6) this.puffs.spawn(this.at, this.v, this.c2.set(0xdcecf2), 0.2, 2.4, 0.7, 6, 0.6, 0.6);
+      else this.hard.spawn(this.at, this.v, this.c2.set(0xc4dde6), 0.07, 0, 0.8, 10, 0.2);
+    }
+  }
+
+  /** Flame from the exhaust. at = tip of the pipe in the world. */
+  flame(at: Vector3, car: Car) {
+    const back = car.forwardAxis as Vector3;
+    for (let i = 0; i < 8; i++) {
+      this.v.copy(car.velocity).addScaledVector(back, -3 - Math.random() * 9);
+      this.v.x += (Math.random() - 0.5) * 1.2;
+      this.v.y += (Math.random() - 0.2) * 1.2;
+      this.v.z += (Math.random() - 0.5) * 1.2;
+      const heat = Math.random();
+      this.c2.setRGB(4.5, lerp(0.9, 2.6, heat), lerp(0.1, 0.9, heat * heat));
+      this.at.copy(at).addScaledVector(back, -0.15 - Math.random() * 0.45);
+      this.hot.spawn(this.at, this.v, this.c2, 0.15 + Math.random() * 0.15, 0.6, 0.09 + Math.random() * 0.12, -1, 3);
+    }
+  }
+
+  sparks(at: Vector3, car: Car, strength: number) {
+    for (let i = 0; i < 5 + strength * 16; i++) {
+      this.v.copy(car.velocity).multiplyScalar(0.5);
+      this.v.x += (Math.random() - 0.5) * 9;
+      this.v.y += 1 + Math.random() * 5;
+      this.v.z += (Math.random() - 0.5) * 9;
+      this.c2.setRGB(4, 2.2 + Math.random(), 0.5);
+      this.hot.spawn(at, this.v, this.c2, 0.035 + Math.random() * 0.03, 0, 0.35 + Math.random() * 0.4, 12, 0.3);
+    }
+  }
+
+  /** A burst when something is hit. */
+  crash(at: Vector3, strength: number) {
+    for (let i = 0; i < 6 + strength * 10; i++) {
+      this.at.copy(at);
+      this.v.set((Math.random() - 0.5) * 6, 1 + Math.random() * 4, (Math.random() - 0.5) * 6);
+      this.hard.spawn(this.at, this.v, i % 2 ? GRASS_BIT : SPLASH, 0.06 + Math.random() * 0.08, 0, 0.9, 10, 0.2);
+    }
+  }
+
+  dispose() {
+    this.puffs.dispose();
+    this.motes.dispose();
+    this.hard.dispose();
+    this.hot.dispose();
+    this.tracks.dispose();
+    this.fall.dispose();
+    this.root.removeFromParent();
+  }
+}

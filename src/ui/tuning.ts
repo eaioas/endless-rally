@@ -1,4 +1,5 @@
 import GUI from 'lil-gui';
+import { store } from '../core/store';
 import type { Car } from '../physics/car';
 import type { CarConfig } from '../physics/carConfig';
 import type { CarSpec } from '../physics/cars';
@@ -86,7 +87,7 @@ const FOLDERS: [title: string, open: boolean, rows: Row[]][] = [
 export function loadTuning(spec: CarSpec): CarConfig {
   const config = { ...spec.config };
   try {
-    const saved = JSON.parse(localStorage.getItem(storeKey(spec.id)) ?? '{}') as Partial<CarConfig>;
+    const saved = JSON.parse(store.getItem(storeKey(spec.id)) ?? '{}') as Partial<CarConfig>;
     for (const key of Object.keys(config) as (keyof CarConfig)[]) {
       const v = saved[key];
       if (typeof v === 'number' && Number.isFinite(v)) config[key] = v;
@@ -129,7 +130,7 @@ export class TuningPanel {
       if (!open) folder.close();
     }
     this.gui.onChange(() => {
-      localStorage.setItem(storeKey(spec.id), JSON.stringify(config));
+      store.setItem(storeKey(spec.id), JSON.stringify(config));
       changed();
     });
     this.gui.add(
@@ -147,7 +148,7 @@ export class TuningPanel {
       {
         reset: () => {
           Object.assign(config, spec.config);
-          localStorage.removeItem(storeKey(spec.id));
+          store.removeItem(storeKey(spec.id));
           this.gui.controllersRecursive().forEach((c) => c.updateDisplay());
           changed();
           say('Заводские настройки');

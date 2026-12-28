@@ -24,7 +24,7 @@ npm install
 npm run dev
 ```
 
-`npm test` запускает автотесты, `npm run build` собирает игру в папку `dist`.
+`npm run check` запускает все проверки, `npm run build` собирает игру в папку `dist`. Как устроен код, написано в [CLAUDE.md](CLAUDE.md), принятые решения собраны в [docs/decisions.md](docs/decisions.md).
 
 ## Чем сделано
 

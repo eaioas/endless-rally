@@ -1,0 +1,128 @@
+import type { AssistLevel } from '../physics/assists';
+import type { CarInput } from '../physics/car';
+import type { View } from '../render/camera';
+import type { Season, WeatherKind } from '../world/climate';
+import { DT, type Game } from './game';
+
+export interface Scene {
+  seed?: string;
+  season?: Season | 'cycle';
+  weather?: WeatherKind | 'auto';
+  /** Time of day, hours. */
+  hour?: number;
+  /** Metres along the road. */
+  s?: number;
+  car?: string;
+  livery?: number;
+  view?: View;
+  assists?: AssistLevel;
+  /** Timed rally: many more spectators. */
+  rally?: boolean;
+  /** Seconds the autopilot drives before the picture is taken. */
+  drive?: number;
+}
+
+/**
+ * Console tools for checks, only in development: `rally.dev.scene({ season: 'winter', s: 1500 })`.
+ * They run the game step by step without waiting for the screen, so they also work in a hidden tab.
+ * Open the page as /?sandbox so that nothing here touches saved records.
+ */
+export class Dev {
+  constructor(private readonly game: Game) {}
+
+  /** Builds a place, lets the autopilot arrive there and freezes the picture for a screenshot. */
+  scene(o: Scene = {}) {
+    const { game } = this;
+    if (o.car || o.livery !== undefined) {
+      game.settings.car = o.car ?? game.settings.car;
+      game.settings.livery = o.livery ?? game.settings.livery;
+    }
+    if (o.assists) game.settings.assists = o.assists;
+    game.takeCar();
+    game.settings.time = 'day';
+    game.build({ seed: o.seed ?? 'test1', climate: { season: o.season ?? 'summer', weather: o.weather ?? 'clear' }, start: 40, rally: o.rally });
+    game.air.hour = o.hour ?? 10;
+    game.chase.view = o.view ?? 'chase';
+    game.enter('drive');
+    game.autopilot = true;
+    game.session.world.terrain.road.ensureLength((o.s ?? 900) + 500);
+    game.putOnRoad(o.s ?? 900);
+    this.run(o.drive ?? 2);
+    return this.freeze();
+  }
+
+  /** Plays on for some seconds. With `keys` the car is driven by these inputs instead of the autopilot. */
+  run(seconds: number, keys?: Partial<CarInput>) {
+    const { game } = this;
+    if (keys) game.autopilot = false;
+    for (let i = 0; i < seconds * 60; i++) {
+      if (keys) Object.assign(game.controls.state, { throttle: 0, brake: 0, steer: 0, handbrake: 0 }, keys);
+      for (let k = 0; k < Math.round(1 / 60 / DT); k++) game.simulate();
+      game.clock += 1 / 60;
+      game.backlog = 0;
+      game.draw(1 / 60, Infinity);
+    }
+    return this.info();
+  }
+
+  /** Stops time but keeps the driving display, so a screenshot shows exactly this moment. */
+  freeze() {
+    const { game } = this;
+    game.enter('pause');
+    game.menu.hide();
+    game.hud.show(true);
+    game.chase.camera.clearViewOffset();
+    return this.info();
+  }
+
+  info() {
+    const { game } = this;
+    const { car, view, life, effects } = game.session;
+    return {
+      s: Math.round(game.s),
+      kmh: Math.round(car.speed * 3.6),
+      drift: Math.round((car.drift * 180) / Math.PI),
+      surface: game.session.world.surfaceName(car.position.x, car.position.z),
+      dirt: +effects.dirt.toFixed(2),
+      ...view.stats,
+      grass: view.grass.count,
+      ...life.stats,
+    };
+  }
+
+  /** Honest price of a frame, processor and graphics together, in milliseconds. The limit for 60 fps is 16.6. */
+  cost(frames = 600) {
+    const { game } = this;
+    const gl = game.stage.renderer.getContext();
+    const pixel = new Uint8Array(4);
+    game.enter('drive');
+    game.autopilot = true;
+    const times: number[] = [];
+    // Let the graphics card finish everything that was asked of it before the measurement.
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    for (let i = 0; i < frames; i++) {
+      const start = performance.now();
+      game.simulate();
+      game.simulate();
+      game.draw(1 / 60, 4);
+      // Reading a pixel waits until the graphics card has really finished.
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      times.push(performance.now() - start);
+    }
+    this.freeze();
+    times.sort((a, b) => a - b);
+    const at = (share: number) => +times[Math.min(frames - 1, Math.floor(frames * share))].toFixed(1);
+    return { median: at(0.5), p95: at(0.95), p99: at(0.99), worst: at(1), over16: times.filter((t) => t > 16.6).length };
+  }
+
+  /** Loads worlds one after another: the numbers must settle, not grow. */
+  leaks(rounds = 8) {
+    const { memory } = this.game.stage.renderer.info;
+    const out: string[] = [];
+    for (let i = 0; i < rounds; i++) {
+      this.scene({ seed: `leak${i % 2}`, drive: 0.2, car: ['spark', 'granite', 'swift', 'arrow', 'hedgehog'][i % 5], rally: i % 2 === 1 });
+      out.push(`${memory.geometries}/${memory.textures}`);
+    }
+    return out;
+  }
+}

@@ -1,5 +1,6 @@
 import type { AssistLevel } from '../physics/assists';
 import type { Season } from '../world/climate';
+import { store } from './store';
 import { DEFAULT_LAYOUT, cleanLayout, copyLayout, type Layout, type TouchScheme } from './touch';
 
 export type TimeOption = 'cycle' | 'day' | 'sunset' | 'night';
@@ -51,7 +52,7 @@ const NO_STATS: Stats = { distance: 0, longest: 0, topSpeed: 0, jump: 0 };
 
 function read<T extends object>(key: string, fallback: T): T {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+    const value: unknown = JSON.parse(store.getItem(key) ?? 'null');
     if (!value || typeof value !== 'object') return { ...fallback };
     const out = { ...fallback } as Record<string, unknown>;
     // Keep only fields of the expected type: old or damaged data must not break the game.
@@ -67,7 +68,7 @@ function read<T extends object>(key: string, fallback: T): T {
 
 function write(key: string, value: unknown): boolean {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    store.setItem(key, JSON.stringify(value));
     return true;
   } catch {
     return false;

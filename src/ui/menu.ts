@@ -16,6 +16,8 @@ export interface MenuActions {
   /** Called after any setting changes. */
   changed(): void;
   click(): void;
+  /** Another screen is open: it may be wider or narrower. */
+  opened(): void;
   /** Shows the on-screen buttons for moving them about, or puts them away. */
   arrange(on: boolean): void;
   /** Asks the phone for its tilt; false when it is refused or missing. */
@@ -129,6 +131,11 @@ export class Menu {
     });
   }
 
+  /** Pixels of the window covered by the open screen, 0 when nothing is open. */
+  get width(): number {
+    return this.root.offsetWidth;
+  }
+
   get inGarage(): boolean {
     return this.screen === 'garage';
   }
@@ -171,6 +178,7 @@ export class Menu {
     this.root.className = `on ${screen}`;
     this.root.innerHTML = this.html(screen);
     this.root.scrollTop = 0;
+    this.on.opened();
     this.root.querySelector<HTMLElement>('[data-first]')?.focus({ preventScroll: true });
   }
 
@@ -339,7 +347,7 @@ export class Menu {
     ).join('');
     return `<h2>Гараж</h2>
       <div class="cars">${cars}</div>
-      <p class="about">${carById(settings.car).about}</p>
+      <p class="about"><span class="layout">${carById(settings.car).layout}. </span>${carById(settings.car).about}</p>
       <fieldset><legend>Раскраска</legend><div class="paints">${paints}</div></fieldset>
       <button class="plain" data-do="back" data-first>Назад</button>`;
   }

@@ -1,6 +1,7 @@
 import { BufferAttribute, Color, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, Points, BufferGeometry, ShaderMaterial, Vector3, type PerspectiveCamera } from 'three';
-import { clamp } from '../core/rng';
-import type { SeasonMix } from '../world/climate';
+import { clamp } from '../../core/rng';
+import type { SeasonMix } from '../../world/climate';
+import { hex } from '../color';
 
 /** Soft billows of dust, snow and spray: camera-facing quads with ragged edges, lit from the sun's side. */
 export class Puffs {
@@ -119,7 +120,6 @@ export class Puffs {
 }
 
 const BOX = new Vector3(30, 11, 30);
-const hex = (h: number) => new Color(h);
 const MOTES = {
   pollen: [hex(0xfff0b8), hex(0xffe08a)],
   petals: [hex(0xffd3e4), hex(0xffffff)],

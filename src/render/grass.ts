@@ -5,6 +5,7 @@ import type { SeasonMix } from '../world/climate';
 import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
 import { weave } from './atmosphere';
+import { hex } from './color';
 
 const PATCH = 24;
 const LEVELS: Record<Quality, { reach: number; count: number }> = {
@@ -13,7 +14,6 @@ const LEVELS: Record<Quality, { reach: number; count: number }> = {
   low: { reach: 38, count: 150 },
 };
 
-const hex = (h: number) => new Color(h);
 const FLOWERS = [hex(0xffffff), hex(0xffd23e), hex(0xe86fa8), hex(0x7f78e8), hex(0xf0553d)];
 const WHEAT = hex(0xe8c052);
 const YOUNG = hex(0x86b548);

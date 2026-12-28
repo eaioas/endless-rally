@@ -1,0 +1,203 @@
+/* On-screen controls */
+#touch {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.pad {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  clip-path: var(--notch);
+  background: rgb(18 38 42 / 0.62);
+  color: var(--paper);
+  opacity: var(--pads, 0.55);
+}
+.pad svg {
+  width: 58%;
+  height: 58%;
+  fill: currentColor;
+  pointer-events: none;
+}
+.pad.steer svg {
+  width: 100%;
+  height: 60%;
+}
+.pad.gas {
+  background: rgb(38 104 72 / 0.8);
+}
+.pad.brake {
+  background: rgb(168 44 34 / 0.8);
+}
+.pad.on {
+  opacity: min(1, calc(var(--pads, 0.55) + 0.35));
+}
+.pad.on:not(.steer) {
+  background: var(--yellow);
+  color: var(--ink);
+}
+.knob {
+  position: absolute;
+  top: 12%;
+  left: 50%;
+  width: 24%;
+  height: 76%;
+  transform: translateX(-50%);
+  clip-path: var(--notch);
+  background: var(--paper);
+  pointer-events: none;
+}
+.pad.steer.on .knob {
+  background: var(--yellow);
+}
+#touch.arranging {
+  background: rgb(18 38 42 / 0.45);
+}
+#touch.arranging .pad {
+  cursor: grab;
+}
+.pad.picked {
+  background: var(--yellow) !important;
+  color: var(--ink);
+}
+#quick {
+  display: none;
+}
+.touch[data-state='drive'] #quick {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 8px);
+  left: calc(env(safe-area-inset-left) + 10px);
+  z-index: 3;
+  display: flex;
+  gap: 8px;
+}
+#quick button {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  clip-path: var(--notch);
+  background: rgb(18 38 42 / 0.72);
+  color: var(--paper);
+  touch-action: manipulation;
+}
+#quick svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+
+/* Phones: the thumbs own the bottom corners, so the numbers move to the top. */
+.touch #hud {
+  inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.touch #dash {
+  left: 10px;
+  right: auto;
+  top: 62px;
+  bottom: auto;
+  min-width: 150px;
+  gap: 0 10px;
+  padding: 3px 12px 9px;
+}
+.touch #gear {
+  font-size: 26px;
+}
+.touch #speed {
+  font-size: 38px;
+}
+.touch #speedbox small {
+  margin-left: 5px;
+}
+.touch #rpmbar {
+  height: 6px;
+}
+.touch #trip {
+  left: auto;
+  right: 10px;
+  top: 8px;
+  bottom: auto;
+  padding: 5px 12px 7px;
+  text-align: right;
+}
+.touch #distance {
+  font-size: 23px;
+}
+.touch #surface {
+  display: none;
+}
+.touch #timing {
+  top: 70px;
+  right: 10px;
+  width: 168px;
+  padding: 5px 12px;
+}
+.touch #clock {
+  font-size: 28px;
+}
+.touch #split {
+  min-height: 0;
+}
+.touch #notes {
+  top: 8px;
+  gap: 5px;
+}
+.touch .note {
+  gap: 6px;
+  padding: 4px 11px 4px 5px;
+}
+.touch .note svg {
+  width: 38px;
+  height: 38px;
+}
+.touch .note b {
+  font-size: 20px;
+}
+.touch .note + .note svg {
+  width: 26px;
+  height: 26px;
+}
+.touch .note + .note b {
+  font-size: 16px;
+}
+.touch .note span {
+  font-size: 16px;
+}
+.touch .note:nth-child(n + 4) {
+  display: none;
+}
+.touch #toast {
+  top: 30%;
+  width: max-content;
+  max-width: 60vw;
+  padding: 6px 16px;
+  font-size: 18px;
+  text-align: center;
+}
+.touch #count {
+  inset: 22% 0 auto;
+  font-size: 96px;
+}
+.touch #menu.on:not(.arrange) {
+  padding-left: calc(env(safe-area-inset-left) + 24px);
+  padding-bottom: calc(env(safe-area-inset-bottom) + 24px);
+  -webkit-overflow-scrolling: touch;
+}
+/* Upright phone: signs go under the numbers, two at a time. */
+@media (max-aspect-ratio: 1 / 1) {
+  .touch #notes {
+    top: 150px;
+  }
+  .touch #count {
+    top: 34%;
+  }
+  .touch .note:nth-child(n + 3) {
+    display: none;
+  }
+}

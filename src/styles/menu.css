@@ -1,0 +1,336 @@
+/* Menu */
+#menu {
+  display: none;
+}
+#menu.on {
+  position: fixed;
+  inset: 0 auto 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(460px, 100vw);
+  padding: 40px 36px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ink-3) var(--ink);
+  background: var(--ink);
+}
+#menu.stages {
+  width: min(640px, 100vw);
+}
+#menu > :first-child {
+  margin-top: auto;
+}
+#menu > :last-child {
+  margin-bottom: auto;
+}
+#menu h1,
+#menu h2,
+#menu p,
+#menu ul,
+#menu dl,
+#menu fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+#menu h1 {
+  margin-bottom: 14px;
+  font-size: 68px;
+  line-height: 0.95;
+  font-weight: 700;
+}
+#menu h2 {
+  font-size: 47px;
+  line-height: 1.05;
+  font-weight: 700;
+}
+#menu form {
+  display: grid;
+  gap: 18px;
+}
+#menu legend {
+  margin-bottom: 8px;
+  padding: 0;
+  color: var(--mist);
+}
+#menu button,
+#menu input {
+  font: inherit;
+  color: inherit;
+}
+b {
+  font-weight: 700;
+}
+#menu button {
+  border: 0;
+  background: var(--ink-2);
+  cursor: pointer;
+}
+#menu button:hover {
+  background: var(--ink-3);
+}
+/* Corners are clipped, so the focus ring has to sit inside. */
+#menu button:focus-visible,
+#menu input:focus-visible {
+  outline: 3px solid var(--paper);
+  outline-offset: -3px;
+}
+#menu .board {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 14px 20px 16px;
+  clip-path: var(--notch);
+  text-align: left;
+  color: var(--ink);
+}
+#menu .board b {
+  font-size: 32px;
+  line-height: 1.1;
+}
+#menu .board.yellow {
+  background: var(--yellow);
+}
+#menu .board.yellow:hover {
+  background: #ffdc5e;
+}
+#menu .board.white {
+  background: #dfe8e4;
+}
+#menu .board.white:hover {
+  background: var(--paper);
+}
+#menu .board:focus-visible {
+  outline-color: var(--ink);
+}
+#menu .plain {
+  align-self: flex-start;
+  padding: 9px 16px;
+  clip-path: var(--notch);
+}
+#menu .choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#menu .choice button,
+#menu .row button {
+  padding: 8px 14px;
+  clip-path: var(--notch);
+}
+#menu button[aria-pressed='true'] {
+  background: var(--paper);
+  color: var(--ink);
+}
+#menu button[aria-pressed='true']:focus-visible {
+  outline-color: var(--yellow);
+}
+#menu .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#menu input[name='road'] {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 14px;
+  border: 0;
+  background: var(--paper);
+  color: var(--ink);
+}
+#menu input[name='road']::placeholder {
+  color: #5a7074;
+}
+#menu input[type='range'] {
+  width: 100%;
+  accent-color: var(--yellow);
+}
+#menu .check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#menu .check input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--yellow);
+}
+#menu .hint,
+#menu .stats {
+  color: var(--mist);
+}
+#menu .hint {
+  margin-top: 8px;
+}
+#menu .paints {
+  display: flex;
+  gap: 10px;
+}
+#menu .paint {
+  width: 58px;
+  height: 40px;
+  clip-path: var(--notch);
+  background: linear-gradient(90deg, var(--a) 0 46%, var(--b) 46% 62%, var(--c) 62% 78%, var(--a) 78%);
+}
+#menu .paint:hover {
+  background: linear-gradient(90deg, var(--a) 0 40%, var(--b) 40% 62%, var(--c) 62% 84%, var(--a) 84%);
+}
+#menu .paint[aria-pressed='true'] {
+  background: linear-gradient(90deg, var(--a) 0 46%, var(--b) 46% 62%, var(--c) 62% 78%, var(--a) 78%);
+  box-shadow: inset 0 -8px 0 var(--yellow);
+}
+#menu .cars {
+  display: grid;
+  gap: 6px;
+}
+#menu .car {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 12px;
+  padding: 8px 16px 10px;
+  clip-path: var(--notch);
+  text-align: left;
+}
+#menu .car b {
+  font-size: 26px;
+  line-height: 1.15;
+}
+#menu .car em {
+  align-self: center;
+  font-style: normal;
+}
+#menu .car span {
+  grid-column: 1 / -1;
+  opacity: 0.8;
+}
+#menu .about {
+  min-height: 2.5em;
+}
+/* Low windows show it here instead of on every card. */
+#menu .about .layout {
+  display: none;
+}
+#menu .stages {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+#menu .stage {
+  --line: #ffe08a;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 10px;
+  padding: 10px 16px 12px;
+  clip-path: var(--notch);
+  text-align: left;
+}
+#menu .stage svg {
+  grid-column: 1 / -1;
+  width: 100%;
+  color: var(--line);
+}
+#menu .stage b {
+  grid-column: 1 / -1;
+  font-size: 26px;
+  line-height: 1.2;
+}
+#menu .stage span,
+#menu .stage em {
+  font-style: normal;
+  color: var(--mist);
+}
+#menu .stage.autumn {
+  --line: #f29a4a;
+}
+#menu .stage.winter {
+  --line: #d9efff;
+}
+#menu .stage.spring {
+  --line: #a5dc6a;
+}
+#menu .keys {
+  display: grid;
+  gap: 4px;
+  color: var(--mist);
+}
+#menu .keys div {
+  display: grid;
+  grid-template-columns: 170px 1fr;
+}
+#menu .keys dt {
+  color: var(--paper);
+}
+#menu .keys dd {
+  margin: 0;
+}
+#menu .time {
+  font-size: 78px;
+  line-height: 1;
+  color: var(--yellow);
+}
+#menu .medals {
+  display: grid;
+  gap: 5px;
+  list-style: none;
+}
+#menu .medals li {
+  display: flex;
+  justify-content: space-between;
+  padding: 7px 16px;
+  clip-path: var(--notch);
+  background: var(--ink-2);
+  color: var(--mist);
+}
+#menu .medals b {
+  font-weight: 700;
+}
+#menu .medals .won {
+  color: var(--ink);
+  background: #d99a6c;
+}
+#menu .medals .won.silver {
+  background: #ccd6da;
+}
+#menu .medals .won.gold {
+  background: var(--yellow);
+}
+#menu .ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--mist);
+}
+/* Arranging the on-screen buttons: only a small bar stays open. */
+#menu.on.arrange {
+  inset: calc(env(safe-area-inset-top) + 8px) 50% auto auto;
+  transform: translateX(50%);
+  z-index: 3;
+  flex-direction: row;
+  align-items: center;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  padding: 8px 12px;
+  clip-path: var(--notch);
+}
+#menu.arrange > * {
+  margin-block: 0 !important;
+}
+#menu.arrange p {
+  min-width: 128px;
+}
+#menu.arrange label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#menu.arrange input {
+  width: 120px;
+}
+#menu.arrange .plain {
+  align-self: center;
+}
+#menu.arrange .done {
+  background: var(--yellow);
+  color: var(--ink);
+}

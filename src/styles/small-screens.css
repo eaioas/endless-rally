@@ -1,0 +1,71 @@
+/* Loaded last: tightens the menu and the numbers on low or narrow windows. */
+@media (max-height: 480px) {
+  #menu.on:not(.arrange) {
+    font-size: 18px;
+    line-height: 1.2;
+    gap: 9px;
+    padding-top: 18px;
+    width: min(480px, 62vw);
+  }
+  #menu.on.stages:not(.arrange) {
+    width: min(620px, 76vw);
+  }
+  #menu.garage .cars {
+    grid-template-columns: 1fr 1fr;
+  }
+  /* One line per card: the panel stays narrow, the car beside it stays in sight. */
+  #menu.garage .car {
+    padding: 7px 12px 8px;
+  }
+  #menu.garage .car span {
+    display: none;
+  }
+  #menu.garage .about .layout {
+    display: inline;
+  }
+  #menu h1 {
+    font-size: 31px !important;
+    margin-bottom: 2px !important;
+  }
+  #menu h2 {
+    font-size: 28px !important;
+  }
+  #menu h1 br {
+    display: none;
+  }
+  #menu .board {
+    padding: 7px 14px 9px;
+  }
+  #menu .board b {
+    font-size: 22px;
+  }
+  #menu .car b,
+  #menu .stage b {
+    font-size: 20px;
+  }
+  #menu .choice button,
+  #menu .row button,
+  #menu .plain {
+    padding: 8px 12px;
+  }
+}
+
+@media (max-width: 640px), (max-height: 560px) {
+  #menu.on {
+    padding: 24px 20px;
+  }
+  #menu h1 {
+    font-size: 52px;
+  }
+  #speed {
+    font-size: 52px;
+  }
+  .note + .note + .note {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #toast {
+    transition: none;
+  }
+}

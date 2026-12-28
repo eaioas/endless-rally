@@ -30,6 +30,24 @@ const PAD_ACTIONS: [number, Action][] = [
   [9, 'pause'],
 ];
 
+export interface Keys {
+  /** -1 right, 0, 1 left. */
+  steer: number;
+  gas: boolean;
+  brake: boolean;
+  hand: boolean;
+}
+
+/** Keys are on/off, so ease them in: quick to correct, slower to wind on full lock, heavier at speed. */
+export function easeKeys(s: CarInput, keys: Keys, dt: number, speed: number, sensitivity: number) {
+  const reversing = keys.steer !== 0 && Math.sign(keys.steer) !== Math.sign(s.steer) && s.steer !== 0;
+  const eager = 0.55 + sensitivity * 0.9;
+  s.steer = approach(s.steer, keys.steer, dt * eager * (keys.steer === 0 || reversing ? 9 : lerp(6.5, 4.6, clamp(speed / 45, 0, 1))));
+  s.throttle = approach(s.throttle, keys.gas ? 1 : 0, dt * (keys.gas ? 6 : 10));
+  s.brake = approach(s.brake, keys.brake ? 1 : 0, dt * (keys.brake ? 6 : 12));
+  s.handbrake = keys.hand ? 1 : 0;
+}
+
 export class Controls {
   readonly state: CarInput = { throttle: 0, brake: 0, steer: 0, handbrake: 0 };
   usingPad = false;
@@ -71,14 +89,18 @@ export class Controls {
     const pad = this.readPad();
     if (!this.enabled) this.held.clear();
     else if (pad) return s;
-    // Keys are on/off, so ease them in: quick to correct, slower to wind on full lock.
-    const steer = (this.held.has('left') ? 1 : 0) - (this.held.has('right') ? 1 : 0);
-    const reversing = steer !== 0 && Math.sign(steer) !== Math.sign(s.steer) && s.steer !== 0;
-    const eager = 0.55 + this.sensitivity * 0.9;
-    s.steer = approach(s.steer, steer, dt * eager * (steer === 0 || reversing ? 9 : lerp(6.5, 4.6, clamp(speed / 45, 0, 1))));
-    s.throttle = approach(s.throttle, this.held.has('up') ? 1 : 0, dt * (this.held.has('up') ? 6 : 10));
-    s.brake = approach(s.brake, this.held.has('down') ? 1 : 0, dt * (this.held.has('down') ? 6 : 12));
-    s.handbrake = this.held.has('hand') ? 1 : 0;
+    easeKeys(
+      s,
+      {
+        steer: (this.held.has('left') ? 1 : 0) - (this.held.has('right') ? 1 : 0),
+        gas: this.held.has('up'),
+        brake: this.held.has('down'),
+        hand: this.held.has('hand'),
+      },
+      dt,
+      speed,
+      this.sensitivity,
+    );
     return s;
   }
 
