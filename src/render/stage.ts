@@ -35,6 +35,11 @@ uniform vec3 mountain;
 uniform float peaks;
 uniform float mist;
 uniform vec3 slide;
+uniform float aurora;
+uniform float rainbow;
+uniform vec3 shootFrom;
+uniform vec3 shootTo;
+uniform float shoot;
 varying vec3 dir;
 
 float hash(vec2 p) {
@@ -97,6 +102,34 @@ void main() {
         c = mix(rock, glow, clamp(veil + mist, 0.0, 1.0));
       }
     }
+  }
+  if (aurora > 0.0 && h > 0.03) {
+    // Two curtains of light with a sharp lower hem that wander slowly.
+    float a = atan(d.x, d.z) * 3.0;
+    float w1 = noise(vec2(a * 1.6 + 3.0 + time * 0.02, 2.0 + time * 0.03)) * 0.22 + 0.16;
+    float w2 = noise(vec2(a * 2.3 + 9.0 - time * 0.015, 5.0 + time * 0.02)) * 0.2 + 0.3;
+    float ray = 0.55 + 0.45 * noise(vec2(a * 26.0 + time * 0.25, 1.0));
+    float b1 = smoothstep(w1 - 0.015, w1 + 0.01, h) * exp(-max(h - w1, 0.0) * 9.0);
+    float b2 = smoothstep(w2 - 0.015, w2 + 0.01, h) * exp(-max(h - w2, 0.0) * 7.0);
+    vec3 veil = vec3(0.08, 0.85, 0.42) * b1 + mix(vec3(0.1, 0.75, 0.6), vec3(0.55, 0.2, 0.75), smoothstep(w2, w2 + 0.25, h)) * b2 * 0.8;
+    c += veil * ray * 0.75 * aurora;
+  }
+  if (rainbow > 0.0 && h > -0.06) {
+    // Always ahead of the road, on the side away from the sun.
+    vec3 bow = normalize(vec3(sunDir.x > 0.0 ? -0.6 : 0.6, -0.2, 0.8));
+    float a = acos(clamp(dot(d, bow), -1.0, 1.0));
+    float b = (a - 0.69) / 0.055;
+    float b2 = (0.93 - a) / 0.07;
+    vec3 hue = clamp(vec3(b * 2.6 - 0.9, 1.5 - abs(b - 0.5) * 3.2, 1.35 - b * 2.4), 0.0, 1.0) * smoothstep(0.0, 0.16, b) * smoothstep(1.0, 0.84, b);
+    vec3 hue2 = clamp(vec3(b2 * 2.6 - 0.9, 1.5 - abs(b2 - 0.5) * 3.2, 1.35 - b2 * 2.4), 0.0, 1.0) * smoothstep(0.0, 0.16, b2) * smoothstep(1.0, 0.84, b2);
+    c += (hue * 0.42 + hue2 * 0.12) * rainbow * smoothstep(-0.06, 0.06, h);
+    c += vec3(0.05) * smoothstep(0.69, 0.5, a) * rainbow;
+  }
+  if (shoot > 0.0) {
+    vec3 way = shootTo - shootFrom;
+    float t = clamp(dot(d - shootFrom, way) / dot(way, way), 0.0, 1.0);
+    float off = length(d - (shootFrom + way * t));
+    c += vec3(0.95, 0.97, 1.0) * smoothstep(0.0032, 0.0008, off) * t * t * shoot;
   }
   gl_FragColor = vec4(c, 1.0);
   #include <colorspace_fragment>
@@ -161,6 +194,11 @@ export class Stage {
           peaks: { value: 0 },
           mist: { value: 0 },
           slide: { value: new Vector3() },
+          aurora: { value: 0 },
+          rainbow: { value: 0 },
+          shootFrom: { value: new Vector3() },
+          shootTo: { value: new Vector3(0, 1, 0) },
+          shoot: { value: 0 },
         },
         vertexShader: 'varying vec3 dir; void main() { dir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
         fragmentShader: SKY,
@@ -238,10 +276,40 @@ export class Stage {
     u.hazeSun.value.copy(mood.hazeSun);
     u.mountain.value.copy(mood.mountain);
     u.peaks.value = mood.peaks;
+    u.aurora.value = mood.aurora;
+    u.rainbow.value = mood.rainbow;
+    this.shoot(dt, mood.meteors);
     u.mist.value = Math.min(1, Math.max(0, (600 - mood.fogFar) / 330));
     // Nearer ranges slide faster as the road wanders sideways.
     u.slide.value.set(around.x / 90000, around.x / 45000, around.x / 22000);
   }
+
+  /** Where in the sky a star is falling right now, in the middle of its way; null otherwise. */
+  get falling(): Vector3 | null {
+    return this.star.age > 0.24 && this.star.age < 0.42 ? this.sky.material.uniforms.shootTo.value : null;
+  }
+
+  /** A falling star: runs across a piece of the sky in half a second and fades. */
+  private shoot(dt: number, often: number) {
+    const u = this.sky.material.uniforms;
+    this.star.wait -= dt;
+    if (often > 0.3 && this.star.wait < 0) {
+      this.star.wait = 0.5 + Math.random() * 2.6;
+      this.star.age = 0;
+      const a = (Math.random() - 0.5) * 2.4;
+      const h = 0.25 + Math.random() * 0.3;
+      this.star.from.set(Math.sin(a), h, Math.cos(a)).normalize();
+      const slide = (Math.random() < 0.5 ? 1 : -1) * (0.12 + Math.random() * 0.2);
+      this.star.to.set(Math.sin(a + slide), h - 0.06 - Math.random() * 0.14, Math.cos(a + slide)).normalize();
+    }
+    this.star.age += dt;
+    const t = this.star.age / 0.75;
+    u.shoot.value = t < 1 ? Math.sin(Math.min(1, t * 1.6) * Math.PI * 0.5) * (1 - t) * 1.6 : 0;
+    // The tail follows the head.
+    u.shootFrom.value.lerpVectors(this.star.from, this.star.to, Math.max(0, t * 1.3 - 0.45));
+    u.shootTo.value.lerpVectors(this.star.from, this.star.to, Math.min(1, t * 1.3 + 0.05));
+  }
+  private readonly star = { wait: 1, age: 9, from: new Vector3(), to: new Vector3() };
 
   /** focus = where shadows are needed most, a little ahead of the car; car = where distances of detail are measured from. */
   render(camera: PerspectiveCamera, focus: Vector3, car: Vector3) {

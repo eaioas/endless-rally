@@ -19,6 +19,8 @@ export interface Person {
   shirt: Color;
   size: number;
   stretch: number;
+  /** Has work to do: does not jump or step back by himself. */
+  calm?: boolean;
 }
 
 export const SHIRTS = [0xd8382b, 0xf7c92b, 0x2f78c4, 0xf4f1e6, 0x3f9a5c, 0xe07a2f, 0x8a4fa0, 0x2b3a44, 0x58b7c9];
@@ -60,7 +62,8 @@ export class Crowd extends Troupe {
       const d = Math.hypot(dx, dz);
       if (d > 230 || n >= 420) continue;
       // Step back from a car that comes too close, return when it has gone.
-      if (d < 7.5) {
+      if (p.calm) p.y = 0;
+      else if (d < 7.5) {
         const v = Math.min(16, 6 + car.velocity.length()) * dt;
         p.x += (dx / Math.max(d, 0.1)) * v;
         p.z += (dz / Math.max(d, 0.1)) * v;
@@ -71,11 +74,11 @@ export class Crowd extends Troupe {
         if (Math.abs(p.homeX - p.x) + Math.abs(p.homeZ - p.z) > 0.05) p.y = 0;
       }
       if (p.y === 0) p.y = this.world.height(p.x, p.z);
-      const joy = clamp((62 - d) / 30, 0, 1);
+      const joy = p.calm ? 0 : clamp((62 - d) / 30, 0, 1);
       this.cheer = Math.max(this.cheer, joy);
       const beat = time * 7.5 + p.phase;
       const jump = Math.max(0, Math.sin(beat)) * 0.24 * joy;
-      const look = d < 90 ? Math.atan2(-dx, -dz) : p.heading;
+      const look = p.calm ? p.heading : d < 90 ? Math.atan2(-dx, -dz) : p.heading;
       this.m.compose(this.p.set(p.x - this.base.x, p.y + jump, p.z - this.base.z), this.q.setFromEuler(this.e.set(0, look, Math.sin(time * 1.3 + p.phase) * 0.04)), this.s.setScalar(p.size));
       this.meshes.rest.setMatrixAt(n, this.m);
       this.meshes.shirt.setMatrixAt(n, this.m);

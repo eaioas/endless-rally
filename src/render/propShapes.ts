@@ -1,18 +1,11 @@
-import {
-  BoxGeometry,
-  BufferAttribute,
-  ConeGeometry,
-  CylinderGeometry,
-  DodecahedronGeometry,
-  IcosahedronGeometry,
-  Vector3,
-  type BufferGeometry,
-} from 'three';
+import { BufferAttribute, ConeGeometry, CylinderGeometry, DodecahedronGeometry, type BufferGeometry } from 'three';
 import type { PropKind } from '../world/props';
-import { block, merge, paint, taper } from './shapes';
+import { deedParts } from './deedShapes';
+import { beads, blob, box, branch, crown, merge, paint, pole, soften } from './shapes';
+import { villageParts } from './villageShapes';
 
 /** How a part gets its colour: as painted, or from the season. */
-export type Role = 'plain' | 'leaf' | 'needle' | 'bush' | 'stone' | 'hay' | 'mushroom' | 'window' | 'berry' | 'bloom';
+export type Role = 'plain' | 'leaf' | 'needle' | 'bush' | 'stone' | 'hay' | 'mushroom' | 'window' | 'berry' | 'bloom' | 'wall' | 'log' | 'roof' | 'trim' | 'crop' | 'pumpkin' | 'snow' | 'garland' | 'cloth';
 
 export interface Part {
   kind: PropKind;
@@ -20,49 +13,6 @@ export interface Part {
   /** near / far = only on that side of the detail distance; missing = always. */
   lod?: 'near' | 'far';
   geometry: BufferGeometry;
-}
-
-const box = (w: number, h: number, l: number, x: number, y: number, z: number, color: number, rz = 0) =>
-  paint(new BoxGeometry(w, h, l).rotateZ(rz).translate(x, y, z), color);
-const pole = (r0: number, r1: number, h: number, color: number, sides = 5) =>
-  paint(new CylinderGeometry(r1, r0, h, sides).translate(0, h / 2, 0), color);
-const branch = (length: number, y: number, turn: number, lean: number, color: number, r = 0.06) =>
-  paint(new CylinderGeometry(r * 0.4, r, length, 4).translate(0, length / 2, 0).rotateZ(lean).rotateY(turn).translate(0, y, 0), color);
-
-/** Blends flat facets with a round normal: the crown keeps its cut shape but takes light softly. */
-function soften(g: BufferGeometry, cy: number, amount: number): BufferGeometry {
-  g.computeVertexNormals();
-  const p = g.attributes.position;
-  const n = g.attributes.normal;
-  const a = new Vector3();
-  const b = new Vector3();
-  for (let i = 0; i < p.count; i++) {
-    a.set(p.getX(i), (p.getY(i) - cy) * 0.8 + 0.4, p.getZ(i)).normalize();
-    b.set(n.getX(i), n.getY(i), n.getZ(i)).lerp(a, amount).normalize();
-    n.setXYZ(i, b.x, b.y, b.z);
-  }
-  return g;
-}
-
-/** Lumpy ball: an icosahedron with pushed-about corners. The same corner always moves the same way. */
-function blob(r: number, x: number, y: number, z: number, squash: number, grey: number, detail = 1): BufferGeometry {
-  const g = new IcosahedronGeometry(r, detail);
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const [px, py, pz] = [p.getX(i), p.getY(i), p.getZ(i)];
-    const k = 1 + 0.16 * Math.sin(px * 5.1 + x * 9) * Math.cos(pz * 4.3 + z * 7) + 0.08 * Math.sin(py * 7.7 + y);
-    p.setXYZ(i, px * k, py * k * squash, pz * k);
-  }
-  return paint(g.translate(x, y, z), grey);
-}
-
-function crown(cy: number, parts: BufferGeometry[]): BufferGeometry {
-  return soften(merge(parts), cy, 0.62);
-}
-
-/** Small balls sprinkled over a crown: berries, hips or blossom. */
-function beads(spots: [number, number, number][], r: number): BufferGeometry {
-  return merge(spots.map(([x, y, z]) => paint(new IcosahedronGeometry(r, 0).scale(1, 0.8, 1).translate(x, y, z), 0xffffff)));
 }
 
 /** Later additions to the forest: five trees and four kinds of undergrowth. */
@@ -176,68 +126,6 @@ function newPlants(): Part[] {
   ];
 }
 
-function houseParts(): Part[] {
-  const wall = 0xe9dcc0;
-  const roof = 0xa8452f;
-  const roofBlock = (y0: number, y1: number, w: number, l: number, color: number) =>
-    block(
-      [[w, y0, l], [-w, y0, l], [-w, y0, -l], [w, y0, -l]],
-      [[0.04, y1, l * 0.94], [-0.04, y1, l * 0.94], [-0.04, y1, -l * 0.94], [0.04, y1, -l * 0.94]],
-      color,
-    );
-  const windows = (xs: [number, number, number][]) =>
-    merge(xs.flatMap(([x, y, z]) => (Math.abs(x) > 2.9 ? [box(0.06, 0.8, 0.8, x, y, z, 0xffffff)] : [box(0.8, 0.8, 0.06, x, y, z, 0xffffff)])));
-  return [
-    {
-      kind: 'house',
-      role: 'plain',
-      geometry: merge([
-        box(6.2, 2.2, 8.2, 0, -0.7, 0, 0x8c857a),
-        box(6, 2.9, 8, 0, 1.7, 0, wall),
-        roofBlock(3.1, 5.7, 3.6, 4.5, roof),
-        box(0.7, 1.7, 0.7, 1.3, 5.2, -1.8, 0x9b5a45),
-        box(1.1, 2, 0.1, -0.2, 1.2, 4.02, 0x5d7f86),
-        box(1.9, 0.14, 1.5, -0.2, 2.45, 4.6, roof),
-        box(0.12, 2, 0.12, 0.65, 1.3, 5.2, 0xf4efe0),
-        box(0.12, 2, 0.12, -1.05, 1.3, 5.2, 0xf4efe0),
-        ...[-2.2, 0.2, 2.6].flatMap((z) => [box(0.1, 1.05, 1.05, 3.0, 1.9, z, 0xf4efe0), box(0.1, 1.05, 1.05, -3.0, 1.9, z, 0xf4efe0)]),
-        box(1.05, 1.05, 0.1, 1.9, 1.9, 4.0, 0xf4efe0),
-        box(1.05, 1.05, 0.1, -2.1, 1.9, 4.0, 0xf4efe0),
-      ]),
-    },
-    {
-      kind: 'house',
-      role: 'window',
-      geometry: windows([[3.05, 1.9, -2.2], [3.05, 1.9, 0.2], [3.05, 1.9, 2.6], [-3.05, 1.9, -2.2], [-3.05, 1.9, 0.2], [-3.05, 1.9, 2.6], [1.9, 1.9, 4.05], [-2.1, 1.9, 4.05]]),
-    },
-    {
-      kind: 'barn',
-      role: 'plain',
-      geometry: merge([
-        box(7, 2.2, 9.4, 0, -0.7, 0, 0x857d70),
-        box(6.8, 3.4, 9.2, 0, 1.9, 0, 0x9c4a35),
-        taper(3.6, 5.4, [3.75, 5, -5], [2.4, 4.9, -4.9], 0x5b5450),
-        taper(5.4, 6.4, [2.4, 4.9, -4.9], [0.1, 4.8, -4.8], 0x655d58),
-        box(2.6, 2.7, 0.1, 0, 1.6, 4.65, 0x7a3626),
-        box(2.8, 0.14, 0.14, 0, 3.0, 4.68, 0xefe6d2),
-        box(0.14, 3.5, 0.12, 0, 1.6, 4.72, 0xefe6d2, 0.74),
-        box(0.14, 3.5, 0.12, 0, 1.6, 4.72, 0xefe6d2, -0.74),
-        box(1.1, 0.9, 0.1, 0, 4.4, 4.75, 0x3a3230),
-      ]),
-    },
-    {
-      kind: 'mill',
-      role: 'plain',
-      geometry: merge([
-        paint(new CylinderGeometry(1.7, 2.5, 7.4, 8).translate(0, 3, 0), 0xe6dcc6),
-        paint(new ConeGeometry(2.0, 1.8, 8).translate(0, 7.6, 0), 0x6b4a38),
-        box(0.9, 1.9, 0.2, 0, 1, 2.3, 0x5b4232),
-        box(0.36, 0.36, 1.4, 0, 6.3, 1.9, 0x4d3a2d),
-      ]),
-    },
-  ];
-}
-
 export function propParts(): Part[] {
   const bark = 0x6b4a30;
   const arrow = [box(0.1, 1, 0.1, -0.4, 0.4, 0, 0x6d6f70), box(0.1, 1, 0.1, 0.4, 0.4, 0, 0x6d6f70), box(1.35, 0.62, 0.05, 0, 1.05, 0, 0xf3efe2)];
@@ -312,6 +200,21 @@ export function propParts(): Part[] {
       geometry: merge([pole(0.24, 0.05, 5, 0x9a9084, 5), branch(1.6, 2.3, 0.7, 0.9, 0x9a9084), branch(1.3, 3.0, 3.2, 0.8, 0x9a9084), branch(1.1, 3.6, 5, 0.7, 0x9a9084)]),
     },
     { kind: 'rock', role: 'stone', geometry: paint(new DodecahedronGeometry(0.85, 0).scale(1.1, 0.8, 0.95).translate(0, 0.25, 0), 0xffffff) },
+    {
+      kind: 'mesa',
+      role: 'stone',
+      // Layers of old seabed, each a little narrower than the one below.
+      geometry: merge([[9.4, 8.6, 0, 3.4, 0xe8e8e8], [8.0, 7.6, 3.4, 6.2, 0xffffff], [7.0, 6.7, 6.2, 11.5, 0xd2d2d2], [6.9, 6.3, 11.5, 13.2, 0xffffff], [5.9, 5.5, 13.2, 18.6, 0xdedede], [5.8, 5.0, 18.6, 20, 0xf6f6f6]].map(([r0, r1, y0, y1, grey], k) => {
+        const g = new CylinderGeometry(r1, r0, y1 - y0, 9).rotateY(k * 0.23);
+        const p = g.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          const a = Math.atan2(p.getX(i), p.getZ(i));
+          const w = 1 + 0.16 * Math.sin(a * 3 + 1) + 0.09 * Math.sin(a * 5 + k * 0.4);
+          p.setXYZ(i, p.getX(i) * w, p.getY(i), p.getZ(i) * w * 0.82);
+        }
+        return paint(g.translate(0, (y0 + y1) / 2, 0), grey);
+      })),
+    },
     { kind: 'bush', role: 'bush', lod: 'far', geometry: crown(0.3, [blob(0.74, 0.03, 0.3, 0, 0.72, 0xf0f0f0, 0)]) },
     { kind: 'bush', role: 'bush', lod: 'near', geometry: crown(0.3, [blob(0.62, 0, 0.32, 0, 0.8, 0xe0e0e0), blob(0.45, 0.46, 0.28, 0.2, 0.85, 0xffffff), blob(0.4, -0.4, 0.22, -0.2, 0.85, 0xeeeeee)]) },
     { kind: 'stump', role: 'plain', geometry: merge([paint(new CylinderGeometry(0.3, 0.4, 0.55, 7).translate(0, 0.18, 0), 0x6f5038), paint(new CylinderGeometry(0.27, 0.27, 0.03, 7).translate(0, 0.46, 0), 0xd9b98a)]) },
@@ -359,7 +262,8 @@ export function propParts(): Part[] {
       geometry: merge([pole(0.17, 0.11, 7.4, 0x74604c, 6), box(1.7, 0.13, 0.13, 0, 6.7, 0, 0x74604c), ...[-0.72, 0.72, 0].map((x) => box(0.1, 0.2, 0.1, x, x === 0 ? 7.45 : 6.86, 0, 0xdfe8ea))]),
     },
     ...newPlants(),
-    ...houseParts(),
+    ...villageParts(),
+    ...deedParts(),
   ];
   // Every part needs the same attributes, whichever way it was made.
   for (const p of parts) if (!p.geometry.attributes.normal) p.geometry.setAttribute('normal', new BufferAttribute(new Float32Array(p.geometry.attributes.position.count * 3), 3));

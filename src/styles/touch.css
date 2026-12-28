@@ -138,6 +138,39 @@
   width: 168px;
   padding: 5px 12px;
 }
+.touch #snap {
+  left: 10px;
+  top: 114px;
+  bottom: auto;
+  /* Must end above the steering pad. */
+  width: 104px;
+  padding: 4px 4px 3px;
+  line-height: 1;
+}
+.touch #snap figcaption {
+  padding: 3px 2px 0;
+}
+.touch #snap b {
+  font-size: 14px;
+  white-space: nowrap;
+}
+.touch #snap span {
+  font-size: 12px;
+}
+.touch #deed {
+  top: 70px;
+  right: 10px;
+  width: 178px;
+  /* Must end above the handbrake button. */
+  padding: 4px 12px 6px;
+  font-size: 15px;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.touch #deed b {
+  font-size: 24px;
+  line-height: 1.05;
+}
 .touch #clock {
   font-size: 28px;
 }
@@ -192,6 +225,10 @@
 /* Upright phone: signs go under the numbers, two at a time. */
 @media (max-aspect-ratio: 1 / 1) {
   .touch #notes {
+    top: 150px;
+  }
+  .touch #call {
+    --size: 74px;
     top: 150px;
   }
   .touch #count {

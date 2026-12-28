@@ -2,6 +2,7 @@ import { Color, Vector3 } from 'three';
 import { clamp, lerp, smoothstep } from '../core/rng';
 import { hex } from './color';
 import { SEASONS, type SeasonMix, type Weather } from '../world/climate';
+import type { Touch } from '../world/year';
 
 /** Everything about light, air and colour at one moment. */
 export interface Mood {
@@ -35,6 +36,11 @@ export interface Mood {
   contrast: number;
   /** 0 = broad daylight, 1 = headlights are a must. */
   dark: number;
+  /** Northern lights, 0..1. */
+  aurora: number;
+  /** Rainbow after the rain and falling stars, 0..1. */
+  rainbow: number;
+  meteors: number;
 }
 
 export const newMood = (): Mood => ({
@@ -63,6 +69,9 @@ export const newMood = (): Mood => ({
   saturation: 1,
   contrast: 0,
   dark: 0,
+  aurora: 0,
+  rainbow: 0,
+  meteors: 0,
 });
 
 const DAY = { high: hex(0x2f86c9), sun: hex(0xffeccb), sky: hex(0xbfdcf0), ground: hex(0x8f8a55) };
@@ -78,11 +87,16 @@ const LOOK: Record<keyof SeasonMix, { low: Color; mountain: Color; peaks: number
 };
 const SNOW_FILL = hex(0xa3b8d2);
 const GREY = hex(0xa6b1b9);
+const GLARE = hex(0xf4e2b4);
+const DAMP = hex(0xd9d6cd);
+const DUSTY = hex(0xf3cfa6);
+const RED_PEAKS = hex(0xa8644c);
+const NO_TOUCH: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0 };
 const WHITE = hex(0xffffff);
 const c = new Color();
 const c2 = new Color();
 
-export function computeMood(hour: number, weather: Weather, season: SeasonMix, flash: number, out: Mood): Mood {
+export function computeMood(hour: number, weather: Weather, season: SeasonMix, flash: number, out: Mood, touch: Touch = NO_TOUCH, red = 0, aurora = 0): Mood {
   const height = Math.sin(((hour - 6) / 12) * Math.PI);
   const day = smoothstep(-0.08, 0.38, height);
   const dusk = Math.exp(-(((height - 0.08) / 0.2) ** 2)) * 0.92;
@@ -108,6 +122,13 @@ export function computeMood(hour: number, weather: Weather, season: SeasonMix, f
     out.saturation += look.saturation * w;
     out.contrast += look.contrast * w;
   }
+  // Periods of the year and the country give the air a tone of their own.
+  c.lerp(GLARE, touch.heat * 0.5).lerp(DAMP, touch.bare * 0.4).lerp(DUSTY, red * 0.4);
+  out.mountain.lerp(RED_PEAKS, red * 0.75);
+  out.peaks *= 1 - red * 0.9;
+  out.saturation += touch.bloom * 0.06 - touch.bare * 0.16 - touch.heat * 0.04;
+  out.lightTint.x += touch.heat * 0.03 + red * 0.02;
+  out.lightTint.z -= touch.heat * 0.03;
   out.high.copy(NIGHT.high).lerp(DAY.high, day).lerp(DUSK.high, dusk);
   out.low.copy(NIGHT.low).lerp(c, day).lerp(DUSK.low, dusk);
   out.skyFill.copy(NIGHT.sky).lerp(DAY.sky, day).lerp(DUSK.sky, dusk);
@@ -163,10 +184,35 @@ export function computeMood(hour: number, weather: Weather, season: SeasonMix, f
   out.rays = (0.28 + dusk * 0.55 + early * 0.25 + season.autumn * 0.1) * (1 - grim) * smoothstep(0, 0.12, height);
   out.dark = clamp(1 - day * 1.25 + weather.fog * 0.35 + weather.storm * 0.35, 0, 1);
 
+  out.aurora = aurora * smoothstep(0.55, 0.85, out.dark) * smoothstep(0.55, 0.95, season.winter) * (1 - smoothstep(0.3, 0.75, weather.cloud));
+
   if (flash > 0) {
     out.fill += flash * 3;
     out.low.lerp(hex(0xe9eeff), flash * 0.6);
     out.high.lerp(hex(0xc9d3f5), flash * 0.6);
   }
   return out;
+}
+
+const STORM_LOW = hex(0xc99a62);
+const STORM_HIGH = hex(0xb98d5e);
+
+/** A dust storm swallows the hills: brown air, a pale sun and nothing behind the next bend. */
+export function raiseDust(mood: Mood, dust: number) {
+  if (dust <= 0) return;
+  const light = 0.14 + 0.86 * (1 - mood.dark);
+  c.copy(STORM_LOW).multiplyScalar(light);
+  mood.low.lerp(c, dust * 0.9);
+  mood.hazeSun.lerp(c2.copy(c).multiplyScalar(1.12), dust * 0.85);
+  mood.high.lerp(c.copy(STORM_HIGH).multiplyScalar(light), dust * 0.85);
+  mood.mountain.lerp(c, dust * 0.9);
+  mood.cloudColor.lerp(mood.low, dust * 0.8);
+  mood.fogFar = lerp(mood.fogFar, Math.min(mood.fogFar, 150), dust);
+  mood.fogNear = lerp(mood.fogNear, Math.min(mood.fogNear, 10), dust);
+  mood.sunPower *= 1 - 0.62 * dust;
+  mood.skyFill.lerp(c, dust * 0.5);
+  mood.rays *= 1 - dust;
+  mood.shade *= 1 - dust;
+  mood.stars *= 1 - dust;
+  mood.aurora *= 1 - dust;
 }

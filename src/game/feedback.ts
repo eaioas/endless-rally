@@ -69,7 +69,8 @@ export class Feedback {
     for (const w of car.wheels) if (w.grounded) slip = Math.max(slip, w.slip);
     this.sound.update({
       rpm: car.drivetrain.rpm,
-      throttle: car.reversing ? input.brake : input.throttle,
+      // The gearbox lifts the throttle for a moment while it changes.
+      throttle: car.drivetrain.shiftTimer > 0 ? 0 : car.reversing ? input.brake : input.throttle,
       speed: car.velocity.length(),
       slide: clamp((slip - 0.8) / 1.5, 0, 1),
       grounded: car.grounded,
@@ -77,6 +78,7 @@ export class Feedback {
       rain: weather.fall * (1 - winter),
       wind: weather.wind,
       boost: car.drivetrain.boost,
+      shaft: (Math.abs(car.speed) / car.config.wheelRadius / (2 * Math.PI)) * 4,
       crowd,
     });
   }

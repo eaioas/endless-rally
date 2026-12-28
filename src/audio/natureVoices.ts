@@ -1,0 +1,346 @@
+import { mulberry32 } from '../core/rng';
+
+/** Voices of the countryside, drawn sample by sample. Pure arithmetic: the browser only plays the result. */
+const TAU = Math.PI * 2;
+type Rng = () => number;
+
+/** Soft start and end, so nothing clicks. */
+const swell = (t: number, length: number, rise: number, fall: number) => Math.min(1, t / rise) * Math.min(1, Math.max(0, length - t) / fall);
+
+interface Note {
+  at: number;
+  length: number;
+  /** Pitch along the note, 0..1 in time to Hz. */
+  pitch: (x: number) => number;
+  level: number;
+  /** Shares of the second and third harmonic. */
+  second?: number;
+  third?: number;
+  /** Pitch trembling: depth in Hz and speed. */
+  shake?: number;
+  rate?: number;
+  /** Loudness trembling, 0..1, and speed. */
+  beat?: number;
+  beatRate?: number;
+  rise?: number;
+  fall?: number;
+  /** Share of hoarseness. */
+  hoarse?: number;
+}
+
+function sing(seconds: number, rate: number, notes: Note[], rng: Rng): Float32Array {
+  const out = new Float32Array(Math.ceil(seconds * rate));
+  for (const n of notes) {
+    const from = Math.floor(n.at * rate);
+    const count = Math.floor(n.length * rate);
+    let phase = 0;
+    let rough = 0;
+    for (let i = 0; i < count && from + i < out.length; i++) {
+      const t = i / rate;
+      const f = n.pitch(t / n.length) + (n.shake ?? 0) * Math.sin(TAU * (n.rate ?? 30) * t);
+      phase += (TAU * f) / rate;
+      rough += (rng() * 2 - 1 - rough) * 0.3;
+      let v = Math.sin(phase) + (n.second ?? 0.05) * Math.sin(phase * 2) + (n.third ?? 0) * Math.sin(phase * 3);
+      v *= 1 - (n.beat ?? 0) * (0.5 + 0.5 * Math.sin(TAU * (n.beatRate ?? 20) * t));
+      v += (n.hoarse ?? 0) * rough * 3 * (0.4 + 0.6 * Math.abs(Math.sin(phase * 0.5)));
+      out[from + i] += v * n.level * swell(t, n.length, n.rise ?? 0.006, n.fall ?? 0.02);
+    }
+  }
+  return out;
+}
+
+const glide = (...points: number[]) => (x: number) => {
+  const p = Math.min(0.9999, Math.max(0, x)) * (points.length - 1);
+  const i = Math.floor(p);
+  const f = p - i;
+  const s = f * f * (3 - 2 * f);
+  return points[i] + (points[i + 1] - points[i]) * s;
+};
+
+/** Throat of a big animal: a buzzing source shaped by two or three resonances. */
+function throat(seconds: number, rate: number, pitch: (x: number) => number, formants: [number, number, number][], shape: (x: number) => number, hoarse: number, rng: Rng, growl = 0): Float32Array {
+  const out = new Float32Array(Math.ceil(seconds * rate));
+  const state = formants.map(() => [0, 0]);
+  let phase = 0;
+  let drift = 0;
+  let last = 0;
+  for (let i = 0; i < out.length; i++) {
+    const x = i / out.length;
+    drift += (rng() * 2 - 1 - drift) * 0.002;
+    phase = (phase + (pitch(x) * (1 + drift * 1.5)) / rate) % 1;
+    // A short push of air in every cycle.
+    const pulse = phase < 0.28 ? Math.sin((phase / 0.28) * Math.PI) ** 2 : 0;
+    const source = (pulse - 0.14) * (1 - growl * (0.5 + 0.5 * Math.sin(TAU * 38 * (i / rate)))) + (rng() * 2 - 1) * hoarse * (0.3 + pulse);
+    // Sound leaves a mouth the easier the higher it is.
+    const lit = source - 0.92 * last;
+    last = source;
+    let v = 0;
+    formants.forEach(([f, q, level], k) => {
+      const w = (TAU * f) / rate;
+      const r = Math.exp(-w / (2 * q));
+      const y = lit + 2 * r * Math.cos(w) * state[k][0] - r * r * state[k][1];
+      state[k][1] = state[k][0];
+      state[k][0] = y;
+      v += y * (1 - r) * level * 2;
+    });
+    out[i] = v * shape(x);
+  }
+  return out;
+}
+
+export type NatureVoice =
+  | 'chiffchaff' | 'tit' | 'blackbird' | 'cuckoo' | 'woodpecker' | 'lark' | 'nightingale' | 'swallow' | 'crow' | 'owl' | 'cranes'
+  | 'cricket' | 'grasshopper' | 'frog' | 'rooster' | 'dog' | 'cow' | 'sheep' | 'bell' | 'cowbell' | 'chickadee';
+
+const VOICES: Record<NatureVoice, (rate: number, rng: Rng) => Float32Array> = {
+  // Two notes in an order that never settles.
+  chiffchaff(rate, rng) {
+    const notes: Note[] = [];
+    let at = 0.02;
+    const n = 7 + Math.floor(rng() * 7);
+    for (let i = 0; i < n; i++) {
+      const high = rng() < 0.5;
+      const f = high ? 4700 + rng() * 150 : 3700 + rng() * 130;
+      notes.push({ at, length: 0.1, pitch: glide(f * 1.32, f, f * 0.96), level: 0.5 + rng() * 0.15, fall: 0.05 });
+      at += 0.2 + rng() * 0.05;
+    }
+    return sing(at + 0.1, rate, notes, rng);
+  },
+  // A small pump: high, low, high, low.
+  tit(rate, rng) {
+    const notes: Note[] = [];
+    const base = 3900 + rng() * 500;
+    const n = 4 + Math.floor(rng() * 4);
+    for (let i = 0; i < n; i++) {
+      notes.push({ at: 0.02 + i * 0.36, length: 0.11, pitch: glide(base * 1.45, base * 1.42), level: 0.5, fall: 0.03 });
+      notes.push({ at: 0.16 + i * 0.36, length: 0.16, pitch: glide(base, base * 0.98), level: 0.55, fall: 0.05, second: 0.12 });
+    }
+    return sing(0.1 + n * 0.36, rate, notes, rng);
+  },
+  // Slow flute notes, and a careless twitter at the end.
+  blackbird(rate, rng) {
+    const notes: Note[] = [];
+    let at = 0.02;
+    const n = 4 + Math.floor(rng() * 3);
+    let f = 2100 + rng() * 300;
+    for (let i = 0; i < n; i++) {
+      const next = 1700 + rng() * 1200;
+      const length = 0.13 + rng() * 0.2;
+      notes.push({ at, length, pitch: glide(f, next, next * (0.94 + rng() * 0.12)), level: 0.6, shake: 18 + rng() * 40, rate: 18 + rng() * 14, second: 0.08, rise: 0.015, fall: 0.05 });
+      f = next;
+      at += length + 0.03 + rng() * 0.09;
+    }
+    for (let i = 0; i < 5; i++) {
+      const g = 4200 + rng() * 2600;
+      notes.push({ at, length: 0.05 + rng() * 0.04, pitch: glide(g, g * (0.7 + rng() * 0.7)), level: 0.2, shake: 260, rate: 70 });
+      at += 0.07 + rng() * 0.03;
+    }
+    return sing(at + 0.1, rate, notes, rng);
+  },
+  cuckoo(rate, rng) {
+    const notes: Note[] = [];
+    const n = 3 + Math.floor(rng() * 5);
+    for (let i = 0; i < n; i++) {
+      const at = 0.05 + i * 1.28;
+      notes.push({ at, length: 0.17, pitch: glide(655, 668, 650), level: 0.7, second: 0.1, third: 0.05, rise: 0.025, fall: 0.06 });
+      notes.push({ at: at + 0.34, length: 0.3, pitch: glide(530, 538, 520), level: 0.62, second: 0.1, third: 0.04, rise: 0.03, fall: 0.12 });
+    }
+    return sing(n * 1.28, rate, notes, rng);
+  },
+  // Blows on a dry trunk, faster and faster.
+  woodpecker(rate, rng) {
+    const out = new Float32Array(Math.ceil(rate * 1.0));
+    const wood = [980 + rng() * 250, 1650 + rng() * 300, 2700];
+    let at = 0.02;
+    for (let i = 0; i < 15; i++) {
+      const from = Math.floor(at * rate);
+      const level = 0.75 * Math.sin(((i + 2) / 18) * Math.PI) + 0.12;
+      for (let k = 0; k < rate * 0.04 && from + k < out.length; k++) {
+        const t = k / rate;
+        out[from + k] += level * (Math.sin(TAU * wood[0] * t) * 0.6 + Math.sin(TAU * wood[1] * t) * 0.35 + Math.sin(TAU * wood[2] * t) * 0.2 + (rng() - 0.5) * 0.8) * Math.exp(-t * 170);
+      }
+      at += 0.058 - i * 0.0013;
+    }
+    return out;
+  },
+  // Hangs over the field and does not stop for breath.
+  lark(rate, rng) {
+    const notes: Note[] = [];
+    let at = 0.05;
+    while (at < 5.6) {
+      const f = 2600 + rng() * 2600;
+      const times = 2 + Math.floor(rng() * 6);
+      const length = 0.03 + rng() * 0.07;
+      const bend = 0.75 + rng() * 0.6;
+      for (let i = 0; i < times && at < 5.8; i++) {
+        notes.push({ at, length, pitch: glide(f, f * bend, f * (0.9 + rng() * 0.05)), level: 0.3 + rng() * 0.2, shake: rng() < 0.3 ? 300 : 0, rate: 60 });
+        at += length + 0.018 + rng() * 0.012;
+      }
+    }
+    return sing(6, rate, notes, rng);
+  },
+  // Whistles that swell, a deep rattle, a flourish. For spring nights.
+  nightingale(rate, rng) {
+    const notes: Note[] = [];
+    let at = 0.05;
+    const f = 2300 + rng() * 900;
+    for (let i = 0; i < 4 + rng() * 4; i++) {
+      notes.push({ at, length: 0.26, pitch: glide(f * 0.97, f), level: 0.18 + i * 0.09, second: 0.05, rise: 0.05, fall: 0.06 });
+      at += 0.33;
+    }
+    const g = 1500 + rng() * 1300;
+    const speed = 0.055 + rng() * 0.05;
+    for (let i = 0; i < 9 + rng() * 9; i++) {
+      notes.push({ at, length: speed * 0.7, pitch: glide(g * 1.9, g), level: 0.55, second: 0.2 });
+      at += speed;
+    }
+    notes.push({ at: at + 0.03, length: 0.09, pitch: glide(3200, 5600, 4100), level: 0.45 });
+    return sing(at + 0.25, rate, notes, rng);
+  },
+  swallow(rate, rng) {
+    const notes: Note[] = [];
+    let at = 0.02;
+    for (let i = 0; i < 16; i++) {
+      const f = 3300 + rng() * 2700;
+      notes.push({ at, length: 0.035 + rng() * 0.05, pitch: glide(f, f * (0.7 + rng() * 0.6), f), level: 0.25 + rng() * 0.15, second: 0.15 });
+      at += 0.05 + rng() * 0.05;
+    }
+    notes.push({ at, length: 0.28, pitch: glide(3400, 3100), level: 0.25, beat: 0.9, beatRate: 75, third: 0.2 });
+    return sing(at + 0.35, rate, notes, rng);
+  },
+  // In winter: a thin whistle and a scolding.
+  chickadee(rate, rng) {
+    const notes: Note[] = [];
+    let at = 0.02;
+    for (let i = 0; i < 2; i++, at += 0.09) notes.push({ at, length: 0.07, pitch: glide(7000, 6200), level: 0.3 });
+    for (let i = 0; i < 3 + rng() * 2; i++, at += 0.19) notes.push({ at, length: 0.16, pitch: glide(3300, 3100), level: 0.3, beat: 0.8, beatRate: 130, second: 0.5, hoarse: 0.25 });
+    return sing(at + 0.1, rate, notes, rng);
+  },
+  crow(rate, rng) {
+    const times = 2 + Math.floor(rng() * 3);
+    const out = new Float32Array(Math.ceil(rate * (times * 0.52 + 0.1)));
+    for (let i = 0; i < times; i++) {
+      const caw = throat(0.36 + rng() * 0.06, rate, glide(430, 520, 400), [[1150, 5, 1], [1750, 6, 0.8], [2900, 6, 0.4]], (x) => Math.min(1, x * 9) * Math.min(1, (1 - x) * 5), 0.35, rng, 0.65);
+      const from = Math.floor(i * 0.52 * rate);
+      for (let k = 0; k < caw.length; k++) out[from + k] += caw[k] * 0.9;
+    }
+    return out;
+  },
+  owl(rate, rng) {
+    const f = 760 + rng() * 60;
+    return sing(3.6, rate, [
+      { at: 0.1, length: 0.7, pitch: glide(f * 0.95, f, f * 0.93), level: 0.6, second: 0.06, rise: 0.08, fall: 0.25 },
+      { at: 1.9, length: 0.14, pitch: glide(f * 0.9, f * 0.92), level: 0.35, rise: 0.03, fall: 0.06 },
+      { at: 2.15, length: 1.25, pitch: glide(f * 0.94, f, f * 0.98, f * 0.86), level: 0.6, beat: 0.45, beatRate: 13, second: 0.06, rise: 0.06, fall: 0.5 },
+    ], rng);
+  },
+  // A wedge flying south.
+  cranes(rate, rng) {
+    const out = new Float32Array(Math.ceil(rate * 5));
+    for (let i = 0; i < 13; i++) {
+      const base = 560 + rng() * 260;
+      const cry = throat(0.32 + rng() * 0.25, rate, glide(base, base * 1.35, base * 1.2), [[1000, 6, 1], [1900, 7, 0.7]], (x) => Math.min(1, x * 8) * Math.min(1, (1 - x) * 3), 0.08, rng, 0.5);
+      const from = Math.floor(rng() * 4.4 * rate);
+      const level = 0.25 + rng() * 0.5;
+      for (let k = 0; k < cry.length && from + k < out.length; k++) out[from + k] += cry[k] * level;
+    }
+    return out;
+  },
+  cricket(rate, rng) {
+    const notes: Note[] = [];
+    const f = 4300 + rng() * 500;
+    let at = 0.02;
+    for (let i = 0; i < 7; i++) {
+      for (let k = 0; k < 3; k++) notes.push({ at: at + k * 0.034, length: 0.024, pitch: () => f, level: 0.4, rise: 0.006, fall: 0.01 });
+      at += 0.42 + rng() * 0.04;
+    }
+    return sing(at, rate, notes, rng);
+  },
+  // Dry buzzing from the grass on a hot day.
+  grasshopper(rate, rng) {
+    const out = new Float32Array(Math.ceil(rate * 2.4));
+    let smooth = 0;
+    const speed = 17 + rng() * 9;
+    for (let i = 0; i < out.length; i++) {
+      const t = i / rate;
+      const white = rng() * 2 - 1;
+      smooth += (white - smooth) * 0.45;
+      const tick = Math.max(0, Math.sin(TAU * speed * t)) ** 3;
+      out[i] = (white - smooth) * tick * 0.3 * swell(t, 2.4, 0.5, 0.25);
+    }
+    return out;
+  },
+  frog(rate, rng) {
+    const times = 2 + Math.floor(rng() * 4);
+    const out = new Float32Array(Math.ceil(rate * (times * 0.34 + 0.2)));
+    const base = 82 + rng() * 30;
+    for (let i = 0; i < times; i++) {
+      const croak = throat(0.24, rate, glide(base, base * 1.15, base), [[620, 5, 1], [1450, 7, 0.9]], (x) => Math.sin(Math.min(1, x * 1.1) * Math.PI) ** 0.6 || 0, 0.05, rng);
+      const from = Math.floor(i * 0.34 * rate);
+      for (let k = 0; k < croak.length; k++) out[from + k] += (croak[k] || 0) * 0.9;
+    }
+    return out;
+  },
+  rooster(rate, rng) {
+    const f = 1 + (rng() - 0.5) * 0.12;
+    return throat(2.0, rate, glide(420 * f, 640 * f, 520 * f, 760 * f, 980 * f, 930 * f, 900 * f, 620 * f, 460 * f), [[1100, 5, 1], [2100, 6, 0.9], [3300, 7, 0.4]],
+      (x) => (x < 0.1 ? 0.7 * Math.sin((x / 0.1) * Math.PI) : x < 0.22 ? 0.6 * Math.sin(((x - 0.1) / 0.12) * Math.PI) : Math.min(1, (x - 0.22) * 14) * Math.min(1, (1 - x) * 4)), 0.1, rng, 0.15);
+  },
+  dog(rate, rng) {
+    const times = 2 + Math.floor(rng() * 4);
+    const size = 0.85 + rng() * 0.4;
+    const out = new Float32Array(Math.ceil(rate * (times * 0.42 + 0.2)));
+    let at = 0.02;
+    for (let i = 0; i < times; i++) {
+      const bark = throat(0.17, rate, glide(260 * size, 430 * size, 210 * size), [[640 * size, 3, 1], [1250 * size, 4, 0.9], [2500, 5, 0.35]], (x) => Math.min(1, x * 16) * (1 - x) ** 1.4, 0.4, rng, 0.2);
+      const from = Math.floor(at * rate);
+      for (let k = 0; k < bark.length && from + k < out.length; k++) out[from + k] += bark[k];
+      at += 0.3 + rng() * 0.14;
+    }
+    return out;
+  },
+  cow(rate, rng) {
+    const f = 1 + (rng() - 0.5) * 0.2;
+    return throat(1.9, rate, glide(105 * f, 150 * f, 165 * f, 150 * f, 110 * f), [[310, 4, 1], [720, 5, 0.6], [1900, 6, 0.15]], (x) => Math.min(1, x * 5) * Math.min(1, (1 - x) * 4), 0.05, rng, 0.1);
+  },
+  sheep(rate, rng) {
+    const f = 1 + (rng() - 0.5) * 0.3;
+    const bleat = throat(0.85, rate, glide(330 * f, 360 * f, 310 * f), [[750, 5, 1], [1500, 6, 0.8], [2700, 6, 0.3]], (x) => Math.min(1, x * 12) * Math.min(1, (1 - x) * 5), 0.08, rng);
+    for (let i = 0; i < bleat.length; i++) bleat[i] *= 0.62 + 0.38 * Math.sin(TAU * 8.5 * (i / rate));
+    return bleat;
+  },
+  // The church beyond the hill.
+  bell(rate) {
+    const out = new Float32Array(Math.ceil(rate * 5));
+    const base = 262;
+    for (const [ratio, level, decay] of [[0.5, 0.35, 0.6], [1, 0.5, 0.9], [1.19, 0.3, 1.3], [1.5, 0.2, 1.7], [2, 0.32, 1.8], [2.74, 0.14, 3], [3.76, 0.08, 4.5]]) {
+      for (let i = 0; i < out.length; i++) {
+        const t = i / rate;
+        out[i] += level * Math.sin(TAU * base * ratio * t) * Math.exp(-t * decay) * Math.min(1, t / 0.004);
+      }
+    }
+    return out;
+  },
+  cowbell(rate, rng) {
+    const out = new Float32Array(Math.ceil(rate * 1.6));
+    const f = 720 + rng() * 300;
+    for (let n = 0, at = 0.02; n < 4; n++, at += 0.22 + rng() * 0.25) {
+      const from = Math.floor(at * rate);
+      const level = 0.3 + rng() * 0.4;
+      for (let k = 0; k < rate * 0.35 && from + k < out.length; k++) {
+        const t = k / rate;
+        out[from + k] += level * (Math.sin(TAU * f * t) + 0.6 * Math.sin(TAU * f * 1.52 * t) + 0.4 * Math.sin(TAU * f * 2.63 * t)) * Math.exp(-t * 16);
+      }
+    }
+    return out;
+  },
+};
+
+/** The same seed always gives the same call; different seeds give different birds of one kind. */
+export function natureVoice(name: NatureVoice, rate: number, seed: number): Float32Array {
+  const out = VOICES[name](rate, mulberry32(seed));
+  let peak = 1e-6;
+  for (const v of out) peak = Math.max(peak, Math.abs(v));
+  for (let i = 0; i < out.length; i++) out[i] /= peak;
+  return out;
+}

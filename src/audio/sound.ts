@@ -1,4 +1,11 @@
 import { clamp, lerp } from '../core/rng';
+import { Ambience, type Surroundings } from './ambience';
+import type { Clip } from '../modes/codriver';
+import type { VoiceName } from '../core/save';
+import { CoDriverVoice } from './coDriverVoice';
+import { EngineSound } from './engineSound';
+import type { EngineSeat } from './engineVoice';
+import { Recordings } from './recordings';
 
 export interface SoundFrame {
   rpm: number;
@@ -12,6 +19,8 @@ export interface SoundFrame {
   rain: number;
   wind: number;
   boost: number;
+  /** Turns of the gearbox output a second. */
+  shaft: number;
   /** Cheering spectators nearby, 0..1. */
   crowd: number;
 }
@@ -21,25 +30,40 @@ interface Voice {
   gain: GainNode;
 }
 
-/** All sound is synthesised. Nothing plays until the first click or key, as browsers require. */
+/** Engine, road, weather and the country around. Nothing plays until the first click or key, as browsers require. */
 export class Sound {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
+  private around!: GainNode;
+  private coDriver!: CoDriverVoice;
   private noise!: AudioBuffer;
-  private engine!: { low: OscillatorNode; mid: OscillatorNode; high: OscillatorNode; filter: BiquadFilterNode; gain: GainNode };
+  private engine!: EngineSound;
+  private nature!: Ambience;
+  private recordings!: Recordings;
   private road!: Voice;
   private stones!: Voice;
   private skid!: Voice;
   private air!: Voice;
   private rain!: Voice;
   private crowd!: Voice;
-  private whistle!: { osc: OscillatorNode; gain: GainNode };
+  private steam!: Voice;
+  private rumble!: Voice;
   private volume = 0.7;
-  private voice = { fire: 2, grit: 0.5, whistle: 0.2 };
+  private voice: VoiceName = 'commander';
+  private talks = true;
+  private car = 'spark';
+  private seat: EngineSeat = 'behind';
 
-  /** Character of the engine: ignition pulses per turn, roughness, turbo whistle. */
-  setEngine(voice: { fire: number; grit: number; whistle: number }) {
-    this.voice = voice;
+  /** Every car has an engine of its own, see ENGINE_TONES. */
+  setEngine(car: string) {
+    this.car = car;
+    if (this.ctx) this.engine.change(car);
+  }
+
+  /** Where the camera is: behind the car or on its bonnet. */
+  sit(seat: EngineSeat) {
+    this.seat = seat;
+    if (this.ctx) this.engine.sit(seat);
   }
 
   unlock() {
@@ -55,7 +79,45 @@ export class Sound {
 
   setVolume(v: number) {
     this.volume = v;
-    if (this.ctx) this.master.gain.setTargetAtTime(v * v, this.ctx.currentTime, 0.05);
+    this.level(0.05);
+  }
+
+  private level(time: number) {
+    if (!this.ctx) return;
+    this.master.gain.setTargetAtTime(this.volume ** 2, this.ctx.currentTime, time);
+    this.coDriver.out.gain.setTargetAtTime(this.volume ** 1.4 * 1.15, this.ctx.currentTime, time);
+  }
+
+  /** Who sits beside the driver. */
+  setCoDriver(name: VoiceName, on: boolean) {
+    this.voice = name;
+    this.talks = on;
+    if (this.ctx && on) this.coDriver.choose(name);
+  }
+
+  /** For the settings: a word from the chosen one. */
+  tryCoDriver() {
+    if (this.ctx) this.coDriver.sample(['L3', 'R5+']);
+  }
+
+  /** The co-driver speaks; everything else steps back meanwhile. */
+  call(clips: readonly Clip[]) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const seconds = this.coDriver.say(clips);
+    if (!seconds) return;
+    const { gain } = this.around;
+    const t = this.ctx.currentTime;
+    gain.cancelScheduledValues(t);
+    gain.setTargetAtTime(0.4, t, 0.05);
+    gain.setTargetAtTime(1, t + seconds, 0.22);
+  }
+
+  /** Breaks off in the middle of a word: a pause, the menu. */
+  hush() {
+    if (!this.ctx) return;
+    this.coDriver.stop();
+    this.around.gain.cancelScheduledValues(this.ctx.currentTime);
+    this.around.gain.setTargetAtTime(1, this.ctx.currentTime, 0.1);
   }
 
   private build() {
@@ -65,39 +127,24 @@ export class Sound {
     squash.ratio.value = 5;
     this.master = ctx.createGain();
     this.master.gain.value = this.volume ** 2;
-    this.master.connect(squash).connect(ctx.destination);
+    // The world goes through `around`, the co-driver past it: only the world becomes quieter when he speaks.
+    this.around = ctx.createGain();
+    this.master.connect(this.around).connect(squash).connect(ctx.destination);
+    this.coDriver = new CoDriverVoice(ctx, squash);
+    this.coDriver.out.gain.value = this.volume ** 1.4 * 1.15;
+    this.coDriver.onReady = (clips) => this.call(clips);
+    if (this.talks) this.coDriver.choose(this.voice);
 
-    this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-    const data = this.noise.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-
-    const rasp = ctx.createWaveShaper();
-    const curve = new Float32Array(257);
-    for (let i = 0; i < 257; i++) curve[i] = Math.tanh(((i - 128) / 128) * 2.6);
-    rasp.curve = curve;
-    const osc = (type: OscillatorType, level: number) => {
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.type = type;
-      g.gain.value = level;
-      o.connect(g).connect(rasp);
-      o.start();
-      return o;
-    };
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.Q.value = 1.4;
-    const gain = ctx.createGain();
-    gain.gain.value = 0;
-    this.engine = { low: osc('sawtooth', 0.5), mid: osc('square', 0.22), high: osc('sawtooth', 0.14), filter, gain };
-    rasp.connect(filter).connect(gain).connect(this.master);
-
-    const osc2 = ctx.createOscillator();
-    const thin = ctx.createGain();
-    thin.gain.value = 0;
-    osc2.connect(thin).connect(this.master);
-    osc2.start();
-    this.whistle = { osc: osc2, gain: thin };
+    // Two different channels make the road and the rain wide.
+    this.noise = ctx.createBuffer(2, ctx.sampleRate * 2, ctx.sampleRate);
+    for (const c of [0, 1]) {
+      const data = this.noise.getChannelData(c);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    }
+    this.engine = new EngineSound(ctx, this.car, this.seat);
+    this.engine.out.connect(this.master);
+    this.recordings = new Recordings(ctx);
+    this.nature = new Ambience(ctx, this.master, this.recordings);
 
     this.road = this.hiss('lowpass', 260, 0.7);
     this.stones = this.hiss('bandpass', 1900, 0.9);
@@ -105,6 +152,8 @@ export class Sound {
     this.air = this.hiss('lowpass', 500, 0.5);
     this.rain = this.hiss('highpass', 2600, 0.4);
     this.crowd = this.hiss('bandpass', 950, 1.6);
+    this.steam = this.hiss('bandpass', 600, 0.8);
+    this.rumble = this.hiss('lowpass', 170, 0.6);
   }
 
   private hiss(type: BiquadFilterType, frequency: number, q: number): Voice {
@@ -130,18 +179,12 @@ export class Sound {
     const t = this.ctx.currentTime;
     const set = (p: AudioParam, v: number, time = 0.04) => p.setTargetAtTime(v, t, time);
     if (!f) {
-      for (const v of [this.engine, this.whistle, this.road, this.stones, this.skid, this.air, this.rain, this.crowd]) set(v.gain.gain, 0, 0.12);
+      set(this.engine.out.gain, 0, 0.12);
+      for (const v of [this.road, this.stones, this.skid, this.air, this.rain, this.crowd]) set(v.gain.gain, 0, 0.12);
       return;
     }
-    // A four fires twice per turn of the crank, a five 2.5 times, a six three times.
-    const fire = (f.rpm / 60) * this.voice.fire;
-    set(this.whistle.osc.frequency, 1800 + f.boost * 4200, 0.08);
-    set(this.whistle.gain.gain, f.boost * f.boost * 0.014 * this.voice.whistle, 0.08);
-    set(this.engine.low.frequency, fire / 2, 0.02);
-    set(this.engine.mid.frequency, fire, 0.02);
-    set(this.engine.high.frequency, fire * (this.voice.fire === 2.5 ? 1.25 : 1.51), 0.02);
-    set(this.engine.filter.frequency, 220 + f.rpm * 0.12 + f.throttle * (900 + this.voice.grit * 1200));
-    set(this.engine.gain.gain, 0.09 + f.throttle * 0.13 + (f.rpm / 7000) * 0.05);
+    this.engine.set(f.rpm, f.throttle, f.boost, f.shaft);
+    set(this.engine.out.gain, 0.62);
 
     const v = clamp(f.speed / 45, 0, 1);
     const touch = f.grounded ? 1 : 0;
@@ -156,6 +199,11 @@ export class Sound {
     // Voices rise and fall together.
     set(this.crowd.gain.gain, f.crowd * (0.2 + 0.08 * Math.sin(t * 5.3) + 0.05 * Math.sin(t * 13.1)), 0.1);
     set(this.crowd.filter.frequency, 850 + 220 * Math.sin(t * 2.1), 0.1);
+  }
+
+  /** The country around, a few times a second; it goes on in the menu too. */
+  listen(dt: number, around: Surroundings) {
+    if (this.ctx?.state === 'running') this.nature.update(dt, around);
   }
 
   private burst(length: number, level: number, type: BiquadFilterType, from: number, to: number, delay = 0) {
@@ -214,8 +262,7 @@ export class Sound {
 
   /** Unburnt fuel banging in the exhaust. */
   pop() {
-    this.burst(0.09, 0.5, 'lowpass', 1800, 300);
-    this.tone('square', 150, 60, 0.07, 0.14);
+    if (this.ctx) this.engine.bang(0.45 + Math.random() * 0.4);
   }
 
   /** Water thrown up at a ford. */
@@ -233,8 +280,62 @@ export class Sound {
   }
 
   thunder(delay: number) {
+    const real = this.recordings?.get('thunder');
+    if (this.ctx && real) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = real;
+      src.playbackRate.value = 0.82 + Math.random() * 0.3;
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0.5 + Math.random() * 0.4;
+      src.connect(gain).connect(this.master);
+      src.start(this.ctx.currentTime + delay);
+      return;
+    }
     this.burst(2.6, 0.7, 'lowpass', 420, 50, delay);
     this.burst(0.5, 0.35, 'lowpass', 1500, 200, delay);
+  }
+
+  /** The car in front has seen us and makes room. */
+  horn() {
+    for (const at of [0, 0.22]) {
+      this.tone('square', 392, 388, 0.16, 0.05, at);
+      this.tone('square', 494, 490, 0.16, 0.05, at);
+    }
+  }
+
+  /** Steam whistle: three pipes at once, two calls. near = 0..1. */
+  whistle(near: number) {
+    for (const [at, long] of [[0, 0.7], [0.85, 1.5]]) {
+      for (const f of [587, 740, 880]) this.tone('triangle', f * 0.97, f, long, 0.16 * near, at);
+      this.burst(long, 0.07 * near, 'bandpass', 1900, 1500, at);
+    }
+  }
+
+  /** Steam strokes and the rumble of the wagons. Called every frame with the distance as 0..1. */
+  train(near: number, speed: number) {
+    if (!this.ctx || !this.steam) return;
+    const t = this.ctx.currentTime;
+    const level = near > 0 ? near ** 1.6 : 0;
+    const stroke = Math.max(0, Math.sin(t * speed * 1.15)) ** 3;
+    this.steam.gain.gain.setTargetAtTime(level * (0.04 + 0.34 * stroke), t, 0.015);
+    this.steam.filter.frequency.setTargetAtTime(520 + 260 * stroke, t, 0.02);
+    // Wheels over the joints: ta-dam, ta-dam.
+    const joint = Math.max(0, Math.sin(t * speed * 0.55)) ** 12 + 0.7 * Math.max(0, Math.sin(t * speed * 0.55 - 0.7)) ** 12;
+    this.rumble.gain.gain.setTargetAtTime(level * (0.3 + 0.5 * joint), t, 0.02);
+  }
+
+  /** A rocket bursts over the village. far = metres. */
+  bang(far: number) {
+    const k = clamp(70 / (far + 40), 0.08, 0.9);
+    const late = far / 340;
+    this.burst(0.5, 0.8 * k, 'lowpass', 500, 60, late);
+    for (let i = 0; i < 7; i++) this.burst(0.05, 0.16 * k * Math.random(), 'highpass', 3000, 2400, late + 0.35 + Math.random() * 0.9);
+  }
+
+  /** The shutter of the album. */
+  shutter() {
+    this.burst(0.04, 0.3, 'highpass', 2600, 1800);
+    this.burst(0.05, 0.26, 'bandpass', 1500, 900, 0.09);
   }
 
   click() {

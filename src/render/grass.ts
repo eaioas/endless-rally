@@ -3,7 +3,9 @@ import { approach, clamp, hashInts, lerp, mulberry32 } from '../core/rng';
 import type { Quality } from '../core/save';
 import type { SeasonMix } from '../world/climate';
 import { newSample } from '../world/terrain';
+import type { LandMix } from '../world/lands';
 import type { World } from '../world/world';
+import type { Touch } from '../world/year';
 import { air, weave } from './atmosphere';
 import type { Job, Task } from './builder';
 import { still } from './roadDetail';
@@ -117,6 +119,8 @@ export class Grass {
   private reach = 0;
   private dense = 0;
   private readonly g = newSample();
+  private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0 };
+  private readonly lands: LandMix = { forest: 1, steppe: 0, lakes: 0, taiga: 0, red: 0 };
   private readonly mix: SeasonMix = { summer: 0, autumn: 0, winter: 0, spring: 0 };
   private readonly tint = new Color();
   private readonly bloom = new Color();
@@ -186,7 +190,10 @@ export class Grass {
     const ox = ix * PATCH;
     const oz = iz * PATCH;
     const t = world.terrain;
-    const mix = world.climate.mix(world.routeAt(oz + PATCH / 2), this.mix);
+    const route = world.routeAt(oz + PATCH / 2);
+    const mix = world.climate.mix(route, this.mix);
+    const touch = world.climate.touch(route, this.touch);
+    const { red, steppe } = t.lands.mix(route, this.lands);
     let n = 0;
     let low = Infinity;
     let high = -Infinity;
@@ -198,13 +205,14 @@ export class Grass {
       t.sample(x, z, g);
       const gap = g.d - g.halfWidth;
       if (gap < 0.25 || g.water > g.y + 0.35) continue;
+      if (t.deeds && gap > 0.5 && t.deeds.trodden(x, z, g.s) > 0.25) continue;
       const plot = t.land.plotAt(g);
       const shore = g.water > g.y - 0.02;
       const wild = plot === 'wild' || plot === 'meadow' || plot === 'village' || plot === 'pasture' || plot === 'hay';
       // Bald spots give the ground some rhythm; crops grow evenly.
       const lush = t.noise(x / 14, z / 14 + 80) * 0.5 + 0.5;
-      if (wild && !shore && a > 0.42 + lush * 0.62 - (gap < 1.2 ? 0.3 : 0)) continue;
-      let scale = lerp(0.65, 1.35, b) * (0.7 + lush * 0.5);
+      if (wild && !shore && a > (0.42 + lush * 0.62 - (gap < 1.2 ? 0.3 : 0)) * (1 - 0.7 * red - 0.3 * touch.bare)) continue;
+      let scale = lerp(0.65, 1.35, b) * (0.7 + lush * 0.5) * (1 + 0.4 * steppe);
       let flower = 0;
       this.groundColor(x, z, tint);
 
@@ -222,7 +230,7 @@ export class Grass {
         bloom.copy(SUNFLOWER).lerp(WITHERED, mix.autumn);
       } else {
         const forest = t.noise(x / 230 + 90, z / 230);
-        const blooming = mix.spring + mix.summer * 0.7;
+        const blooming = (mix.spring + mix.summer * 0.7) * (1 + touch.bloom * 0.9) * (1 - touch.heat * 0.7) * (1 - red * 0.8);
         if (plot === 'pasture') scale *= 0.7;
         if (plot === 'wild' && forest > 0.15 && c < 0.13 && gap > 3) {
           // Ferns in the shade of the forest.

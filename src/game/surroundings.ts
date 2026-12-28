@@ -1,0 +1,43 @@
+import type { Surroundings } from '../audio/ambience';
+import { clamp } from '../core/rng';
+import { STRETCH } from '../world/props';
+import type { World } from '../world/world';
+import type { Air } from './air';
+
+const around: Surroundings = { season: { summer: 0, autumn: 0, winter: 0, spring: 0 }, dark: 0, early: 0, rain: 0, wind: 0, forest: 0, field: 0, water: 0, stream: 0, village: 0, pasture: 0, speed: 0 };
+
+/** What can be heard from where the car is: the wood, the fields, the nearest water and houses. */
+export function surroundings(world: World, air: Air, x: number, z: number, s: number, speed: number): Surroundings {
+  const { terrain, climate } = world;
+  const { land } = terrain;
+  climate.mix(s, around.season);
+  const winter = around.season.winter;
+  around.dark = air.mood.dark;
+  around.early = Math.exp(-(((air.hour - 6.8) / 2.1) ** 2));
+  around.rain = air.weather.fall * (1 - winter);
+  around.wind = air.weather.wind;
+  around.forest = clamp(0.3 + 0.9 * terrain.noise(x / 230 + 90, z / 230), 0, 1);
+  around.speed = speed;
+  let [field, village, pasture] = [0, 0, 0];
+  // Slowly fades in: houses and herds are heard before one reaches them.
+  const here = Math.floor(s / 2 / STRETCH);
+  for (let k = here - 1; k <= here + 1; k++) {
+    const near = k === here ? 1 : clamp(1 - Math.abs(s / 2 - (k + 0.5) * STRETCH) / STRETCH + 0.5, 0, 1);
+    for (const side of [1, -1]) {
+      const plot = land.plot(k, side);
+      if (plot === 'village') village = Math.max(village, near);
+      else if (plot === 'pasture') pasture = Math.max(pasture, near);
+      else if (plot !== 'wild') field = Math.max(field, near);
+    }
+  }
+  around.field = field;
+  around.village = village;
+  around.pasture = pasture;
+  let water = 0;
+  for (const l of land.lakesNear(s, 260)) water = Math.max(water, clamp(1.3 - Math.max(0, Math.hypot(l.x - x, l.z - z) - l.radius) / 90, 0, 1));
+  let stream = 0;
+  for (const f of land.fordsNear(s, 200)) stream = Math.max(stream, clamp(1.15 - Math.abs(f.s - s) / 70, 0, 1));
+  around.stream = stream;
+  around.water = Math.max(water, stream);
+  return around;
+}

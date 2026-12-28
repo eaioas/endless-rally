@@ -35,6 +35,9 @@ export abstract class Troupe {
   protected flush(mesh: InstancedMesh, count: number) {
     mesh.position.copy(this.base);
     mesh.count = count;
+    // An empty list would still cost a draw call.
+    mesh.visible = count > 0;
+    if (count === 0) return;
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }

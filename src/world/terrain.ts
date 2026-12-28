@@ -1,6 +1,8 @@
 import { createNoise2D } from 'simplex-noise';
 import { hashInts, lerp, mulberry32, smoothstep } from '../core/rng';
+import { DeedPlan } from './deeds';
 import { Land } from './land';
+import { Lands } from './lands';
 import { RELIEFS, RoadRelief, type ReliefName } from './relief';
 import { ROAD_STEP, Road, type RoadHit } from './road';
 
@@ -23,20 +25,29 @@ export const newSample = (): GroundSample => ({ y: 0, d: 0, u: 0, s: 0, halfWidt
 export class Terrain {
   readonly road: Road;
   readonly land: Land;
+  readonly lands: Lands;
+  readonly deeds: DeedPlan | null;
   readonly relief: RoadRelief;
   private readonly wet = { level: -Infinity };
   readonly noise: (x: number, y: number) => number;
   readonly noise2: (x: number, y: number) => number;
   private readonly tmp: GroundSample = newSample();
+  private readonly tmp2: GroundSample = newSample();
 
   constructor(
     readonly seed: number,
     relief: ReliefName = 'country',
+    /** Free driving: the road leads through different countries. */
+    varied = false,
+    /** Slides, radars and jumps along the road; the jumps change its shape. */
+    eventful = false,
   ) {
+    this.lands = new Lands(seed, varied);
     this.noise = createNoise2D(mulberry32(hashInts(seed, 7)));
     this.noise2 = createNoise2D(mulberry32(hashInts(seed, 8)));
     this.road = new Road(seed, (x, z) => this.hills(x, z));
-    this.land = new Land(seed, this.road);
+    this.land = new Land(seed, this.road, this.lands);
+    this.deeds = eventful ? new DeedPlan(seed, this.road, this.land, this.lands, (x, z) => this.natural(x, z)) : null;
     this.relief = new RoadRelief(seed, this.noise, this.noise2, RELIEFS[relief]);
   }
 
@@ -52,6 +63,12 @@ export class Terrain {
     return this.hills(x, z) + 0.5 * this.noise2(x / 17, z / 17);
   }
 
+  /** Distance along the road judged by Z alone, to ask in which country a place lies. */
+  routeAt(z: number): number {
+    this.road.ensureZ(z);
+    return this.road.indexAtZ(z) * ROAD_STEP;
+  }
+
   height(x: number, z: number): number {
     return this.sample(x, z, this.tmp).y;
   }
@@ -61,7 +78,15 @@ export class Terrain {
     const s = out.d < ROAD_REACH ? out.s : this.road.indexAtZ(z) * ROAD_STEP;
     out.y = this.land.shape(x, z, out.y, s, out.d, out.halfWidth, this.wet);
     out.water = this.wet.level;
+    if (this.deeds && out.d > out.halfWidth + 3) out.y = this.deeds.shape(x, z, out.y, s, out.d, out.halfWidth);
     return out;
+  }
+
+  /** Height of the land without railways and other works. */
+  private natural(x: number, z: number): number {
+    const out = this.dry(x, z, this.tmp2);
+    const s = out.d < ROAD_REACH ? out.s : this.road.indexAtZ(z) * ROAD_STEP;
+    return this.land.shape(x, z, out.y, s, out.d, out.halfWidth, { level: 0 });
   }
 
   /** Ground before lakes and streams are dug into it. */
@@ -114,7 +139,7 @@ export class Terrain {
       const k = lerp(road.curvature[i], road.curvature[i + 1], t);
       // Corners lean towards the inside, straights follow the hillside.
       const lean = this.relief.lean(k, lerp(road.hillside[i], road.hillside[i + 1], t));
-      const surface = lerp(road.y[i], road.y[i + 1], t) + lean * out.u * smoothstep(16, hw + 1, out.d) + (out.d < hw + 0.1 ? this.relief.at(out.s, out.u, hw) * this.land.dry(out.s) : 0);
+      const surface = lerp(road.y[i], road.y[i + 1], t) + lean * out.u * smoothstep(16, hw + 1, out.d) + (out.d < hw + 0.1 ? this.relief.at(out.s, out.u, hw) * this.land.dry(out.s) + (this.deeds ? this.deeds.surface(out.s, out.u, hw) : 0) : 0);
       y = lerp(surface, y, smoothstep(9, 16, out.d));
     }
     // A shallow ditch marks the edge of the road.

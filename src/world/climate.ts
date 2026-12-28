@@ -1,4 +1,5 @@
 import { clamp, hashInts, mulberry32, smoothstep } from '../core/rng';
+import { PERIODS, Year, type Touch } from './year';
 
 export type Season = 'summer' | 'autumn' | 'winter' | 'spring';
 export type WeatherKind = 'clear' | 'cloudy' | 'rain' | 'storm' | 'fog' | 'snow' | 'blizzard';
@@ -30,9 +31,11 @@ export interface Weather {
   cloud: number;
   wind: number;
   storm: number;
+  /** A dust storm; belongs to the events and not to the forecast. */
+  dust: number;
 }
 
-const WEATHER: Record<WeatherKind, Weather> = {
+const WEATHER: Record<WeatherKind, Omit<Weather, 'dust'>> = {
   clear: { fall: 0, fog: 0, cloud: 0.15, wind: 0.1, storm: 0 },
   cloudy: { fall: 0, fog: 0.12, cloud: 0.85, wind: 0.3, storm: 0 },
   rain: { fall: 0.6, fog: 0.3, cloud: 0.9, wind: 0.35, storm: 0 },
@@ -53,6 +56,10 @@ export interface ClimateOptions {
   /** 'cycle' changes with distance; otherwise one season all the way. */
   season: Season | 'cycle';
   weather: WeatherKind | 'auto';
+  /** Free driving: periods inside the seasons, seasons of changing length. Timed stages stay as they are. */
+  lively?: boolean;
+  /** Things to do along the road; only together with `lively`. */
+  deeds?: boolean;
 }
 
 /**
@@ -61,13 +68,57 @@ export interface ClimateOptions {
  */
 export class Climate {
   private readonly kinds = new Map<number, WeatherKind>();
+  private readonly year: Year | null;
 
   constructor(
     private readonly seed: number,
     readonly options: ClimateOptions = { season: 'cycle', weather: 'auto' },
-  ) {}
+  ) {
+    this.year = options.lively ? new Year(seed, options.season === 'cycle' ? null : options.season) : null;
+  }
+
+  touch(s: number, out: Touch): Touch {
+    if (this.year) return this.year.touch(Math.max(0, s), out);
+    out.bloom = out.heat = out.bare = out.thaw = 0;
+    return out;
+  }
+
+  /** Name of the time of year for the display. */
+  labelAt(s: number): string {
+    return this.year ? PERIODS[this.year.at(Math.max(0, s))].label : SEASON_LABELS[this.seasonAt(s)];
+  }
+
+  /** Strength of the northern lights if the night is clear and cold: not every night has them. */
+  aurora(s: number): number {
+    if (!this.year) return 0;
+    const p = Math.max(0, s) / 2600;
+    const i = Math.floor(p);
+    const lit = (k: number) => (mulberry32(hashInts(this.seed, 431, k))() < 0.55 ? 1 : 0);
+    return lit(i) + (lit(i + 1) - lit(i)) * smoothstep(0.75, 1, p - i);
+  }
+
+  /** Nights when stars fall, for whole pieces of the road. */
+  meteors(s: number): number {
+    if (!this.year) return 0;
+    const p = Math.max(0, s) / 3100;
+    const i = Math.floor(p);
+    const lit = (k: number) => (mulberry32(hashInts(this.seed, 433, k))() < 0.5 ? 1 : 0);
+    return lit(i) + (lit(i + 1) - lit(i)) * smoothstep(0.8, 1, p - i);
+  }
+
+  /** Just after a shower: it still rained a little way back, here it does not. */
+  rainbow(s: number): number {
+    if (!this.year || this.winter(s) > 0.3) return 0;
+    this.weather(s, earlier);
+    const here = (1 - smoothstep(0.08, 0.4, earlier.fall)) * (1 - 0.75 * smoothstep(0.5, 0.95, earlier.cloud));
+    if (here <= 0) return 0;
+    let wet = 0;
+    for (const back of [330, 640, 950]) wet = Math.max(wet, s > back ? this.weather(s - back, earlier).fall : 0);
+    return here * smoothstep(0.3, 0.55, wet);
+  }
 
   mix(s: number, out: SeasonMix): SeasonMix {
+    if (this.year) return this.year.mix(Math.max(0, s), out);
     out.summer = out.autumn = out.winter = out.spring = 0;
     if (this.options.season !== 'cycle') {
       out[this.options.season] = 1;
@@ -82,6 +133,7 @@ export class Climate {
   }
 
   seasonAt(s: number): Season {
+    if (this.year) return PERIODS[this.year.at(Math.max(0, s))].season;
     if (this.options.season !== 'cycle') return this.options.season;
     const p = Math.max(0, s) / SEASON_LENGTH;
     // The name changes halfway through the transition.
@@ -89,6 +141,7 @@ export class Climate {
   }
 
   winter(s: number): number {
+    if (this.year) return this.year.mix(Math.max(0, s), season).winter;
     if (this.options.season !== 'cycle') return this.options.season === 'winter' ? 1 : 0;
     const p = Math.max(0, s) / SEASON_LENGTH;
     const i = Math.floor(p);
@@ -112,6 +165,7 @@ export class Climate {
     out.cloud = a.cloud + (b.cloud - a.cloud) * t;
     out.wind = a.wind + (b.wind - a.wind) * t;
     out.storm = a.storm + (b.storm - a.storm) * t;
+    out.dust = 0;
     return out;
   }
 
@@ -150,20 +204,25 @@ export interface RoadState {
 type Noise = (x: number, y: number) => number;
 
 const season: SeasonMix = { summer: 0, autumn: 0, winter: 0, spring: 0 };
-const weather: Weather = { fall: 0, fog: 0, cloud: 0, wind: 0, storm: 0 };
+const weather: Weather = { fall: 0, fog: 0, cloud: 0, wind: 0, storm: 0, dust: 0 };
+const earlier: Weather = { ...weather };
+const touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0 };
 
 export function roadState(climate: Climate, noise: Noise, noise2: Noise, s: number, out: RoadState): RoadState {
   climate.mix(s, season);
   climate.weather(s, weather);
+  climate.touch(s, touch);
   const thaw = 1 - season.winter;
   out.dirt = smoothstep(-0.15, 0.25, noise2(s / 420, 5.5));
   out.wet = clamp(weather.fall * 1.1 + season.spring * 0.35 + season.autumn * 0.12, 0, 1) * thaw;
+  // Meltwater stands on the road; in the heat it is dry whatever else happens.
+  out.wet = clamp(out.wet + touch.thaw * 0.6, 0, 1) * (1 - 0.8 * touch.heat);
   const soft = clamp(season.spring + season.autumn * 0.55 + weather.fall * 0.45, 0, 1) * (0.35 + 0.65 * out.dirt);
   out.mud = smoothstep(0.1, 0.45, noise(s / 130, 61) + out.wet * 0.75 - 0.4) * soft * thaw;
   // Snow arrives as patches that grow together.
   out.snow = clamp((season.winter * 1.35 - (0.5 + 0.5 * noise(s / 42, 17))) / 0.35, 0, 1);
   out.ice = out.snow * smoothstep(0.38, 0.58, noise2(s / 78, 50)) * 0.9;
-  out.leaves = season.autumn;
+  out.leaves = season.autumn * (1 - touch.bare * 0.75);
   return out;
 }
 

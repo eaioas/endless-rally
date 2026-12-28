@@ -8,6 +8,7 @@ import {
   LineBasicMaterial,
   LineSegments,
   Matrix4,
+  MeshBasicMaterial,
   MeshLambertMaterial,
   Quaternion,
   Vector3,
@@ -16,6 +17,7 @@ import { approach, clamp, lerp } from '../core/rng';
 import type { SeasonMix } from '../world/climate';
 import { POLE_STEP, STRETCH, polesAt, type Prop, type PropKind } from '../world/props';
 import type { World } from '../world/world';
+import type { Touch } from '../world/year';
 import { RISE_BODY, RISE_HEAD, air, weave } from './atmosphere';
 import type { Task } from './builder';
 import { hex } from './color';
@@ -28,8 +30,23 @@ const FOLIAGE: Partial<Record<PropKind, { summer: Color; autumn: Color[] }>> = {
   poplar: { summer: hex(0x6d9a45), autumn: [hex(0xf0cc48), hex(0xdcb23c)] },
   willow: { summer: hex(0x9db765), autumn: [hex(0xd9c25a), hex(0xc7b04c)] },
   rowan: { summer: hex(0x6b9640), autumn: [hex(0xe0672c), hex(0xd4452a)] },
+  apple: { summer: hex(0x6f9c3c), autumn: [hex(0xd9b23c), hex(0xc99a34)] },
   maple: { summer: hex(0x74a03a), autumn: [hex(0xe0482a), hex(0xf08a2c)] },
 };
+/** Colours of village things; every house picks its own by its tint. */
+const PAINTS: Partial<Record<Role, Color[]>> = {
+  wall: [hex(0xf0e6cf), hex(0xdcb562), hex(0x7fa6bd), hex(0x93b07e), hex(0xcf9474), hex(0xe9e6de)],
+  log: [hex(0x8f6340), hex(0xa1764c), hex(0x74502f), hex(0x9a8468)],
+  roof: [hex(0xa8452f), hex(0x5c7d5b), hex(0x5f676e), hex(0x7d4b36), hex(0x3c677c)],
+  trim: [hex(0x3f7fa6), hex(0x4d8f5f), hex(0xf1ede2), hex(0xc9573f), hex(0xd9a93c)],
+};
+const PUMPKIN = hex(0xe8812a);
+const PETALS = [hex(0xffc4d6), hex(0xfff2f4), hex(0xff9fbe)];
+const DROUGHT = hex(0x9a9a45);
+const SAGE = hex(0x7f8a5a);
+const RED_STONE = hex(0xa9553a);
+const DRAB = hex(0x7d6a50);
+const ONLY_RED = { forest: 0, steppe: 0, lakes: 0, taiga: 0, red: 1 };
 const BERRY = hex(0xd6301f);
 const BLOSSOM = hex(0xf7ecee);
 const FADED = hex(0xb09a78);
@@ -45,9 +62,13 @@ const WHITE = hex(0xf3f7f9);
 const PROP_DISTANCE = 600;
 /** How far each kind of thing is drawn; anything not listed is small and disappears early. */
 const REACH: Partial<Record<PropKind, number>> = {
-  spruce: PROP_DISTANCE, pine: PROP_DISTANCE, birch: PROP_DISTANCE, oak: PROP_DISTANCE, dead: 420,
+  spruce: PROP_DISTANCE, pine: PROP_DISTANCE, birch: PROP_DISTANCE, oak: PROP_DISTANCE, dead: 420, mesa: 610,
   larch: PROP_DISTANCE, poplar: PROP_DISTANCE, willow: PROP_DISTANCE, rowan: PROP_DISTANCE, maple: PROP_DISTANCE,
-  house: 610, barn: 610, mill: 610, pole: 480, haystack: 420, tent: 420, banner: 320,
+  house: 610, barn: 610, mill: 610, izba: 610, cottage: 610, church: 610, shop: 610, farmhouse: 610, stilt: 610, chalet: 610, barrack: 610, saloon: 610, dacha: 520,
+  silo: 610, windpump: 520, tower: 610, headframe: 610, lighthouse: 610, sawmill: 520, pylon: 420, xmasTree: 420, bale: 320, greenhouse: 300, logstack: 320, stall: 300,
+  archStart: 610, archEnd: 610, radar: 420, flag: 420, mark10: 320, mark20: 320, mark30: 320, mark40: 320, mark50: 320, mark60: 320, mail: 420,
+  oldBus: 520, stones: 520, beacon: 610, biplane: 520, treeHouse: 610, piano: 320, giant: 520, door: 420, oldTrain: 520, chair: 610, findSign: 360, slab: 260, warn: 360, fallen: 520, busStop: 420, tunnel: 610, festoon: 520,
+  samovar: 520, goose: 520, rocket: 610, busHouse: 420, ship: 610, saucer: 520, dolls: 520, boot: 520, bigPumpkin: 520, dino: 520, toadstool: 520, bigCat: 520, shed: 420, apple: 360, lamp: 320, tractor: 320, pole: 480, haystack: 420, tent: 420, banner: 320,
 };
 const SMALL = 230;
 /** Metres the car may travel before the lists are renewed, and how much further they reach because of it. */
@@ -94,6 +115,8 @@ export class PropField {
   private readonly shown = { props: 0, detail: 0 };
   private readonly parts: FieldPart[] = [];
   private readonly kinds = new Map<PropKind, FieldPart[]>();
+  /** How many of each kind are around: most kinds are absent most of the time. */
+  private readonly census = new Map<PropKind, number>();
   private readonly places = new Map<string, Place>();
   /** Parts still to be filled in this round, and whether another round is needed after it. */
   private left = 0;
@@ -104,11 +127,14 @@ export class PropField {
   private readonly windows = weave(new MeshLambertMaterial({ vertexColors: true, color: 0x2d4450, emissive: 0xffc56b, emissiveIntensity: 0 }), { bright: true, key: 'window', vertexHead: RISE_HEAD, vertexBody: RISE_BODY });
   private readonly falling: Prop[] = [];
   /** Where the last round began. */
+  /** Holiday lights shine by themselves. */
+  private readonly lights = weave(new MeshBasicMaterial({ vertexColors: true }), { bright: true, key: 'prop', vertexHead: RISE_HEAD, vertexBody: RISE_BODY });
   private readonly from = new Vector3(Infinity, 0, 0);
   private readonly look = new Vector3(0, 0, 1);
   private readonly lookFrom = new Vector3();
   private readonly sunSide = new Vector3();
   private readonly sunUp = new Vector3();
+  private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0 };
   private readonly mix: SeasonMix = { summer: 1, autumn: 0, winter: 0, spring: 0 };
   private readonly color = new Color();
   private readonly m = new Matrix4();
@@ -124,10 +150,10 @@ export class PropField {
     const foliage = weave(new MeshLambertMaterial({ vertexColors: true }), { ...rise, key: 'prop', sway: 'tree', leaf: true });
     for (const part of propParts()) {
       const green = part.role === 'leaf' || part.role === 'needle' || part.role === 'bush' || part.role === 'berry' || part.role === 'bloom';
-      const material = part.role === 'window' ? this.windows : green || part.role === 'hay' ? foliage : hard;
+      const material = part.role === 'window' ? this.windows : part.role === 'garland' ? this.lights : green || part.role === 'hay' ? foliage : hard;
       const mesh = this.makeInstances(part.geometry, material, green ? 512 : 128);
       // Far trees are outside the shadow area anyway.
-      mesh.castShadow = part.lod !== 'far' && part.role !== 'window' && part.kind !== 'mushroom';
+      mesh.castShadow = part.lod !== 'far' && part.role !== 'window' && part.role !== 'garland' && part.kind !== 'garden' && part.kind !== 'mushroom';
       mesh.receiveShadow = part.lod !== 'far';
       const reach = REACH[part.kind] ?? SMALL;
       const lod = part.lod === 'near' ? 1 : part.lod === 'far' ? 2 : 0;
@@ -158,7 +184,7 @@ export class PropField {
     return Math.max(this.shown.props, this.reach.props);
   }
 
-  /** 0 = day, 1 = night: lights up the windows. */
+  /** 0 = day, 1 = night: lights up the windows, the street lamps and the holiday lights. */
   setNight(dark: number) {
     this.windows.emissiveIntensity = clamp(dark * 1.6 - 0.4, 0, 1.2);
   }
@@ -181,7 +207,11 @@ export class PropField {
   }
 
   drop(key: string) {
-    if (this.places.delete(key)) this.stale = true;
+    const place = this.places.get(key);
+    if (!place) return;
+    for (const [kind, batch] of place.batches) this.census.set(kind, this.census.get(kind)! - batch.props.length);
+    this.places.delete(key);
+    this.stale = true;
   }
 
   /** Learns what stands in one place. Everything slow is done here, once. */
@@ -196,7 +226,9 @@ export class PropField {
     }
     let n = 0;
     for (const [kind, list] of sorted) {
-      const family = this.kinds.get(kind)!;
+      // Some things are only there to be run into.
+      const family = this.kinds.get(kind);
+      if (!family) continue;
       const batch: Batch = { props: list, body: new Float32Array(list.length * 6), looks: family.map(() => new Float32Array(list.length * 4)) };
       for (let i = 0; i < list.length; i++) {
         const p = list[i];
@@ -208,6 +240,7 @@ export class PropField {
         if (++n % 24 === 0) yield;
       }
       batches.set(kind, batch);
+      this.census.set(kind, (this.census.get(kind) ?? 0) + list.length);
     }
     this.places.set(key, { x, z, radius, batches });
     this.stale = true;
@@ -242,7 +275,7 @@ export class PropField {
     this.knockOver(x, z, dt);
   }
 
-  private makeInstances(geometry: BufferGeometry, material: MeshLambertMaterial, capacity: number): InstancedMesh {
+  private makeInstances(geometry: BufferGeometry, material: MeshLambertMaterial | MeshBasicMaterial, capacity: number): InstancedMesh {
     const mesh = new InstancedMesh(geometry, material, capacity);
     mesh.count = 0;
     mesh.visible = false;
@@ -254,6 +287,12 @@ export class PropField {
 
   /** Lists everything of one part that can be seen from here. */
   private fill(part: FieldPart, x: number, z: number) {
+    if (!this.census.get(part.kind)) {
+      part.mesh.count = part.shady = 0;
+      part.mesh.visible = false;
+      part.slots.clear();
+      return;
+    }
     const { detail, props } = this.shown;
     const max = (part.lod === 'near' ? detail * 1.05 + 4 : Math.min(part.reach, props)) + SPARE;
     const min = part.lod === 'far' ? Math.max(0, detail * 0.95 - 4 - SPARE) : 0;
@@ -410,20 +449,25 @@ export class PropField {
   private dress(role: Role, far: boolean, p: Prop, out: Color): number {
     const shade = lerp(0.86, 1.12, p.tint);
     if (role === 'plain' || role === 'window') {
-      out.setScalar(role === 'window' ? (p.tint > 0.25 ? 1 : 0.12) : shade);
+      out.setScalar(role === 'window' ? (p.tint > 0.25 || p.kind === 'lamp' ? 1 : 0.12) : shade);
       return 1;
     }
-    const mix = this.world.climate.mix(this.world.routeAt(p.z), this.mix);
+    // A different throw for every role, so a red roof does not always sit on a yellow wall.
+    const pick = (role.charCodeAt(0) * 0.137 + role.charCodeAt(1) * 0.071 + p.tint * 17.3) % 1;
+    const route = this.world.routeAt(p.z);
+    const mix = this.world.climate.mix(route, this.mix);
+    const touch = this.world.climate.touch(route, this.touch);
+    const red = this.world.terrain.lands.value(route, ONLY_RED);
     // Each tree turns at its own moment, so the change creeps through the forest.
     const snow = clamp((mix.winter * 1.35 - p.tint) / 0.35, 0, 1);
     const autumn = clamp(((mix.autumn + mix.winter) * 1.35 - p.tint) / 0.35, 0, 1);
     const spring = clamp((mix.spring * 1.35 - p.tint) / 0.35, 0, 1);
     switch (role) {
       case 'needle':
-        out.copy(p.kind === 'pine' ? PINE : p.kind === 'juniper' ? JUNIPER : NEEDLE[0]).lerp(NEEDLE[1], p.tint).lerp(WHITE, snow * 0.66);
+        out.copy(p.kind === 'pine' ? PINE : p.kind === 'juniper' ? JUNIPER : NEEDLE[0]).lerp(NEEDLE[1], p.tint).lerp(SAGE, red * 0.5).lerp(WHITE, snow * 0.66);
         return 1;
       case 'stone':
-        out.copy(STONE).multiplyScalar(shade).lerp(WHITE, snow * 0.7);
+        out.copy(STONE).lerp(RED_STONE, red * 0.9).multiplyScalar(shade).lerp(WHITE, snow * (p.kind === 'mesa' ? 0.45 : 0.7));
         return 1;
       case 'hay':
         out.copy(HAY).multiplyScalar(shade).lerp(WHITE, snow * 0.7);
@@ -432,12 +476,35 @@ export class PropField {
         out.setScalar(shade);
         return Math.max(0.001, mix.autumn + mix.summer * 0.7);
       case 'bush':
-        out.copy(BUSH.summer).lerp(BUSH.spring, spring).lerp(BUSH.autumn, autumn).multiplyScalar(shade).lerp(WHITE, snow * 0.75);
+        out.copy(BUSH.summer).lerp(BUSH.spring, spring).lerp(BUSH.autumn, autumn).lerp(DROUGHT, touch.heat * 0.5).lerp(DRAB, touch.bare * 0.6).lerp(SAGE, red * 0.6).multiplyScalar(shade).lerp(WHITE, snow * 0.75);
         return 1;
       case 'berry':
         // Blossom in spring, berries from summer until the birds finish them in winter.
         out.copy(BERRY).multiplyScalar(shade).lerp(BLOSSOM, spring);
         return Math.max(0.001, 1 - 0.9 * snow);
+      case 'wall':
+      case 'log':
+      case 'trim':
+        out.copy(PAINTS[role]![Math.floor(pick * PAINTS[role]!.length)]).multiplyScalar(lerp(0.94, 1.06, p.tint)).lerp(WHITE, snow * 0.12);
+        return 1;
+      case 'roof':
+        out.copy(PAINTS.roof![Math.floor(pick * PAINTS.roof!.length)]).multiplyScalar(shade).lerp(WHITE, snow * 0.55);
+        return 1;
+      case 'snow':
+        out.copy(WHITE);
+        return Math.max(0.001, snow);
+      case 'garland':
+        out.setScalar(1);
+        return mix.winter > 0.5 || p.kind === 'festoon' ? 1 : 0.001;
+      case 'cloth':
+        out.setScalar(1);
+        return snow > 0.3 ? 0.001 : 1;
+      case 'crop':
+        out.copy(BUSH.spring).lerp(LEAF.oak, clamp(mix.summer * 0.8, 0, 1)).lerp(LEAF.autumn[0], autumn * 0.5).multiplyScalar(shade);
+        return Math.max(0.001, clamp(mix.summer + mix.autumn * 0.85 + mix.spring * 0.55, 0, 1) * (1 - snow));
+      case 'pumpkin':
+        out.copy(PUMPKIN).multiplyScalar(shade);
+        return Math.max(0.001, mix.autumn);
       case 'bloom':
         out.setScalar(shade).lerp(FADED, autumn);
         return Math.max(0.001, (1 - snow) * (1 - 0.45 * spring));
@@ -447,7 +514,11 @@ export class PropField {
         const turn = Math.floor(p.tint * 7.99) % 2;
         const color = own ? own.autumn[turn] : LEAF.autumn[(oak ? 1 : 0) + turn];
         out.copy(own ? own.summer : oak ? LEAF.oak : LEAF.summer).lerp(LEAF.spring, spring).lerp(color, autumn).multiplyScalar(shade);
-        const bare = clamp((mix.winter * 1.8 - p.tint) / 0.5, 0, 1);
+        if (p.kind === 'apple') out.lerp(BLOSSOM, spring * 0.8).multiplyScalar(1 + spring * 0.25);
+        // Whole trees in flower stand among green ones.
+        if (touch.bloom > 0 && p.tint < 0.62 && p.kind !== 'larch' && p.kind !== 'willow') out.lerp(PETALS[Math.floor(p.tint * 30) % 3], touch.bloom * 0.85);
+        out.lerp(DROUGHT, touch.heat * 0.5).lerp(SAGE, red * 0.55);
+        const bare = clamp((Math.max(mix.winter, touch.bare) * 1.8 - p.tint) / 0.5, 0, 1);
         // From afar a bare crown is a grey-brown haze of twigs, not empty air.
         if (far) out.lerp(TWIGS, bare);
         return Math.max(0.001, 1 - bare * (far ? 0.2 : 1));
@@ -478,7 +549,7 @@ export class PropField {
     for (let i = this.falling.length - 1; i >= 0; i--) {
       const p = this.falling[i];
       p.fall = Math.min(1, (p.fall ?? 0) + dt * (1.5 + 6 * (p.fall ?? 0)));
-      for (const part of this.kinds.get(p.kind)!) {
+      for (const part of this.kinds.get(p.kind) ?? []) {
         const slot = part.slots.get(p);
         if (slot === undefined) continue;
         part.mesh.setMatrixAt(slot, this.propMatrix(p, part.base));
@@ -497,6 +568,7 @@ export class PropField {
     for (const w of this.wires.values()) w.geometry.dispose();
     this.wireLook.dispose();
     this.windows.dispose();
+    this.lights.dispose();
     this.root.removeFromParent();
   }
 }

@@ -1,6 +1,7 @@
 import { hashString } from '../core/rng';
-import { freshLayout, loadRecord, type Settings, type Stats, type TimeOption } from '../core/save';
+import { freshLayout, loadAlbum, loadPhoto, loadRecord, type Settings, type Stats, type TimeOption } from '../core/save';
 import { MAX_SIZE, MIN_SIZE, type ControlId, type TouchControls, type TouchScheme } from '../core/touch';
+import { ALBUM, GROUPS, type AlbumGroup } from '../modes/album';
 import { MEDAL_LABELS, STAGES, STAGE_START, formatTime, medalTimes, routeMap, type Medal, type StageDef } from '../modes/stage';
 import { CARS, carById } from '../physics/cars';
 import { LIVERIES } from '../render/carPaint';
@@ -22,6 +23,8 @@ export interface MenuActions {
   arrange(on: boolean): void;
   /** Asks the phone for its tilt; false when it is refused or missing. */
   tilt(): Promise<boolean>;
+  /** Lets the co-driver say something. */
+  tryVoice(): void;
 }
 
 export interface Result {
@@ -33,7 +36,7 @@ export interface Result {
   best: number | null;
 }
 
-type Screen = 'home' | 'garage' | 'free' | 'stages' | 'settings' | 'controls' | 'arrange' | 'pause' | 'result';
+type Screen = 'home' | 'garage' | 'free' | 'stages' | 'settings' | 'controls' | 'arrange' | 'album' | 'pause' | 'result';
 
 const SEASON_OPTIONS: [Settings['season'], string][] = [
   ['cycle', 'Меняются в пути'],
@@ -92,6 +95,16 @@ const DRIFT_ABOUT: Record<Settings['drift'], string> = {
   obedient: 'Ручник срывает, руль задаёт угол, газ держит занос. Отпустили газ: машина выпрямится.',
   wide: 'Большие углы. В занос уходит и без ручника: просто газ и руль.',
 };
+const VOICE_OPTIONS: [Settings['voice'], string][] = [
+  ['commander', 'Командир'],
+  ['bass', 'Бас'],
+  ['hoarse', 'Хриплый'],
+];
+const NOTE_OPTIONS: [Settings['notes'], string][] = [
+  ['road', 'Над дорогой'],
+  ['top', 'Лентой вверху'],
+  ['off', 'Выключены'],
+];
 const RELIEF_OPTIONS: [Settings['relief'], string][] = [
   ['smooth', 'Накатанная'],
   ['country', 'Живой просёлок'],
@@ -138,7 +151,11 @@ export class Menu {
       const t = e.target as HTMLInputElement;
       if (t.name === 'volume') this.settings.volume = Number(t.value) / 100;
       else if (t.name === 'road') this.settings.road = t.value.trim().slice(0, 24);
-      else if (t.name === 'signs') this.settings.signs = t.checked;
+      else if (t.name === 'codriver') {
+        this.settings.codriver = t.checked;
+        this.refresh('', '');
+      }
+      else if (t.name === 'events') this.settings.events = t.checked;
       else if (t.name === 'sensitivity') this.settings.sensitivity = Number(t.value) / 100;
       else if (t.name === 'opacity') this.settings.opacity = Number(t.value) / 100;
       else if (t.name === 'vibrate') this.settings.vibrate = t.checked;
@@ -190,7 +207,7 @@ export class Menu {
       this.show('controls');
     } else if (this.screen === 'controls') this.show('settings');
     else if (this.screen === 'settings') this.show(this.back);
-    else if (this.screen === 'free' || this.screen === 'stages' || this.screen === 'garage') this.show('home');
+    else if (this.screen === 'free' || this.screen === 'stages' || this.screen === 'garage' || this.screen === 'album') this.show('home');
   }
 
   private show(screen: Screen) {
@@ -247,6 +264,17 @@ export class Menu {
       case 'drift':
         settings.drift = value as Settings['drift'];
         break;
+      case 'notes':
+        settings.notes = value as Settings['notes'];
+        break;
+      case 'voice':
+        settings.voice = value as Settings['voice'];
+        this.on.changed();
+        this.on.tryVoice();
+        break;
+      case 'tryVoice':
+        this.on.tryVoice();
+        return;
       case 'relief':
         settings.relief = value as Settings['relief'];
         break;
@@ -327,6 +355,8 @@ export class Menu {
         return this.controlsHtml();
       case 'arrange':
         return this.arrangeHtml();
+      case 'album':
+        return this.albumHtml();
       case 'pause':
         return this.pauseHtml();
       case 'result':
@@ -344,14 +374,22 @@ export class Menu {
   private homeHtml(): string {
     const s = this.stats;
     const record = s.distance > 100
-      ? `<p class="stats">Всего проехали ${km(s.distance)}, самая долгая поездка ${km(s.longest)}, рекорд скорости ${Math.round(s.topSpeed)} км/ч, самый долгий прыжок ${s.jump.toFixed(1).replace('.', ',')} с.</p>`
+      ? `<p class="stats">Всего проехали ${km(s.distance)}, самая долгая поездка ${km(s.longest)}, рекорд скорости ${Math.round(s.topSpeed)} км/ч, самый долгий прыжок ${s.jump.toFixed(1).replace('.', ',')} с.${this.deedsText()}</p>`
       : '';
     return `<h1>Бесконечное <br>ралли</h1>
       <button class="board yellow" data-do="go" data-value="free" data-first><b>Свободная езда</b><span>Дорога не кончается, времена года сменяются</span></button>
       <button class="board white" data-do="go" data-value="stages"><b>Из А в Б</b><span>Заезды на время с призраком и медалями</span></button>
       <button class="board white" data-do="go" data-value="garage"><b>Гараж</b><span>Сейчас: ${carById(this.settings.car).name}</span></button>
+      <button class="board white" data-do="go" data-value="album"><b>Альбом</b><span>Найдено ${loadAlbum().length} из ${ALBUM.length}</span></button>
       <button class="plain" data-do="go" data-value="settings">Настройки</button>
       ${record}${this.installHint()}`;
+  }
+
+  /** The best at the things to do along the road, only those already tried. */
+  private deedsText(): string {
+    const { slide, radar, leap, parcels, trains } = this.stats;
+    const list = [slide > 0 && `занос ${Math.round(slide)} очк.`, radar > 0 && `радар ${Math.round(radar)} км/ч`, leap > 0 && `дальний прыжок ${leap.toFixed(1).replace('.', ',')} м`, parcels > 0 && `посылок доставлено ${parcels}`, trains > 0 && `поездов обогнали ${trains}`].filter(Boolean);
+    return list.length ? ` Лучшее в пути: ${list.join(', ')}.` : '';
   }
 
   /** iPhones only give a page the whole screen when it is opened from the home screen. */
@@ -359,6 +397,28 @@ export class Menu {
     const apple = /iPhone|iPad/.test(navigator.userAgent);
     const installed = window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
     return apple && !installed ? '<p class="stats">Чтобы играть на весь экран: «Поделиться», затем «На экран Домой».</p>' : '';
+  }
+
+  private albumHtml(): string {
+    const found = new Set(loadAlbum());
+    const page = (group: AlbumGroup) => {
+      const list = ALBUM.filter((e) => e.group === group);
+      // Photos first, so that the page does not begin with empty frames.
+      const cards = [...list]
+        .sort((a, b) => Number(found.has(b.id)) - Number(found.has(a.id)))
+        .map((e) => {
+          const photo = found.has(e.id) ? loadPhoto(e.id) : '';
+          const picture = photo ? `<img src="${photo}" alt="" />` : `<i aria-hidden="true">${found.has(e.id) ? '✓' : '?'}</i>`;
+          // A place keeps its name to itself until somebody has been there.
+          return `<li class="${found.has(e.id) ? 'found' : ''}">${picture}<b>${found.has(e.id) || group === 'wonders' ? e.name : 'Не найдено'}</b><span>${found.has(e.id) || group === 'wonders' ? e.hint : ''}</span></li>`;
+        })
+        .join('');
+      return `<section><h3>${GROUPS[group].title} <em>${list.filter((e) => found.has(e.id)).length} из ${list.length}</em></h3><p class="hint">${GROUPS[group].hint}</p><ul class="photos">${cards}</ul></section>`;
+    };
+    return `<h2>Альбом</h2>
+      <p>Фотографии появляются сами, когда в свободной езде вы находите что-то новое.</p>
+      ${(Object.keys(GROUPS) as AlbumGroup[]).map(page).join('')}
+      <button class="plain" data-do="back" data-first>Назад</button>`;
   }
 
   private garageHtml(): string {
@@ -426,9 +486,18 @@ export class Menu {
       ${this.choice('relief', 'Дорога', RELIEF_OPTIONS, s.relief)}
       <p class="hint">${RELIEF_ABOUT[s.relief]} Меняется с новой поездкой, в заездах на время всегда «Живой просёлок».</p>
       <fieldset><legend>Громкость</legend><input type="range" name="volume" min="0" max="100" value="${Math.round(s.volume * 100)}" aria-label="Громкость" /></fieldset>
-      <label class="check"><input type="checkbox" name="signs" ${s.signs ? 'checked' : ''} /> Стрелки поворотов и горок в свободной езде</label>
+      ${this.choice('notes', 'Знаки поворотов', NOTE_OPTIONS, s.notes)}
+      ${this.voiceHtml()}
+      <label class="check"><input type="checkbox" name="events" ${s.events ? 'checked' : ''} /> События в свободной езде: задания, встречи на дороге, посылки, тайники</label>
       <button class="board white" data-do="go" data-value="controls"><b>Управление</b><span>Руль, помощники, кнопки на телефоне</span></button>
-      <button class="plain" data-do="back" data-first>Назад</button>`;
+      <button class="plain" data-do="back" data-first>Назад</button>
+      <p class="stats">Голоса птиц, сверчки, ручей и гром: записи Службы национальных парков США. Голос штурмана: открытая модель Qwen3-TTS.</p>`;
+  }
+
+  private voiceHtml(): string {
+    const { codriver, voice } = this.settings;
+    return `<label class="check"><input type="checkbox" name="codriver" ${codriver ? 'checked' : ''} /> Штурман называет повороты голосом</label>
+      ${codriver ? `${this.choice('voice', 'Голос штурмана', VOICE_OPTIONS, voice)}<button type="button" class="plain" data-do="tryVoice" data-value="">Послушать штурмана</button>` : ''}`;
   }
 
   private slider(name: string, legend: string, value: number, low: string, high: string, min = 0, max = 100): string {

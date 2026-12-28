@@ -1,8 +1,10 @@
 import type { AssistLevel } from '../physics/assists';
 import type { CarInput } from '../physics/car';
 import type { View } from '../render/camera';
+import type { DeedKind } from '../world/deeds';
 import type { ReliefName } from '../world/relief';
 import type { Season, WeatherKind } from '../world/climate';
+import { PLACE, festive } from '../world/settlement';
 import { DT, type Game } from './game';
 
 export interface Scene {
@@ -18,6 +20,10 @@ export interface Scene {
   view?: View;
   assists?: AssistLevel;
   relief?: ReliefName;
+  /** Free driving with its periods and countries; timed stages have neither. */
+  lively?: boolean;
+  /** Things to do along the road; needs `lively`. */
+  deeds?: boolean;
   /** Timed rally: many more spectators. */
   rally?: boolean;
   /** Seconds the autopilot drives before the picture is taken. */
@@ -42,7 +48,7 @@ export class Dev {
     if (o.assists) game.settings.assists = o.assists;
     game.takeCar();
     game.settings.time = 'day';
-    game.build({ seed: o.seed ?? 'test1', climate: { season: o.season ?? 'summer', weather: o.weather ?? 'clear' }, start: 40, rally: o.rally, relief: o.relief });
+    game.build({ seed: o.seed ?? 'test1', climate: { season: o.season ?? 'summer', weather: o.weather ?? 'clear', lively: o.lively, deeds: o.deeds }, start: 40, rally: o.rally, relief: o.relief });
     game.air.hour = o.hour ?? 10;
     game.chase.view = o.view ?? 'chase';
     game.enter('drive');
@@ -51,6 +57,23 @@ export class Dev {
     game.putOnRoad(o.s ?? 900);
     this.run(o.drive ?? 2);
     return this.freeze();
+  }
+
+  /** Puts the car before an event: `rally.dev.event('train')`. n = which of them along the road, back = metres before it. */
+  event(kind: DeedKind | 'find' | 'feast', n = 0, back = 60, o: Scene = {}) {
+    const { game } = this;
+    const scene = { lively: true, deeds: true, drive: 0.1, ...o };
+    this.scene({ ...scene, s: 900 });
+    const { terrain } = game.session.world;
+    const deeds = terrain.deeds!;
+    deeds.ensure(40_000);
+    let at = 0;
+    if (kind === 'find') at = deeds.finds[n].s;
+    else if (kind === 'feast') {
+      for (let id = 2, left = n; at === 0; id++) if (terrain.land.plot(id * 2, 1) === 'village' && festive(terrain, id) && left-- === 0) at = (id + 0.5) * PLACE;
+    } else at = deeds.list.filter((d) => d.kind === kind)[n].from;
+    this.scene({ ...scene, s: at - back });
+    return { at: Math.round(at), ...this.info() };
   }
 
   /** Plays on for some seconds. With `keys` the car is driven by these inputs instead of the autopilot. */

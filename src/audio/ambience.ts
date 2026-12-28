@@ -1,0 +1,265 @@
+import { clamp, lerp, mulberry32 } from '../core/rng';
+import type { SeasonMix } from '../world/climate';
+import { natureVoice, type NatureVoice } from './natureVoices';
+import type { RecordingName, Recordings } from './recordings';
+
+/** What there is to hear around the car. Shares are 0..1. */
+export interface Surroundings {
+  season: SeasonMix;
+  /** 0 = day, 1 = night. */
+  dark: number;
+  /** Early morning, when all birds sing at once. */
+  early: number;
+  rain: number;
+  wind: number;
+  forest: number;
+  field: number;
+  /** Any water nearby, for frogs and water birds; `stream` only where it runs. */
+  water: number;
+  stream: number;
+  village: number;
+  pasture: number;
+  /** Speed of the car, m/s: sounds slide past, and the wind in the ears hides the quiet ones. */
+  speed: number;
+}
+
+interface Caller {
+  /** Drawn voice; without one the caller waits for its recording. */
+  voice?: NatureVoice;
+  /** Real voices that take its place once they are loaded. */
+  real?: RecordingName[];
+  /** Calls in a minute at this place and hour. */
+  often: (p: Surroundings) => number;
+  /** Nearest and furthest distance, metres. */
+  from: number;
+  to: number;
+  level: number;
+}
+
+const day = (p: Surroundings) => (1 - p.dark) * (1 - p.rain * 0.85);
+const warm = (p: Surroundings) => p.season.summer + p.season.spring;
+
+/** Who calls, when and from how far. */
+const CALLERS: Caller[] = [
+  { voice: 'chiffchaff', often: (p) => 4 * day(p) * p.forest * (p.season.spring * 1.4 + p.season.summer * 0.6), from: 30, to: 140, level: 0.5 },
+  { voice: 'tit', often: (p) => 4 * day(p) * (0.3 + p.forest) * (p.season.spring * 1.5 + p.season.summer * 0.6 + p.season.autumn * 0.3), from: 25, to: 120, level: 0.5 },
+  { voice: 'blackbird', real: ['thrush', 'thrush2'], often: (p) => 9 * (1 - p.rain * 0.5) * (1 - Math.abs(p.dark - 0.25)) * (0.4 + p.forest) * (p.season.spring * 1.2 + p.season.summer), from: 40, to: 180, level: 0.55 },
+  { voice: 'cuckoo', often: (p) => 2.6 * day(p) * p.forest * (p.season.spring + p.season.summer * 0.6), from: 120, to: 320, level: 0.75 },
+  { voice: 'woodpecker', often: (p) => 3 * day(p) * p.forest * (p.season.spring * 1.3 + p.season.summer * 0.4 + p.season.winter * 0.7), from: 120, to: 440, level: 0.7 },
+  { real: ['flicker'], often: (p) => 2.2 * day(p) * p.forest * warm(p), from: 50, to: 170, level: 0.6 },
+  { real: ['osprey'], often: (p) => 3 * day(p) * p.water * warm(p), from: 60, to: 200, level: 0.65 },
+  { voice: 'lark', often: (p) => 7 * day(p) * p.field * warm(p), from: 80, to: 220, level: 0.42 },
+  { voice: 'swallow', often: (p) => 9 * day(p) * p.village * warm(p), from: 15, to: 80, level: 0.4 },
+  { voice: 'nightingale', often: (p) => 9 * p.dark * (0.3 + p.forest) * (p.season.spring + p.season.summer * 0.35), from: 50, to: 220, level: 0.6 },
+  { voice: 'owl', real: ['owl'], often: (p) => 2.4 * p.dark * p.forest * (0.5 + p.season.autumn + p.season.winter * 0.8), from: 90, to: 260, level: 0.7 },
+  { voice: 'crow', often: (p) => 5 * day(p) * (p.season.autumn * 1.1 + p.season.winter + p.village * 0.3), from: 80, to: 400, level: 0.55 },
+  { voice: 'chickadee', often: (p) => 7 * day(p) * p.forest * (p.season.winter + p.season.autumn * 0.7), from: 20, to: 90, level: 0.42 },
+  { voice: 'cranes', real: ['cranes'], often: (p) => 1.6 * day(p) * p.season.autumn * (1 - p.forest * 0.5), from: 150, to: 300, level: 0.8 },
+  { real: ['goose', 'goose2'], often: (p) => 5 * day(p) * (p.season.autumn * 0.7 + p.water * (p.season.spring + p.season.autumn)), from: 70, to: 240, level: 0.65 },
+  { voice: 'cricket', often: (p) => 34 * p.dark * (1 - p.rain) * (p.season.summer + p.season.autumn * 0.25), from: 6, to: 35, level: 0.2 },
+  { voice: 'grasshopper', often: (p) => 30 * day(p) * p.season.summer * (0.3 + p.field), from: 5, to: 25, level: 0.16 },
+  { voice: 'frog', often: (p) => 40 * p.water * (0.25 + 0.75 * p.dark) * warm(p), from: 40, to: 160, level: 0.4 },
+  { voice: 'rooster', often: (p) => 5 * p.village * (1 - p.dark * 0.8), from: 100, to: 320, level: 0.6 },
+  { voice: 'dog', often: (p) => 7 * p.village, from: 80, to: 360, level: 0.6 },
+  { voice: 'cow', often: (p) => 5 * p.pasture * (1 - p.dark) * (1 - p.season.winter), from: 60, to: 240, level: 0.7 },
+  { voice: 'cowbell', often: (p) => 14 * p.pasture * (1 - p.dark) * (1 - p.season.winter), from: 50, to: 180, level: 0.3 },
+  { voice: 'sheep', often: (p) => 6 * p.pasture * (1 - p.dark) * (1 - p.season.winter), from: 50, to: 200, level: 0.5 },
+  { voice: 'bell', often: (p) => 1.6 * p.village * day(p), from: 300, to: 600, level: 0.9 },
+];
+/** Different individuals of each kind. */
+const SINGERS = 4;
+
+interface Bed {
+  filter: BiquadFilterNode;
+  gain: GainNode;
+}
+
+/** The living background: wind, leaves and water without end, and voices that come from somewhere. */
+export class Ambience {
+  readonly out: GainNode;
+  private readonly send: GainNode;
+  private readonly bank = new Map<string, AudioBuffer>();
+  private readonly rng = mulberry32(77);
+  private readonly next = new Map<Caller, number>();
+  /** Recordings that sound all the time, each with its own loudness. */
+  private readonly circles = new Map<RecordingName, GainNode>();
+  private readonly beds: { low: Bed; gustL: Bed; gustR: Bed; leavesL: Bed; leavesR: Bed; whistle: Bed; whistle2: Bed; brook: Bed; ripple: Bed };
+  private time = 0;
+  /** Real crickets are chirping, the drawn ones may rest. */
+  private taped = false;
+
+  constructor(private readonly ctx: BaseAudioContext, target: AudioNode, private readonly recordings?: Recordings) {
+    this.out = ctx.createGain();
+    this.out.connect(target);
+    this.send = ctx.createGain();
+    this.send.gain.value = 0.8;
+    const valley = ctx.createConvolver();
+    valley.buffer = this.valley();
+    this.send.connect(valley).connect(this.out);
+    const noise = this.hiss();
+    const bed = (type: BiquadFilterType, f: number, q: number, pan: number, speed = 1): Bed => {
+      const src = ctx.createBufferSource();
+      src.buffer = noise;
+      src.loop = true;
+      src.playbackRate.value = speed;
+      const filter = ctx.createBiquadFilter();
+      filter.type = type;
+      filter.frequency.value = f;
+      filter.Q.value = q;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const side = ctx.createStereoPanner();
+      side.pan.value = pan;
+      src.connect(filter).connect(gain).connect(side).connect(this.out);
+      src.start(0, this.rng() * 3);
+      return { filter, gain };
+    };
+    this.beds = {
+      low: bed('lowpass', 180, 0.3, 0, 0.7),
+      gustL: bed('bandpass', 420, 0.5, -0.75, 0.9),
+      gustR: bed('bandpass', 480, 0.5, 0.75, 1.1),
+      leavesL: bed('bandpass', 3400, 0.45, -0.8, 1),
+      leavesR: bed('bandpass', 3900, 0.45, 0.8, 1.15),
+      whistle: bed('bandpass', 640, 16, -0.4),
+      whistle2: bed('bandpass', 930, 20, 0.5),
+      brook: bed('bandpass', 1100, 0.7, 0.3, 1.2),
+      ripple: bed('bandpass', 2400, 2.2, -0.2, 0.8),
+    };
+  }
+
+  private hiss(): AudioBuffer {
+    const { ctx } = this;
+    const b = ctx.createBuffer(1, ctx.sampleRate * 5, ctx.sampleRate);
+    const d = b.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = this.rng() * 2 - 1;
+    return b;
+  }
+
+  /** Echo of open country: a few hills and the edge of a wood, no walls. */
+  private valley(): AudioBuffer {
+    const { ctx } = this;
+    const b = ctx.createBuffer(2, Math.ceil(ctx.sampleRate * 2.4), ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = b.getChannelData(c);
+      let soft = 0;
+      for (let i = 0; i < d.length; i++) {
+        const t = i / ctx.sampleRate;
+        soft += (this.rng() * 2 - 1 - soft) * lerp(0.5, 0.06, Math.min(1, t / 1.4));
+        d[i] = soft * Math.exp(-t * 3) * Math.min(1, t / 0.03) * 0.5;
+      }
+      for (const at of [0.09, 0.19, 0.34]) d[Math.floor((at + c * 0.013) * ctx.sampleRate)] += 0.35 * Math.exp(-at * 3);
+    }
+    return b;
+  }
+
+  private drawn(voice: NatureVoice): AudioBuffer {
+    const who = Math.floor(this.rng() * SINGERS);
+    let sound = this.bank.get(voice + who);
+    if (!sound) {
+      const data = natureVoice(voice, this.ctx.sampleRate, 11 + who * 97);
+      sound = this.ctx.createBuffer(1, data.length, this.ctx.sampleRate);
+      sound.getChannelData(0).set(data);
+      this.bank.set(voice + who, sound);
+    }
+    return sound;
+  }
+
+  /** Starts a recorded background as soon as it is there. Returns false while the drawn one has to do. */
+  private circle(name: RecordingName, level: number): boolean {
+    let gain = this.circles.get(name);
+    if (!gain) {
+      const sound = this.recordings?.get(name);
+      if (!sound) return false;
+      const { ctx } = this;
+      const src = ctx.createBufferSource();
+      src.buffer = sound;
+      src.loop = true;
+      gain = ctx.createGain();
+      gain.gain.value = 0;
+      src.connect(gain).connect(this.out);
+      src.start(0, this.rng() * sound.duration);
+      this.circles.set(name, gain);
+    }
+    gain.gain.setTargetAtTime(level, this.ctx.currentTime, 0.8);
+    return true;
+  }
+
+  private call(c: Caller, at: number, speed: number) {
+    const { ctx, rng } = this;
+    const taped = c.real?.map((name) => this.recordings?.get(name)).filter((b) => b !== undefined) ?? [];
+    const sound = taped.length ? taped[Math.floor(rng() * taped.length)] : c.voice && this.drawn(c.voice);
+    if (!sound) return;
+    const far = lerp(c.from, c.to, rng());
+    const src = ctx.createBufferSource();
+    src.buffer = sound;
+    src.playbackRate.value = 0.96 + rng() * 0.08;
+    // Air swallows highs on the way and the valley answers louder than the bird itself.
+    const air = ctx.createBiquadFilter();
+    air.type = 'lowpass';
+    air.frequency.value = clamp(16000 / (1 + far / 70), 1100, 14000);
+    const gain = ctx.createGain();
+    gain.gain.value = c.level * clamp(26 / (far + 26), 0.05, 1) * 1.1;
+    const echo = ctx.createGain();
+    echo.gain.value = clamp(far / 90, 0.25, 2.2);
+    const side = ctx.createStereoPanner();
+    const pan = rng() * 1.8 - 0.9;
+    side.pan.setValueAtTime(pan, at);
+    // The car drives past: near voices slide behind.
+    side.pan.linearRampToValueAtTime(clamp(pan * (1 + (speed / far) * sound.duration), -1, 1), at + sound.duration);
+    src.connect(air).connect(gain);
+    gain.connect(side).connect(this.out);
+    gain.connect(echo).connect(this.send);
+    src.start(at);
+  }
+
+  /** dt = seconds since the last call. A few times a second is enough. */
+  update(dt: number, p: Surroundings) {
+    this.time += dt;
+    const t = this.ctx.currentTime;
+    const set = (param: AudioParam, v: number, time = 0.5) => param.setTargetAtTime(v, t, time);
+    const s = this.time;
+    // Gusts: slow waves that never line up.
+    const gust = clamp(0.5 + 0.3 * Math.sin(s * 0.43) + 0.24 * Math.sin(s * 0.97 + 1.7) + 0.16 * Math.sin(s * 2.3 + 0.4), 0, 1.2);
+    const other = clamp(0.5 + 0.3 * Math.sin(s * 0.39 + 2) + 0.24 * Math.sin(s * 1.13) + 0.16 * Math.sin(s * 2.1 + 3), 0, 1.2);
+    const w = 0.18 + p.wind * 0.82;
+    const green = p.season.summer + p.season.spring * 0.6 + p.season.autumn * 0.8;
+    const b = this.beds;
+    set(b.low.gain.gain, 0.16 * w * (0.5 + 0.5 * gust));
+    set(b.gustL.gain.gain, 0.2 * w * gust ** 1.5);
+    set(b.gustR.gain.gain, 0.2 * w * other ** 1.5);
+    set(b.gustL.filter.frequency, 300 + 260 * gust * w);
+    set(b.gustR.filter.frequency, 330 + 280 * other * w);
+    // Dry autumn leaves rattle higher and louder than green ones.
+    set(b.leavesL.gain.gain, 0.055 * w * green * (0.25 + p.forest) * gust ** 2 * (1 + p.season.autumn * 0.7));
+    set(b.leavesR.gain.gain, 0.055 * w * green * (0.25 + p.forest) * other ** 2 * (1 + p.season.autumn * 0.7));
+    set(b.leavesL.filter.frequency, lerp(3000, 4800, p.season.autumn));
+    // Winter wind sings in bare branches and wires.
+    const howl = p.season.winter * clamp(p.wind * 1.3, 0.12, 1);
+    set(b.whistle.gain.gain, 0.5 * howl * gust ** 2);
+    set(b.whistle2.gain.gain, 0.32 * howl * other ** 2);
+    set(b.whistle.filter.frequency, 480 + 330 * gust, 0.7);
+    set(b.whistle2.filter.frequency, 760 + 420 * other, 0.7);
+    const flow = p.stream * (1 - p.season.winter);
+    const drawnBrook = this.circle('brook', 0.2 * flow) ? 0 : flow;
+    // The chorus starts before the sun is up and thins out by noon.
+    this.circle('dawn', warm(p) * (1 - p.rain * 0.85) * (0.35 + 0.65 * p.forest) * Math.max(0.28 * (1 - p.dark), 0.95 * p.early));
+    this.taped = this.circle('crickets', 0.42 * p.dark * (1 - p.rain) * (p.season.summer + p.season.autumn * 0.25));
+    set(b.brook.gain.gain, 0.09 * drawnBrook, 0.8);
+    set(b.ripple.gain.gain, 0.13 * drawnBrook * (0.55 + 0.45 * Math.sin(s * 7.1) * Math.sin(s * 3.3)), 0.06);
+    set(b.brook.filter.frequency, 950 + 280 * Math.sin(s * 1.9), 0.1);
+    // At speed only the loud and the near can be heard.
+    set(this.out.gain, lerp(1, 0.42, clamp(p.speed / 40, 0, 1)), 0.4);
+
+    for (const c of CALLERS) {
+      if (c.voice === 'cricket' && this.taped) continue;
+      const rate = c.often(p) / 60;
+      const due = this.next.get(c);
+      if (rate <= 0.002) this.next.delete(c);
+      else if (due === undefined) this.next.set(c, s + this.rng() / rate);
+      else if (s >= due) {
+        this.call(c, t + 0.05, p.speed);
+        this.next.set(c, s + (0.35 + 1.3 * this.rng()) / rate);
+      }
+    }
+  }
+}

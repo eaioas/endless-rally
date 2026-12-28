@@ -1,0 +1,388 @@
+import { hashInts, lerp, mulberry32, smoothstep, type Rng } from '../core/rng';
+import { Course, RAIL_CLEAR, between, layRail, padShape, pathDistance, railShape, type Pad, type Rail } from './earthworks';
+import { PLOT_LENGTH, type Land } from './land';
+import type { LandMix, Lands } from './lands';
+import { ROAD_STEP, type Road } from './road';
+
+/** Things to do and to meet along a free drive. Nothing is lost by passing them. */
+export type DeedKind = 'drift' | 'radar' | 'jump' | 'traffic' | 'herd' | 'train' | 'tree' | 'wash' | 'dust';
+
+export interface Deed {
+  id: number;
+  kind: DeedKind;
+  /**
+   * Metres along the road: a slide counts between them, a radar stands at `from`, a jump leaves the ground there,
+   * slow cars drive from one to the other, a herd crosses and a tree lies in the middle.
+   */
+  from: number;
+  to: number;
+  /** Which side it comes from or lies on: 1 = left, -1 = right. */
+  side: number;
+  rail?: Rail;
+}
+
+/** Places off the road that go into the album. In every road they come in another order, all of them before one repeats. */
+export const FINDS = ['oldBus', 'stones', 'beacon', 'biplane', 'treeHouse', 'piano', 'giant', 'door', 'oldTrain', 'chair'] as const;
+export type FindKind = (typeof FINDS)[number];
+
+export interface Find {
+  id: number;
+  kind: FindKind;
+  s: number;
+  side: number;
+  pad: Pad;
+}
+
+/** One round of events; what is listed twice comes twice as often. */
+const ROUND: DeedKind[] = ['drift', 'radar', 'jump', 'traffic', 'herd', 'tree', 'drift', 'train', 'wash', 'jump', 'traffic', 'dust'];
+/** Length and height of a jump's earth ramp, and how quickly it falls behind the lip. */
+const RAMP = 12;
+const LIP = 1.05;
+const DROP = 2.6;
+const DUSTY: LandMix = { forest: 0, steppe: 1, lakes: 0, taiga: 0, red: 1 };
+/** Length of the drive beside a railway, the longest that fits. */
+const RACES = [600, 480, 380];
+/** Events are looked up by pieces of road of this length. */
+const CELL = 32;
+
+interface Cell {
+  lip?: number;
+  rail?: Rail;
+  pad?: Pad;
+  wash?: Deed;
+}
+
+/** Decides where they are. The ground asks it about ramps, railways and washed-out places. */
+export class DeedPlan {
+  readonly list: Deed[] = [];
+  readonly finds: Find[] = [];
+  private readonly rng: Rng;
+  private readonly findRng: Rng;
+  private readonly cells = new Map<number, Cell>();
+  private readonly findOrder: FindKind[];
+  /** Everything before this is decided. */
+  private upTo = 520;
+  private findsUpTo = 700;
+  private bag: DeedKind[] = [];
+  private last: DeedKind | null = null;
+  /** Planning asks for the height of the ground, and the ground asks the plan: the second question must not start it again. */
+  private busy = false;
+  /** The next event, being looked for. */
+  private task: Generator<void, void> | null = null;
+
+  constructor(
+    seed: number,
+    private readonly road: Road,
+    private readonly land: Land,
+    private readonly lands: Lands,
+    /** Height of the land before anything is built on it. */
+    private readonly ground: (x: number, z: number) => number,
+  ) {
+    this.rng = mulberry32(hashInts(seed, 1401));
+    this.findRng = mulberry32(hashInts(seed, 1402));
+    this.findOrder = shuffle([...FINDS], this.findRng);
+  }
+
+  /** Makes sure that everything up to s is decided. */
+  ensure(s: number) {
+    if (this.busy) return;
+    this.busy = true;
+    while (this.upTo < s) this.finish();
+    while (this.findsUpTo < s) this.nextFind();
+    this.busy = false;
+  }
+
+  /** The same far ahead of time and in small steps, a millisecond per frame, so that nobody has to wait for ensure(). */
+  prepare(s: number, milliseconds = 0.8) {
+    if (this.busy || (this.upTo >= s + 1700 && this.findsUpTo >= s)) return;
+    this.busy = true;
+    const end = performance.now() + milliseconds;
+    if (this.upTo < s + 1700) {
+      this.task ??= this.next();
+      do if (this.task.next().done) this.task = null;
+      while (this.task && performance.now() < end);
+    } else this.nextFind();
+    this.busy = false;
+  }
+
+  private finish() {
+    this.task ??= this.next();
+    while (!this.task.next().done);
+    this.task = null;
+  }
+
+  /** What begins between two places on the road. */
+  between(a: number, b: number): Deed[] {
+    this.ensure(b);
+    return this.list.filter((d) => d.to >= a && d.from <= b);
+  }
+
+  findsBetween(a: number, b: number): Find[] {
+    this.ensure(b);
+    return this.finds.filter((f) => f.s >= a && f.s <= b);
+  }
+
+  /** The first one of a kind that is not behind and not further than `reach`. */
+  nearest(kind: DeedKind, s: number, reach: number): Deed | null {
+    this.ensure(s + reach);
+    for (let i = this.list.length - 1, best: Deed | null = null; i >= -1; i--) {
+      const d = this.list[i];
+      if (!d || d.to < s - 10) return best;
+      if (d.kind === kind && d.from < s + reach) best = d;
+    }
+    return null;
+  }
+
+  private cell(s: number): Cell {
+    const k = Math.floor(s / CELL);
+    let c = this.cells.get(k);
+    if (!c) this.cells.set(k, (c = {}));
+    return c;
+  }
+
+  private mark(from: number, to: number, what: Cell) {
+    for (let s = Math.floor(from / CELL) * CELL; s <= to; s += CELL) Object.assign(this.cell(s), what);
+  }
+
+  private *next(): Generator<void, void> {
+    const { rng, road } = this;
+    const from = this.upTo + lerp(330, 760, rng());
+    road.ensureLength(from + 2200);
+    if (!this.bag.length) this.bag = shuffle([...ROUND], rng);
+    const side = rng() < 0.5 ? 1 : -1;
+    // The first in the bag that fits here and is not a repetition; the others wait for a better place.
+    for (const kind of this.bag) {
+      if (kind === this.last) continue;
+      const place = yield* this.find(kind, from, side);
+      if (!place) continue;
+      this.bag.splice(this.bag.indexOf(kind), 1);
+      const deed: Deed = { id: this.list.length, kind, side, ...place };
+      this.list.push(deed);
+      if (kind === 'jump') this.mark(deed.from - RAMP, deed.from + DROP, { lip: deed.from });
+      if (kind === 'wash') this.mark(deed.from - 8, deed.to + 8, { wash: deed });
+      if (deed.rail) this.mark(deed.from - 80, deed.to + 80, { rail: deed.rail });
+      this.last = kind;
+      this.upTo = deed.to;
+      return;
+    }
+    // Nothing of the rest is possible in this country: a new round.
+    this.bag = [];
+    this.upTo = from + 200;
+  }
+
+  private *find(kind: DeedKind, from: number, side: number): Generator<void, Omit<Deed, 'id' | 'kind' | 'side'> | null> {
+    let course: Course | null = null;
+    for (let s = from; s < from + 700; s += 8) {
+      if ((s - from) % 80 === 0) yield;
+      switch (kind) {
+        case 'drift': {
+          // From the first bend until the road calms down again.
+          if (Math.abs(this.bend(s)) < 1 / 110 || Math.abs(this.bend(s - 12)) > 1 / 110) break;
+          let turn = 0;
+          let to = s;
+          while (to < s + 260 && (to < s + 130 || Math.abs(this.bend(to)) > 1 / 160)) turn += Math.abs(this.bend((to += ROAD_STEP))) * ROAD_STEP;
+          if (turn > 1.0 && this.free(s - 18, to + 8)) return { from: s - 18, to: to + 8 };
+          break;
+        }
+        case 'radar':
+          if (this.straight(s - 100, s + 16, 1 / 200) && this.free(s - 20, s + 10)) return { from: s, to: s + 10 };
+          break;
+        case 'jump':
+          if (this.straight(s - 30, s + 14, 1 / 150) && this.aligned(s) && this.free(s - 20, s + 90) && !this.road.jumps.some((j) => Math.abs(j.s - s - 15) < 52) && this.even(s)) return { from: s, to: s + 95 };
+          break;
+        case 'traffic':
+          // Only the beginning and the lay-by at the end have to be free.
+          if (this.free(s - 10, s + 60) && this.free(s + 590, s + 640) && this.straight(s + 596, s + 636, 1 / 90)) return { from: s, to: s + 630 };
+          break;
+        case 'herd':
+          if (this.straight(s - 40, s + 24, 1 / 100) && this.free(s - 30, s + 30) && this.dry(s, 32)) return { from: s - 45, to: s + 25 };
+          break;
+        case 'tree':
+          if (this.straight(s - 40, s + 14, 1 / 85) && this.free(s - 14, s + 14)) return { from: s - 10, to: s + 10 };
+          break;
+        case 'wash':
+          if (this.straight(s - 10, s + 74, 1 / 70) && this.free(s - 10, s + 74)) return { from: s, to: s + 64 };
+          break;
+        case 'dust':
+          if (this.lands.value(s, DUSTY) > 0.9 && this.lands.value(s + 480, DUSTY) > 0.9) return { from: s, to: s + 480 };
+          break;
+        case 'train': {
+          if ((s - from) % 56) break;
+          course ??= new Course(this.road, from, from + 700 + RACES[0]);
+          for (const race of RACES) {
+            if (!this.free(s - 40, s + race + 40)) continue;
+            for (const hand of [side, -side]) {
+              yield;
+              const rail = layRail(course, s, s + race, hand, this.ground, (x, z) => this.away(x, z, s + race / 2));
+              if (rail) return { from: s, to: s + race, rail };
+            }
+          }
+          break;
+        }
+      }
+    }
+    return null;
+  }
+
+  private nextFind() {
+    const { findRng: rng, road } = this;
+    const from = this.findsUpTo + lerp(900, 2100, rng());
+    const first = rng() < 0.5 ? 1 : -1;
+    const out = lerp(23, 31, rng());
+    this.findsUpTo = from;
+    while (this.upTo < from + 900) this.finish();
+    road.ensureLength(from + 1200);
+    for (let s = from; s < from + 700; s += 14) {
+      this.findsUpTo = s;
+      if (!this.free(s - 30, s + 30) || Math.abs(this.bend(s)) > 1 / 60) continue;
+      if (this.list.some((d) => d.rail && s > d.from - 60 && s < d.to + 60)) continue;
+      const i = Math.round(s / ROAD_STEP);
+      const h = road.heading[i];
+      for (const side of [first, -first]) {
+        const u = side * (road.halfWidth[i] + out);
+        const x = road.x[i] + Math.cos(h) * u;
+        const z = road.z[i] - Math.sin(h) * u;
+        const y = this.ground(x, z);
+        // Neither on a cliff nor in a lake, and the road must not come back here.
+        if (Math.abs(y - road.y[i]) > 5 || !this.away(x, z, s)) continue;
+        let clear = Infinity;
+        for (let k = Math.max(0, i - 70); k < i + 70; k++) clear = Math.min(clear, Math.hypot(road.x[k] - x, road.z[k] - z));
+        if (clear < 20) continue;
+        const gate = side * (road.halfWidth[i] - 0.4);
+        const pad: Pad = { x, y, z, radius: 6.5, gateX: road.x[i] + Math.cos(h) * gate, gateZ: road.z[i] - Math.sin(h) * gate };
+        const n = this.finds.length;
+        this.finds.push({ id: n, kind: this.findOrder[n % this.findOrder.length], s, side, pad });
+        this.mark(s - 50, s + 50, { pad });
+        return;
+      }
+    }
+  }
+
+  private bend(s: number): number {
+    return this.road.curvature[Math.max(0, Math.round(s / ROAD_STEP))];
+  }
+
+  private straight(a: number, b: number, limit: number): boolean {
+    for (let s = a; s <= b; s += 6) if (Math.abs(this.bend(s)) > limit) return false;
+    return true;
+  }
+
+  /** A car that flies straight on from here comes down on the road, however fast it was. */
+  private aligned(s: number): boolean {
+    const { road } = this;
+    const i = Math.round(s / ROAD_STEP);
+    const h = road.heading[i];
+    for (const m of [30, 45, 60, 75]) {
+      const k = i + Math.round(m / ROAD_STEP);
+      const aside = (road.x[k] - road.x[i]) * Math.cos(h) - (road.z[k] - road.z[i]) * Math.sin(h);
+      if (Math.abs(aside) > (m < 70 ? 2.6 : 5)) return false;
+    }
+    return true;
+  }
+
+  /** No steep hill where the car comes down. */
+  private even(s: number): boolean {
+    const y = (at: number) => this.road.y[Math.round(at / ROAD_STEP)];
+    return Math.abs(y(s + 60) - y(s)) < 3 && y(s) - y(s - 30) < 2;
+  }
+
+  /** No houses and no water on the road. */
+  private free(a: number, b: number): boolean {
+    const { land } = this;
+    for (let k = Math.floor(a / PLOT_LENGTH); k <= Math.floor(b / PLOT_LENGTH); k++) if (land.plot(k, 1) === 'village' || land.plot(k, -1) === 'village') return false;
+    for (const f of land.fordsNear((a + b) / 2, (b - a) / 2 + 20)) if (f.s > a - 16 && f.s < b + 16) return false;
+    return true;
+  }
+
+  /** No lake close to a point beside the road. */
+  private away(x: number, z: number, s: number): boolean {
+    for (const l of this.land.lakesNear(s, 700)) if (Math.hypot(l.x - x, l.z - z) < l.radius * 1.35 + 16) return false;
+    for (const f of this.land.fordsNear(s, 500)) if (Math.abs((x - f.x) * f.dz - (z - f.z) * f.dx) < 34 && Math.hypot(x - f.x, z - f.z) < 190) return false;
+    return true;
+  }
+
+  /** Both sides of the road are dry land. */
+  private dry(s: number, out: number): boolean {
+    const { road } = this;
+    const h = road.at(road.heading, s);
+    return [out, -out].every((u) => this.away(road.at(road.x, s) + Math.cos(h) * u, road.at(road.z, s) - Math.sin(h) * u, s));
+  }
+
+  /** What was done to the surface of the road at this place: ramps up, gullies down. 0 almost everywhere. */
+  surface(s: number, u: number, halfWidth: number): number {
+    this.ensure(s + 60);
+    const cell = this.cells.get(Math.floor(s / CELL));
+    if (!cell) return 0;
+    let y = 0;
+    if (cell.lip !== undefined) {
+      const d = s - cell.lip;
+      if (d > -RAMP && d < DROP) y += (d <= 0 ? LIP * ((d + RAMP) / RAMP) ** 1.6 : LIP * smoothstep(DROP, 0, d)) * smoothstep(halfWidth + 0.1, halfWidth - 0.5, Math.abs(u));
+    }
+    if (cell.wash) {
+      const { from, to, side } = cell.wash;
+      const k = smoothstep(from - 6, from + 5, s) * smoothstep(to + 6, to - 5, s);
+      if (k > 0) {
+        // Water ran across in three places and took a piece of the edge with it.
+        let gully = 0;
+        for (const at of [0.22, 0.5, 0.78]) gully += Math.exp(-(((s - lerp(from, to, at) - u * 0.55) / 0.75) ** 2));
+        y -= k * (0.13 * Math.min(1, gully) + 0.36 * smoothstep(0.9, halfWidth, u * side));
+      }
+    }
+    return y;
+  }
+
+  /** How much of the road is gone here, 0..1. */
+  washed(s: number): number {
+    const wash = this.cells.get(Math.floor(s / CELL))?.wash;
+    return wash ? smoothstep(wash.from - 6, wash.from + 5, s) * smoothstep(wash.to + 6, wash.to - 5, s) : 0;
+  }
+
+  /** Dams, cuttings and level places beside the road. s, d and halfWidth as in GroundSample. */
+  shape(x: number, z: number, y: number, s: number, d: number, halfWidth: number): number {
+    this.ensure(s + 100);
+    const cell = this.cells.get(Math.floor(s / CELL));
+    if (!cell) return y;
+    if (cell.rail) y = railShape(cell.rail, x, z, y, s, d, halfWidth, this.road.at(this.road.y, s));
+    if (cell.pad) y = padShape(cell.pad, x, z, y, d, halfWidth);
+    return y;
+  }
+
+  /** Bare ground of a track bed or a path, 0..1, for its colour. x and z near the road only. */
+  trodden(x: number, z: number, s: number): number {
+    const cell = this.cells.get(Math.floor(s / CELL));
+    if (!cell || (!cell.rail && !cell.pad)) return 0;
+    let k = 0;
+    if (cell.rail) k = smoothstep(4.6, 3, cell.rail.near(x, z, this.spot).d);
+    if (cell.pad) k = Math.max(k, smoothstep(1.7, 0.9, pathDistance(cell.pad, x, z)) * 0.85);
+    return k;
+  }
+
+  /** Trees and stones stay away from here: off tracks and paths, and out of the view of the train. d = distance to the road, `room` = how much more than usual. */
+  taken(x: number, z: number, s: number, d: number, room = 0): boolean {
+    this.ensure(s + 100);
+    const cell = this.cells.get(Math.floor(s / CELL));
+    if (!cell) return false;
+    if (cell.rail) {
+      const r = cell.rail.near(x, z, this.spot).d;
+      if (r < RAIL_CLEAR + room || (d > 6 && between(cell.rail, s, d, r) > 0.5)) return true;
+    }
+    return cell.pad !== undefined && (Math.hypot(x - cell.pad.x, z - cell.pad.z) < cell.pad.radius + 2 + room || pathDistance(cell.pad, x, z) < 2 + room);
+  }
+
+  private readonly spot = { d: 0, m: 0 };
+
+  /** On the boards of a ramp. */
+  onRamp(s: number): boolean {
+    const lip = this.cells.get(Math.floor(s / CELL))?.lip;
+    return lip !== undefined && s > lip - RAMP && s < lip + 0.6;
+  }
+}
+
+/** The same order for the same seed in every browser. */
+function shuffle<T>(list: T[], rng: Rng): T[] {
+  for (let i = list.length - 1; i > 0; i--) {
+    const k = Math.floor(rng() * (i + 1));
+    [list[i], list[k]] = [list[k], list[i]];
+  }
+  return list;
+}

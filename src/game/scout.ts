@@ -1,0 +1,110 @@
+import { Vector3 } from 'three';
+import type { Company } from '../modes/company';
+import type { Life } from '../render/life';
+import type { Mood } from '../render/mood';
+import type { Weather } from '../world/climate';
+import type { FindKind } from '../world/deeds';
+import { STRETCH } from '../world/props';
+import { ROAD_STEP } from '../world/road';
+import { settlementAt } from '../world/settlement';
+import type { World } from '../world/world';
+
+/** Something worth a page in the album, and how to take its picture. */
+export interface Sight {
+  id: string;
+  target: Vector3;
+  /** Metres between the camera and the thing; 0 = taken from beside the car, looking up at the sky. */
+  distance: number;
+  /** Opening of the lens, degrees; smaller = closer. */
+  lens?: number;
+}
+
+const ROOM: Record<FindKind, number> = { oldBus: 12, stones: 15, beacon: 20, biplane: 14, treeHouse: 17, piano: 7.5, giant: 13, door: 7, oldTrain: 13, chair: 16 };
+/** Heights to aim at. */
+const MIDDLE: Partial<Record<FindKind, number>> = { beacon: 5.4, treeHouse: 5, chair: 3.6, piano: 1.2, door: 1.5 };
+
+/** Looks around while one drives and notices what is not in the album yet. */
+export class Scout {
+  private readonly target = new Vector3();
+  private readonly sight: Sight = { id: '', target: this.target, distance: 0 };
+  private wait = 0;
+  private patience = 0;
+  private pride: { stretch: number; kind: string; x: number; y: number; z: number } | null = null;
+
+  constructor(
+    private readonly world: World,
+    private readonly life: Life,
+    private readonly company: Company | null,
+    private readonly known: ReadonlySet<string>,
+  ) {}
+
+  /** eye = where the car is, look = where the camera points. star = where in the sky one is falling. */
+  update(dt: number, eye: Vector3, look: Vector3, s: number, mood: Mood, weather: Weather, star: Vector3 | null): Sight | null {
+    this.wait -= dt;
+    // A falling star does not wait for the next look.
+    if (this.wait > 0 && !star) return null;
+    this.wait = 0.15;
+    const { world, target } = this;
+    const flat = Math.hypot(look.x, look.z) || 1;
+    const [lx, lz] = [look.x / flat, look.z / flat];
+    /** Is it in front of the camera, and how far? */
+    const ahead = (x: number, z: number, wide: number) => {
+      const d = Math.hypot(x - eye.x, z - eye.z);
+      return ((x - eye.x) * lx + (z - eye.z) * lz) / Math.max(d, 0.1) > wide ? d : Infinity;
+    };
+    const found = (id: string, x: number, y: number, z: number, distance: number, lens?: number): Sight => {
+      target.set(x, y, z);
+      return Object.assign(this.sight, { id, distance, lens });
+    };
+
+    const { terrain } = world;
+    for (const f of terrain.deeds?.findsBetween(s - 70, s + 70) ?? []) {
+      if (this.known.has(f.kind) || Math.hypot(f.pad.x - eye.x, f.pad.z - eye.z) > f.pad.radius + 6.5) continue;
+      return found(f.kind, f.pad.x, f.pad.y + (MIDDLE[f.kind] ?? 1.8), f.pad.z, ROOM[f.kind]);
+    }
+    const pride = this.nearestPride(s);
+    if (pride && !this.known.has(pride.kind) && ahead(pride.x, pride.z, 0.72) < 40) return found(pride.kind, pride.x, pride.y + 3.4, pride.z, 17);
+
+    const { company, life } = this;
+    if (company?.herd?.walking && !this.known.has('herd')) {
+      const b = company.herd.beasts[Math.floor(company.herd.beasts.length / 2)];
+      if (ahead(b.x, b.z, 0.8) < 34) return found('herd', b.x, world.height(b.x, b.z) + 1, b.z, 11);
+    }
+    const { train } = company ?? {};
+    if (train?.running && !this.known.has('train') && train.nose > 12 && train.nose < train.rail.length) {
+      const m = train.nose - 8;
+      const [x, z] = [train.rail.at(train.rail.x, m), train.rail.at(train.rail.z, m)];
+      if (ahead(x, z, 0.6) < 75) return found('train', x, train.rail.at(train.rail.y, m) + 2.4, z, 22);
+    }
+    const { nearest } = life.balloons ?? {};
+    if (nearest && !this.known.has('balloons') && ahead(nearest.x, nearest.z, 0.85) < 240) return found('balloons', nearest.x, nearest.y - 12, nearest.z, 0, 40);
+    const { latest } = life.fireworks ?? {};
+    if (latest && !this.known.has('fireworks') && latest.age > 0.45 && latest.age < 1 && ahead(latest.x, latest.z, 0.75) < 190) return found('fireworks', latest.x, latest.y - 14, latest.z, 0, 48);
+
+    // The sky: only when it is there for a while and in front.
+    const away = (id: string, x: number, z: number, up: number) => found(id, eye.x + x * 200, eye.y + up * 200, eye.z + z * 200, 0);
+    if (mood.rainbow > 0.55 && !this.known.has('rainbow')) {
+      const side = mood.sunDir.x > 0 ? -0.6 : 0.6;
+      if (side * lx + 0.8 * lz > 0.8) return away('rainbow', side, 0.8, 0.22);
+    }
+    if (star && mood.meteors > 0.5 && star.x * lx + star.z * lz > 0.5 && !this.known.has('meteors')) return away('meteors', star.x, star.z, Math.min(0.32, star.y));
+    this.patience = mood.aurora > 0.55 || weather.dust > 0.85 ? this.patience + 0.15 : 0;
+    if (this.patience > 1.2) {
+      if (mood.aurora > 0.55 && !this.known.has('aurora')) return away('aurora', lx, lz, 0.3);
+      if (weather.dust > 0.85 && !this.known.has('dust')) return away('dust', lx, lz, 0.05);
+    }
+    return null;
+  }
+
+  private nearestPride(s: number) {
+    const { world } = this;
+    const { terrain } = world;
+    const stretch = Math.floor((s + 20) / ROAD_STEP / STRETCH);
+    if (terrain.land.plot(stretch, 1) !== 'village' && terrain.land.plot(stretch, -1) !== 'village') return null;
+    if (this.pride?.stretch === stretch) return this.pride.kind ? this.pride : null;
+    const { pride } = settlementAt(terrain, stretch, STRETCH);
+    const p = world.stretchProps(stretch).find((q) => q.kind === pride.kind);
+    this.pride = { stretch, kind: p ? p.kind : '', x: p?.x ?? 0, y: p?.y ?? 0, z: p?.z ?? 0 };
+    return p ? this.pride : null;
+  }
+}

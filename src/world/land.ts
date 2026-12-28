@@ -1,3 +1,4 @@
+import type { LandMix, LandName, Lands } from './lands';
 import { clamp, hashInts, lerp, mulberry32, smoothstep } from '../core/rng';
 import { ROAD_STEP, type Road } from './road';
 
@@ -20,6 +21,10 @@ export interface Ford {
   level: number;
   phase: number;
 }
+
+/** How likely lakes and fords are in every country. */
+const LAKES: LandMix = { forest: 0.62, steppe: 0.3, lakes: 0.98, taiga: 0.6, red: 0.1 };
+const FORDS: LandMix = { forest: 0.92, steppe: 0.6, lakes: 1, taiga: 0.95, red: 0.35 };
 
 export type Plot = 'wild' | 'meadow' | 'wheat' | 'sunflower' | 'pasture' | 'hay' | 'village';
 
@@ -48,6 +53,14 @@ export function shoreRadius(l: Lake, a: number): number {
 export const streamBend = (f: Ford, t: number) => 9 * Math.sin(t / 34 + f.phase) * smoothstep(12, 60, Math.abs(t));
 export const streamLevel = (f: Ford, t: number) => f.level + t * 0.016;
 
+/** What is beside the road in countries with habits of their own; the forest has the original mixture. */
+const FIELDS: Partial<Record<LandName, [Plot, number][]>> = {
+  steppe: [['wheat', 0.27], ['sunflower', 0.15], ['pasture', 0.13], ['hay', 0.14], ['meadow', 0.17]],
+  lakes: [['meadow', 0.34], ['pasture', 0.1], ['hay', 0.05]],
+  taiga: [['meadow', 0.12]],
+  red: [],
+};
+
 /** Lakes, streams and fields. They follow from the finished road and never change its shape. */
 export class Land {
   private readonly lakes = new Map<number, Lake | null>();
@@ -60,6 +73,7 @@ export class Land {
   constructor(
     private readonly seed: number,
     private readonly road: Road,
+    private readonly lands: Lands,
   ) {}
 
   lakeIn(block: number): Lake | null {
@@ -113,7 +127,7 @@ export class Land {
 
   private findLake(block: number): Lake | null {
     const rng = mulberry32(hashInts(this.seed, 601, block));
-    if (rng() > 0.62) return null;
+    if (rng() > this.lands.value((block + 0.5) * LAKE_BLOCK, LAKES)) return null;
     const { road } = this;
     const s = Math.max(260, (block + rng()) * LAKE_BLOCK);
     const radius = lerp(26, 62, rng());
@@ -143,7 +157,7 @@ export class Land {
 
   private findFord(block: number): Ford | null {
     const rng = mulberry32(hashInts(this.seed, 602, block));
-    if (rng() > 0.92) return null;
+    if (rng() > this.lands.value((block + 0.5) * FORD_BLOCK, FORDS)) return null;
     const { road } = this;
     const phase = rng() * 6.28;
     const skew = (rng() - 0.5) * 0.5;
@@ -197,8 +211,18 @@ export class Land {
     const twin = mulberry32(hashInts(this.seed, 603, index >> 1))();
     const s = (index + 0.5) * PLOT_LENGTH;
     for (const f of this.fordsNear(s)) if (Math.abs(f.s - s) < PLOT_LENGTH / 2 + 30) return 'wild';
-    if (twin < 0.085) return this.lakeBeside(s, side) ? 'meadow' : 'village';
+    const country = this.lands.at(s);
+    if (twin < (this.lands.varied ? 0.14 : 0.085)) return this.lakeBeside(s, side) ? 'meadow' : 'village';
     const roll = mulberry32(hashInts(this.seed, 604, index, side))();
+    const table = FIELDS[country];
+    let left = roll;
+    if (table) {
+      for (const [name, share] of table) {
+        if (left < share) return name !== 'wild' && name !== 'meadow' && this.lakeBeside(s, side) ? 'meadow' : name;
+        left -= share;
+      }
+      return 'wild';
+    }
     const kind: Plot =
       roll < 0.46 ? 'wild' : roll < 0.63 ? 'meadow' : roll < 0.75 ? 'wheat' : roll < 0.82 ? 'sunflower' : roll < 0.92 ? 'pasture' : 'hay';
     return kind !== 'wild' && kind !== 'meadow' && this.lakeBeside(s, side) ? 'meadow' : kind;

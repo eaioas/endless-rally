@@ -3,9 +3,12 @@ import { Sound } from '../audio/sound';
 import { Controls, type Action } from '../core/input';
 import { Pacer } from '../core/pacer';
 import { clamp } from '../core/rng';
-import { QUALITIES, loadSettings, loadStats, saveSettings, saveStats, type Quality, type TimeOption } from '../core/save';
+import { QUALITIES, loadAlbum, loadSettings, loadStats, saveSettings, saveSight, saveStats, type Quality, type TimeOption } from '../core/save';
 import { TouchControls, isTouchDevice } from '../core/touch';
+import { ALBUM, albumEntry } from '../modes/album';
 import { Autopilot } from '../modes/autopilot';
+import { CoDriver, signAhead } from '../modes/codriver';
+import type { PaceNotes } from '../modes/paceNotes';
 import { RESET_PENALTY, STAGE_START, type StageDef } from '../modes/stage';
 import { withAssists, withDrift } from '../physics/assists';
 import type { CarInput } from '../physics/car';
@@ -20,12 +23,20 @@ import { REACHES } from '../render/worldView';
 import { Hud } from '../ui/hud';
 import { Menu } from '../ui/menu';
 import { TuningPanel, loadTuning } from '../ui/tuning';
-import { SEASON_LABELS, WEATHER_LABELS } from '../world/climate';
+import { WEATHER_LABELS } from '../world/climate';
+import { LAND_LABELS, type LandName } from '../world/lands';
+import { STRETCH } from '../world/props';
+import { ROAD_STEP, type Road } from '../world/road';
+import { festive, settlementAt } from '../world/settlement';
 import { newSample, type GroundSample } from '../world/terrain';
 import { Air } from './air';
 import { Feedback } from './feedback';
+import { FreeRun } from './freeRun';
+import { Photographer } from './photo';
 import { goFullScreen, onTap, touchHint, wakeTilt } from './phone';
 import { Rescue } from './rescue';
+import { Scout, type Sight } from './scout';
+import { surroundings } from './surroundings';
 import { createSession, disposeSession, type Session, type SessionOptions } from './session';
 import { TimedRun } from './timedRun';
 
@@ -78,6 +89,8 @@ export class Game {
   /** Metres along the road, and from its edge: negative = on the road. */
   s = 0;
   private offset = 0;
+  /** Metres to the left of the middle of the road. */
+  private aside = 0;
   private driven = 0;
   /** Part of `driven` already added to the totals. */
   private counted = 0;
@@ -87,12 +100,21 @@ export class Game {
   private ticks = 0;
   clock = 0;
   private last = 0;
+  /** Seconds since the background sounds were last asked about the place. */
+  private listened = 0;
   private place = '';
+  private land: LandName | null = null;
+  private village = -1;
+  private dusty = false;
+  private readonly album = new Set(loadAlbum());
+  private codriver = new CoDriver();
+  private readonly photographer = new Photographer();
+  private scout!: Scout;
   private surface: SurfaceName = 'gravel';
 
   constructor(container: HTMLElement) {
     this.stage = new Stage(container);
-    this.stage.root.add(this.chase.camera);
+    this.stage.root.add(this.chase.camera, this.photographer.camera);
     this.takeCar();
     this.controls = new Controls((a) => this.act(a));
     this.touch = new TouchControls(this.settings);
@@ -114,6 +136,7 @@ export class Game {
         document.body.classList.toggle('arranging', on);
       },
       tilt: () => this.touch.enableTilt(),
+      tryVoice: () => this.sound.tryCoDriver(),
       changed: () => {
         this.applySettings();
         this.passTuning();
@@ -165,7 +188,7 @@ export class Game {
     (this.model as CarModel | undefined)?.dispose();
     this.model = new CarModel(this.spec.id, LIVERIES[this.settings.livery] ?? LIVERIES[0]);
     this.stage.root.add(this.model.root);
-    this.sound.setEngine(this.spec.sound);
+    this.sound.setEngine(this.spec.id);
     (this.tuning as TuningPanel | undefined)?.dispose();
     this.tuning = new TuningPanel(
       this.spec,
@@ -199,9 +222,15 @@ export class Game {
     this.counted = 0;
     this.ticks = 0;
     this.autopilot = false;
+    this.land = null;
+    this.village = -1;
     this.air.calm();
     this.putOnRoad(options.start);
-    const { car, view } = this.session;
+    const { car, view, world, life, company } = this.session;
+    if (company) this.session.free = new FreeRun(options.seed, world, this.stage.root, this.stats, this.hud, this.sound, company);
+    this.codriver = new CoDriver();
+    this.scout = new Scout(world, life, company, this.album);
+    this.dusty = false;
     view.update(car.position.x, car.position.z, 0, Infinity);
     this.stage.warm(this.chase.camera);
     return this.session;
@@ -213,7 +242,7 @@ export class Game {
     this.lastStart = () => this.startFree();
     this.settings.road ||= Math.random().toString(36).slice(2, 8);
     saveSettings(this.settings);
-    this.build({ seed: this.settings.road, climate: { season: this.settings.season, weather: 'auto' }, start: FREE_START, relief: this.settings.relief });
+    this.build({ seed: this.settings.road, climate: { season: this.settings.season, weather: 'auto', lively: true, deeds: this.settings.events }, start: FREE_START, relief: this.settings.relief });
     this.air.hour = this.settings.time === 'cycle' ? 9 : HOURS[this.settings.time];
     this.hud.endStage();
     this.enter('drive');
@@ -251,12 +280,13 @@ export class Game {
 
   /** The drive shown behind the menu. */
   private rebuildDemo() {
-    this.build({ seed: this.settings.road || 'rally', climate: { season: this.settings.season, weather: 'auto' }, start: DEMO_START, relief: this.settings.relief });
+    this.build({ seed: this.settings.road || 'rally', climate: { season: this.settings.season, weather: 'auto', lively: true, deeds: this.settings.events }, start: DEMO_START, relief: this.settings.relief });
     this.air.hour = this.settings.time === 'cycle' ? 10 : HOURS[this.settings.time];
   }
 
   enter(state: State) {
     this.state = state;
+    if (state !== 'drive') this.sound.hush();
     this.controls.enabled = state === 'drive';
     this.touch.show(this.fingers && state === 'drive');
     if (state === 'drive') {
@@ -304,6 +334,7 @@ export class Game {
           return;
         }
         this.autopilot = !this.autopilot;
+        this.session.free?.interrupt();
         this.hud.toast(this.autopilot ? 'Автопилот включён' : 'Управление у вас');
         break;
     }
@@ -318,11 +349,13 @@ export class Game {
     this.before.rotation.copy(car.rotation);
     this.chase.snap(car, car.position);
     this.rescue.clear();
+    this.session.free?.interrupt();
   }
 
   private applySettings() {
     this.stage.painter.lines = this.settings.pixels;
     this.sound.setVolume(this.settings.volume);
+    this.sound.setCoDriver(this.settings.voice, this.settings.codriver);
     this.controls.sensitivity = this.settings.sensitivity;
     this.touch.apply();
     const { quality, found } = this.settings;
@@ -406,8 +439,10 @@ export class Game {
     if (this.ticks % 4 === 0) {
       const g = world.locate(car.position.x, car.position.z, this.spot);
       this.offset = g.d - g.halfWidth;
+      this.aside = g.u;
       this.s = world.progress(car.position.x, car.position.z);
     }
+    if (driving && !this.autopilot) this.session.free?.step(DT, car, this.s, this.offset, this.aside);
     if (timed) {
       const result = timed.step(DT, car, this.spec.id, this.s, this.offset);
       if (result && driving) {
@@ -418,9 +453,31 @@ export class Game {
     }
     if (this.ticks % 24 === 0) {
       this.surface = world.surfaceName(car.position.x, car.position.z);
-      this.place = `${SEASON_LABELS[world.climate.seasonAt(this.s)]}, ${WEATHER_LABELS[world.climate.weatherAt(this.s)]}`;
+      const dust = this.air.weather.dust > 0.4;
+      this.place = `${world.climate.labelAt(this.s)}, ${dust ? 'пыльная буря' : WEATHER_LABELS[world.climate.weatherAt(this.s)]}`;
+      if (dust && !this.dusty && driving) this.hud.toast('Пыльная буря: впереди почти ничего не видно', 3);
+      this.dusty = dust;
+      this.greet();
     }
     if (this.ticks % 600 === 0) world.prune(car.position.x, car.position.z, 700);
+  }
+
+  /** Says where one has just arrived. */
+  private greet() {
+    const { terrain } = this.session.world;
+    const { lands } = terrain;
+    const stretch = Math.floor(this.s / ROAD_STEP / STRETCH);
+    const inside = terrain.land.plot(stretch, 1) === 'village' || terrain.land.plot(stretch, -1) === 'village';
+    const village = inside ? stretch >> 1 : -1;
+    if (village >= 0 && village !== this.village && this.state === 'drive') {
+      const { pride } = settlementAt(terrain, stretch, STRETCH);
+      this.hud.toast(`${pride.name}: ${festive(terrain, village) ? 'сегодня праздник' : pride.about}`, 3.5);
+    }
+    if (village >= 0) this.village = village;
+    const land = lands.at(this.s);
+    if (land === this.land) return;
+    if (this.land && lands.varied && this.state === 'drive') this.hud.toast(LAND_LABELS[land], 3);
+    this.land = land;
   }
 
   // --- Drawing
@@ -485,20 +542,88 @@ export class Game {
     const dot = (settings.pixels > 0 ? settings.pixels : window.innerHeight * Math.min(window.devicePixelRatio, 2)) / 190;
     effects.update(dt, car, shown.position, this.chase.camera, weather, season, mood, this.tint, dot);
     model.setDirt(effects.dirt, effects.dirtColor);
-    if (dt > 0) life.update(dt, car, mood.dark, weather.storm);
+    if (dt > 0) {
+      this.company(dt);
+      life.update(dt, car, mood.dark, weather.storm, { hour: this.morning(), calm: clamp(1.3 - weather.cloud * 1.6 - weather.wind - season.winter * 0.5, 0, 1), wind: weather.wind });
+    }
     timed?.draw(shown.position, this.s);
+    this.session.free?.draw(shown.position, shown.rotation, car, this.s, this.state !== 'menu');
 
     if (this.state === 'drive') {
       const metres = timed ? Math.max(0, timed.run.finish - this.s) : this.driven;
       this.hud.update(car, metres, timed !== null, this.place, this.surface);
-      this.hud.setNotes(world.terrain.road, timed || settings.signs ? notes.upcoming(this.s, car.speed) : [], this.s);
+      this.callNotes(world.terrain.road, notes);
       const input = this.autopilot ? this.pilot.input : this.controls.state;
       this.feedback.hum(car, input, this.surface, weather, world.climate.winter(this.s), life.cheer);
     } else this.sound.update(null);
+    this.sound.sit(this.chase.view === 'hood' && this.state === 'drive' ? 'cabin' : 'behind');
+    this.listened += dt;
+    if (this.listened > 0.12) {
+      this.sound.listen(this.listened, surroundings(world, air, shown.position.x, shown.position.z, this.s, this.state === 'drive' ? car.velocity.length() : 0));
+      this.listened = 0;
+    }
     this.tuning.update(car);
     this.focus.copy(shown.position).addScaledVector(car.forwardAxis as Vector3, 26);
     view.sight = this.stage.sight;
+    if (this.state === 'drive' && dt > 0) {
+      const sight = this.scout.update(dt, shown.position, this.chase.direction, this.s, mood, weather, this.stage.falling);
+      if (sight) this.collect(sight);
+    }
     this.stage.render(this.chase.camera, this.focus, shown.position);
+  }
+
+  /** Bends and jumps ahead: on the screen and in the words of the co-driver. */
+  private callNotes(road: Road, notes: PaceNotes) {
+    const { settings, s, codriver, hud } = this;
+    const { car, timed } = this.session;
+    const speed = Math.max(0, car.speed);
+    const list = notes.upcoming(s, speed, 12);
+    // In a timed run one always gets some help.
+    const place = settings.notes === 'off' && timed ? 'road' : settings.notes;
+    hud.setNotes(road, place === 'top' ? list.slice(0, 4) : [], s);
+    const sign = place === 'road' ? codriver.sign(list, s, speed) : null;
+    hud.callSign(road, sign, sign ? (sign.now.s - s) / signAhead(speed) : 0);
+    if (document.body.dataset.notes !== place) document.body.dataset.notes = place;
+    if (!settings.codriver) return;
+    const words = codriver.update(list, s, speed);
+    if (words) this.sound.call(words);
+  }
+
+  /** Those on the road go on, and are heard. */
+  private company(dt: number) {
+    const { company, car, free, effects, life, world } = this.session;
+    if (!company || !free) return;
+    company.update(dt, car, this.s);
+    const { road } = world.terrain;
+    for (const v of company.vehicles) {
+      if (v.v < 3 || Math.abs(v.s - this.s) > 130 || Math.random() > dt * v.v * 1.6) continue;
+      const h = road.at(road.heading, v.s);
+      const back = v.s - 2;
+      const x = road.at(road.x, back) + Math.cos(h) * v.u;
+      const z = road.at(road.z, back) - Math.sin(h) * v.u;
+      effects.trail(x, world.height(x, z), z, Math.sin(h) * v.v, Math.cos(h) * v.v);
+    }
+    free.listen(life.railway!.near, life.fireworks!.bangs, this.state === 'drive');
+  }
+
+  /** The hour for the balloons: where the day stands still at noon, the morning lasts. */
+  private morning(): number {
+    return this.air.hour === HOURS.day ? 9 : this.air.hour;
+  }
+
+  /** A new page of the album: one more picture is drawn before the usual one, so nothing flickers. */
+  private collect(sight: Sight) {
+    const { world } = this.session;
+    const photo = this.photographer.take(this.stage, sight, this.shown.position, this.chase.direction, (x, z) => world.height(x, z));
+    this.album.add(sight.id);
+    saveSight(sight.id, photo);
+    const entry = albumEntry(sight.id);
+    this.hud.showPhoto(photo, entry.name, `В альбоме ${this.album.size} из ${ALBUM.length}`);
+    this.sound.shutter();
+    if (entry.group === 'finds') {
+      this.hud.toast(`Тайник найден: ${entry.name.toLowerCase()}`, 3);
+      this.sound.chime();
+    }
   }
 
   private frame(now: number) {

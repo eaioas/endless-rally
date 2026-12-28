@@ -1,18 +1,33 @@
 import { Color, Group, Vector3 } from 'three';
 import { clamp, hashInts, lerp, mulberry32 } from '../../core/rng';
+import type { Company } from '../../modes/company';
 import type { Car } from '../../physics/car';
 import { STRETCH, crowdSpot } from '../../world/props';
+import { PLACE, festive } from '../../world/settlement';
 import { newSample } from '../../world/terrain';
 import type { World } from '../../world/world';
 import { Animals, type Animal } from './animals';
+import { Balloons } from './balloons';
 import { Birds } from './birds';
-import { Crowd, SHIRTS } from './crowd';
+import { Crowd, SHIRTS, type Person } from './crowd';
+import { Fireworks } from './fireworks';
+import { Railway } from './railway';
 import { Sails } from './sails';
+import { Smoke } from './smoke';
 import type { SpeciesName } from './species';
+import { Traffic } from './traffic';
 import { forget } from './troupe';
 
 /** Stretches of road ahead of the car that are already inhabited. */
 const AHEAD = 3;
+
+/** What the sky is like, for those who fly. */
+export interface Skies {
+  hour: number;
+  /** 1 = clear and still. */
+  calm: number;
+  wind: number;
+}
 
 /** Animals, birds, windmill sails and spectators. Purely for the eye: nothing here can be hit. */
 export class Life {
@@ -22,6 +37,13 @@ export class Life {
   private readonly birds: Birds;
   private readonly crowd: Crowd;
   private readonly sails: Sails;
+  private readonly smoke: Smoke;
+  /** Only in a free drive with events. */
+  readonly traffic: Traffic | null = null;
+  readonly railway: Railway | null = null;
+  readonly balloons: Balloons | null = null;
+  readonly fireworks: Fireworks | null = null;
+  private readonly herder: Person = { x: 0, z: 0, y: 0, homeX: 0, homeZ: 0, heading: 0, phase: 1.5, flag: false, shirt: new Color(0x6b4f38), size: 1.02, stretch: -1, calm: true };
   private readonly stretches = new Set<number>();
   private readonly g = newSample();
   private time = 0;
@@ -30,15 +52,25 @@ export class Life {
     private readonly world: World,
     /** Extra places with a crowd on both sides: start and finish of a timed run. */
     private readonly gates: number[] = [],
+    /** Those met on the road; null in a timed run. */
+    private readonly company: Company | null = null,
   ) {
     this.animals = new Animals(world, this.base);
     this.birds = new Birds(world, this.base);
     this.crowd = new Crowd(world, this.base);
     this.sails = new Sails(world, this.base);
-    this.root.add(this.animals.root, this.birds.root, this.crowd.root, this.sails.root);
+    this.smoke = new Smoke(world, this.base);
+    this.root.add(this.animals.root, this.birds.root, this.crowd.root, this.sails.root, this.smoke.root);
+    if (company) {
+      this.traffic = new Traffic(world, this.base);
+      this.railway = new Railway(world, this.base);
+      this.balloons = new Balloons(world, this.base);
+      this.fireworks = new Fireworks(world, this.base);
+      this.root.add(this.traffic.root, this.railway.root, this.balloons.root, this.fireworks.root);
+    }
   }
 
-  update(dt: number, car: Car, dark: number, storm: number) {
+  update(dt: number, car: Car, dark: number, storm: number, skies?: Skies) {
     this.time += dt;
     const { x, z } = car.position;
     const here = Math.floor(this.world.terrain.road.indexAtZ(z) / STRETCH);
@@ -53,10 +85,39 @@ export class Life {
       this.populate(k);
     }
     this.base.set(Math.round(x / 64) * 64, 0, Math.round(z / 64) * 64);
-    this.animals.update(dt, car, this.time);
+    if (this.company && skies) this.meet(dt, x, z, dark, storm, skies);
+    this.animals.update(dt, car, this.time, this.company?.herd?.beasts ?? []);
     this.birds.update(dt, car, this.time, dark > 0.6 || storm > 0.5);
     this.crowd.update(dt, car, this.time);
     this.sails.update(x, z, this.time);
+    this.smoke.update(x, z, this.time, dark);
+  }
+
+  private meet(dt: number, x: number, z: number, dark: number, storm: number, skies: Skies) {
+    const { herd, vehicles, train } = this.company!;
+    const list = this.crowd.list as Person[];
+    const shown = list.includes(this.herder);
+    if (herd) {
+      const { x: hx, z: hz, heading } = herd.herder;
+      Object.assign(this.herder, { x: hx, z: hz, homeX: hx, homeZ: hz, heading });
+      if (!shown) list.push(this.herder);
+    } else if (shown) list.splice(list.indexOf(this.herder), 1);
+    this.traffic!.update(vehicles, x, z);
+    this.railway!.update(train, x, z, this.time, dark, skies.wind);
+    const s = this.world.routeAt(z);
+    this.balloons!.update(x, z, s, this.time, skies.hour, skies.calm);
+    // The feast goes on until one has left it well behind.
+    const { terrain } = this.world;
+    let feast: { x: number; z: number } | null = null;
+    if (dark > 0.5 && storm < 0.5) {
+      for (let id = Math.max(0, Math.floor((s - 200) / PLACE)); id <= Math.floor((s + 420) / PLACE); id++) {
+        if ((terrain.land.plot(id * 2, 1) !== 'village' && terrain.land.plot(id * 2, -1) !== 'village') || !festive(terrain, id)) continue;
+        // Behind the last houses, where the one who comes can see it best.
+        const middle = clamp(s + 85, (id + 0.4) * PLACE, (id + 1.1) * PLACE);
+        feast = { x: terrain.road.at(terrain.road.x, middle), z: terrain.road.at(terrain.road.z, middle) };
+      }
+    }
+    this.fireworks!.update(dt, feast, x, z);
   }
 
   /** How close the nearest cheering crowd is, 0..1, for the sound. */
@@ -64,13 +125,13 @@ export class Life {
     return this.crowd.cheer;
   }
 
-  private place(i: number, u: number): { x: number; z: number; ok: boolean } {
+  private place(i: number, u: number, room = 3): { x: number; z: number; ok: boolean } {
     const road = this.world.terrain.road;
     const h = road.heading[i];
     const x = road.x[i] + Math.cos(h) * u;
     const z = road.z[i] - Math.sin(h) * u;
     const g = this.world.locate(x, z, this.g);
-    return { x, z, ok: g.water < g.y && g.d > g.halfWidth + 3 };
+    return { x, z, ok: g.water < g.y && g.d > g.halfWidth + room && !this.world.terrain.deeds?.taken(x, z, g.s, g.d) };
   }
 
   /** Who lives along one stretch of road. The same stretch always gets the same company. */
@@ -124,7 +185,7 @@ export class Life {
     }
     for (const b of this.birds.list) if (b.stretch === k) b.y = this.world.height(b.x, b.z);
 
-    const spots: { index: number; side: number; people: number }[] = [];
+    const spots: { index: number; side: number; people: number; close?: boolean }[] = [];
     const spot = crowdSpot(terrain, k, rally);
     if (spot) spots.push(spot);
     for (const s of this.gates) {
@@ -132,10 +193,14 @@ export class Life {
       if (i >= first && i < first + STRETCH) spots.push({ index: i, side: 1, people: 26 }, { index: i, side: -1, people: 26 });
     }
     const cold = climate.winter(first * 2) > 0.5;
-    for (const { index, side, people } of spots) {
+    if (festive(terrain, k >> 1)) {
+      // On a holiday the whole village stands along the road.
+      for (const side of [1, -1]) if (land.plot(k, side) === 'village') for (const at of [16, 48]) spots.push({ index: first + at, side, people: 11, close: true });
+    }
+    for (const { index, side, people, close } of spots) {
       for (let n = 0; n < people; n++) {
         const i = clamp(index + Math.round((rng() - 0.5) * 17), 0, road.x.length - 1);
-        const at = this.place(i, side * (road.halfWidth[i] + 6 + rng() * 3.4));
+        const at = close ? this.place(i, side * (road.halfWidth[i] + 2 + rng() * 2.4), 1.4) : this.place(i, side * (road.halfWidth[i] + 6 + rng() * 3.4));
         if (!at.ok) continue;
         this.crowd.list.push({
           x: at.x,
@@ -164,7 +229,7 @@ export class Life {
   }
 
   dispose() {
-    for (const t of [this.animals, this.birds, this.crowd, this.sails]) t.dispose();
+    for (const t of [this.animals, this.birds, this.crowd, this.sails, this.smoke, this.traffic, this.railway, this.balloons, this.fireworks]) t?.dispose();
     this.root.removeFromParent();
   }
 }

@@ -4,10 +4,12 @@ import type { Car } from '../../physics/car';
 import type { RoadState, SeasonMix, Weather } from '../../world/climate';
 import { newSample, type GroundSample } from '../../world/terrain';
 import type { World } from '../../world/world';
+import { air } from '../atmosphere';
 import type { Mood } from '../mood';
 import type { GroundPaint } from '../groundPaint';
 import { Debris } from './debris';
 import { Precipitation } from './precipitation';
+import { Rain } from './rain';
 import { Motes, Puffs } from './puffs';
 import { Tracks } from './tracks';
 
@@ -31,6 +33,7 @@ export class Effects {
   private readonly fillLight = new Color();
   private readonly tracks = new Tracks();
   private readonly fall = new Precipitation();
+  private readonly rain: Rain;
   private readonly due = [0, 0, 0, 0];
   private readonly g: GroundSample = newSample();
   private readonly state: RoadState = { dirt: 0, mud: 0, wet: 0, snow: 0, ice: 0, leaves: 0 };
@@ -40,14 +43,13 @@ export class Effects {
   private readonly v = new Vector3();
   private readonly side = new Vector3();
   private readonly wind = new Vector3();
-  private readonly lastCamera = new Vector3();
-  private readonly cameraSpeed = new Vector3();
 
   constructor(
     private readonly world: World,
     private readonly paint: GroundPaint,
   ) {
-    this.root.add(this.tracks.mesh, this.hard.mesh, this.hot.mesh, this.puffs.mesh, this.motes.points, this.fall.group);
+    this.rain = new Rain(world);
+    this.root.add(this.rain.root, this.tracks.mesh, this.hard.mesh, this.hot.mesh, this.puffs.mesh, this.motes.points, this.fall.group);
   }
 
   reset() {
@@ -56,7 +58,6 @@ export class Effects {
 
   update(dt: number, car: Car, position: Vector3, camera: PerspectiveCamera, weather: Weather, season: SeasonMix, mood: Mood, light: Color, dot: number) {
     if (dt > 0) {
-      this.cameraSpeed.copy(camera.position).sub(this.lastCamera).divideScalar(dt).clampLength(0, 70);
       this.wheels(dt, car);
       this.wind.set(weather.wind * 5, 0, weather.wind * 2);
       this.sunLight.copy(mood.sun).multiplyScalar(mood.sunPower * 0.24);
@@ -68,9 +69,11 @@ export class Effects {
       this.motes.update(dt, camera, season, mood.dark, weather.fall, weather.wind, daylight, dot);
       this.soil(dt, car, weather);
     }
-    this.lastCamera.copy(camera.position);
     const winter = this.world.climate.winter(this.world.routeAt(position.z));
-    this.fall.update(dt, camera, this.cameraSpeed, weather, winter, light, dot);
+    const wet = winter <= 0.5 && weather.dust <= 0.03 ? weather.fall : 0;
+    this.fall.update(dt, camera, weather, winter, light, dot);
+    air.uRain.value = wet;
+    this.rain.update(dt, camera, position, car, wet, weather.wind, light, dot * 190);
   }
 
   private wheels(dt: number, car: Car) {
@@ -183,6 +186,19 @@ export class Effects {
     }
   }
 
+  /** Dust behind somebody else's wheels. */
+  trail(x: number, y: number, z: number, vx: number, vz: number) {
+    const g = this.world.locate(x, z, this.g);
+    const st = this.world.roadState(g.s, this.state);
+    if (st.wet > 0.45 || st.mud > 0.4 || g.d > g.halfWidth) return;
+    this.paint.at(g, x, z, this.color);
+    if (st.snow > 0.4) this.color.copy(POWDER);
+    else this.color.lerp(DUST, 0.45);
+    this.at.set(x + (Math.random() - 0.5) * 1.6, y + 0.15, z + (Math.random() - 0.5) * 0.6);
+    this.v.set(vx * 0.2 + (Math.random() - 0.5), 0.5 + Math.random() * 0.6, vz * 0.2 + (Math.random() - 0.5));
+    this.puffs.spawn(this.at, this.v, this.color, 0.35 + Math.random() * 0.2, 3, 1.4 + Math.random(), -0.35, 1.4, 0.45);
+  }
+
   /** Flame from the exhaust. at = tip of the pipe in the world. */
   flame(at: Vector3, car: Car) {
     const back = car.forwardAxis as Vector3;
@@ -225,6 +241,7 @@ export class Effects {
     this.hot.dispose();
     this.tracks.dispose();
     this.fall.dispose();
+    this.rain.dispose();
     this.root.removeFromParent();
   }
 }

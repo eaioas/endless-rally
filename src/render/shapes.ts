@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, Color } from 'three';
+import { BoxGeometry, BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, IcosahedronGeometry, TorusGeometry, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 type V3 = [number, number, number];
@@ -58,3 +58,70 @@ export function taper(
   ];
   return block(quad(y0, bottom), quad(y1, top), hex);
 }
+
+export const box = (w: number, h: number, l: number, x: number, y: number, z: number, color: number, rz = 0) =>
+  paint(new BoxGeometry(w, h, l).rotateZ(rz).translate(x, y, z), color);
+export const pole = (r0: number, r1: number, h: number, color: number, sides = 5) =>
+  paint(new CylinderGeometry(r1, r0, h, sides).translate(0, h / 2, 0), color);
+export const branch = (length: number, y: number, turn: number, lean: number, color: number, r = 0.06) =>
+  paint(new CylinderGeometry(r * 0.4, r, length, 4).translate(0, length / 2, 0).rotateZ(lean).rotateY(turn).translate(0, y, 0), color);
+
+/** Blends flat facets with a round normal: the crown keeps its cut shape but takes light softly. */
+export function soften(g: BufferGeometry, cy: number, amount: number): BufferGeometry {
+  g.computeVertexNormals();
+  const p = g.attributes.position;
+  const n = g.attributes.normal;
+  const a = new Vector3();
+  const b = new Vector3();
+  for (let i = 0; i < p.count; i++) {
+    a.set(p.getX(i), (p.getY(i) - cy) * 0.8 + 0.4, p.getZ(i)).normalize();
+    b.set(n.getX(i), n.getY(i), n.getZ(i)).lerp(a, amount).normalize();
+    n.setXYZ(i, b.x, b.y, b.z);
+  }
+  return g;
+}
+
+/** Lumpy ball: an icosahedron with pushed-about corners. The same corner always moves the same way. */
+export function blob(r: number, x: number, y: number, z: number, squash: number, grey: number, detail = 1): BufferGeometry {
+  const g = new IcosahedronGeometry(r, detail);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const [px, py, pz] = [p.getX(i), p.getY(i), p.getZ(i)];
+    const k = 1 + 0.16 * Math.sin(px * 5.1 + x * 9) * Math.cos(pz * 4.3 + z * 7) + 0.08 * Math.sin(py * 7.7 + y);
+    p.setXYZ(i, px * k, py * k * squash, pz * k);
+  }
+  return paint(g.translate(x, y, z), grey);
+}
+
+export function crown(cy: number, parts: BufferGeometry[]): BufferGeometry {
+  return soften(merge(parts), cy, 0.62);
+}
+
+/** Small balls sprinkled over a crown: berries, hips or blossom. */
+export function beads(spots: [number, number, number][], r: number): BufferGeometry {
+  return merge(spots.map(([x, y, z]) => paint(new IcosahedronGeometry(r, 0).scale(1, 0.8, 1).translate(x, y, z), 0xffffff)));
+}
+
+/** Upright cylinder with its foot at y. */
+export const cyl = (r0: number, r1: number, h: number, x: number, y: number, z: number, color: number, sides = 8) => paint(new CylinderGeometry(r1, r0, h, sides).translate(x, y + h / 2, z), color);
+/** Lying cylinder; along = 'x' or 'z'. */
+export const lying = (r: number, l: number, x: number, y: number, z: number, along: 'x' | 'z', color: number, sides = 8) => {
+  const g = new CylinderGeometry(r, r, l, sides);
+  return paint((along === 'x' ? g.rotateZ(Math.PI / 2) : g.rotateX(Math.PI / 2)).translate(x, y, z), color);
+};
+export const cone = (r: number, h: number, x: number, y: number, z: number, color: number, sides = 8) => paint(new ConeGeometry(r, h, sides).translate(x, y + h / 2, z), color);
+export const ball = (r: number, x: number, y: number, z: number, color: number, sx = 1, sy = 1, sz = 1, detail = 1) => paint(new IcosahedronGeometry(r, detail).scale(sx, sy, sz).translate(x, y, z), color);
+export const bar = (a: V3, b: V3, r: number, color: number) => {
+  const [dx, dy, dz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const l = Math.hypot(dx, dy, dz);
+  const g = new CylinderGeometry(r, r, l, 5);
+  return paint(g.rotateX(Math.acos(dy / l)).rotateY(Math.atan2(dx, dz)).translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2), color);
+};
+export const ring = (r: number, thick: number, x: number, y: number, z: number, color: number) => paint(new TorusGeometry(r, thick, 5, 14).translate(x, y, z), color);
+
+/** Which of the seven strokes every figure uses: top, two upper sides, middle, two lower sides, bottom. */
+export const FIGURES = ['1110111', '0010010', '1011101', '1011011', '0111010', '1101011', '1101111', '1010010', '1111111', '1111011'];
+/** Middle and size of every stroke in a figure that is 1 wide and 2 high. */
+export const STROKES: [x: number, y: number, wide: boolean][] = [
+  [0, 0.9, true], [-0.42, 0.45, false], [0.42, 0.45, false], [0, 0, true], [-0.42, -0.45, false], [0.42, -0.45, false], [0, -0.9, true],
+];

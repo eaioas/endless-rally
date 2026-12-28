@@ -1,19 +1,27 @@
+import type { DeedKind, DeedPlan } from '../world/deeds';
 import type { Land } from '../world/land';
 import { ROAD_STEP, type Road } from '../world/road';
 
 export interface PaceNote {
-  kind: 'corner' | 'jump' | 'climb' | 'descent' | 'ford';
+  kind: 'corner' | 'jump' | 'climb' | 'descent' | 'ford' | 'deed';
   /** Where it starts and ends, metres along the road. */
   s: number;
   end: number;
-  /** 1 = left, -1 = right, 0 for a jump. */
+  /** 1 = left, -1 = right, 0 for a jump. For an event: the side it is on. */
   dir: number;
   /** 1 = hairpin, 2 slow ... 6 almost straight. */
   grade: number;
   degrees: number;
   /** Steepness of a climb or descent, percent. */
   slope?: number;
+  /** What there is to do. */
+  deed?: DeedKind;
 }
+
+/** Those worth a sign. Slow cars and dust are seen without one. */
+const DEEDS: Partial<Record<DeedKind, string>> = { drift: 'Участок заноса', radar: 'Радар', jump: 'Дальний прыжок', train: 'Поезд', herd: 'Стадо', tree: 'Упавшее дерево', wash: 'Размытая дорога' };
+/** These ask for care, the others are for fun. */
+export const HAZARDS: ReadonlySet<DeedKind> = new Set<DeedKind>(['herd', 'tree', 'wash']);
 
 const BEND = 1 / 260;
 
@@ -29,6 +37,7 @@ export function gradeFor(radius: number): number {
 export function noteText(n: PaceNote): string {
   if (n.kind === 'jump') return 'Трамплин';
   if (n.kind === 'ford') return 'Брод';
+  if (n.deed) return DEEDS[n.deed]!;
   if (n.kind === 'climb') return `Подъём ${n.slope}%`;
   if (n.kind === 'descent') return `Спуск ${n.slope}%`;
   const side = n.dir > 0 ? 'Левый' : 'Правый';
@@ -47,6 +56,7 @@ export class PaceNotes {
     private readonly road: Road,
     from: number,
     private readonly land?: Land,
+    private readonly deeds: DeedPlan | null = null,
   ) {
     this.index = Math.floor(from / ROAD_STEP);
     this.fordsTo = from;
@@ -67,6 +77,7 @@ export class PaceNotes {
       }
       this.watchHill();
     }
+    this.watchDeeds(s);
     this.watchFords(s);
     for (; this.jump < road.jumps.length && road.jumps[this.jump].s < s; this.jump++) {
       const j = road.jumps[this.jump];
@@ -99,6 +110,20 @@ export class PaceNotes {
     }
     if (!this.hill && start !== 0) this.hill = { from: index, dir: start, peak: 0, startY: road.y[index] };
     if (this.hill) this.hill.peak = Math.max(this.hill.peak, Math.abs(rise));
+  }
+
+  private deed = 0;
+
+  private watchDeeds(s: number) {
+    if (!this.deeds) return;
+    this.deeds.ensure(s);
+    const { list } = this.deeds;
+    for (; this.deed < list.length && list[this.deed].from < s; this.deed++) {
+      const { kind, from: start, to, side, rail } = list[this.deed];
+      if (!DEEDS[kind]) continue;
+      const from = kind === 'herd' ? to - 25 : kind === 'tree' ? (start + to) / 2 : start;
+      this.add({ kind: 'deed', deed: kind, s: from, end: from + 14, dir: rail?.side ?? side, grade: 0, degrees: 0 });
+    }
   }
 
   private fordsTo: number;
@@ -162,6 +187,13 @@ export function tulip(road: Road, n: PaceNote, size = 40): { path: string; head:
     const wave = (y: number) => `M5 ${y}q5 -6 10 0t10 0t10 0`;
     return { path: wave(14) + wave(23) + wave(32), head: '' };
   }
+  if (n.deed === 'jump') return { path: 'M3 33H14L22 23M27 14Q33 10 37 18', head: 'M22 23L15 31H22Z' };
+  if (n.deed === 'train') return { path: 'M6 27V13H20V9H33V27ZM11 31V32M20 31V32M29 31V32M25 14H29V19H25Z', head: '' };
+  if (n.deed === 'herd') return { path: 'M9 18H27V26M9 18V32M14 26V32M22 26V32M27 32V26M27 18L30 12H35V17H29M9 18L5 24M14 26H27', head: '' };
+  if (n.deed === 'tree') return { path: 'M4 30H36M7 26L25 15M18 19L20 10M25 15L34 16M25 15L31 7', head: '' };
+  if (n.deed === 'wash') return { path: 'M5 12Q10 7 15 12T25 12T35 12M8 33L13 21M20 33L20 27M32 33L27 21M20 23V19', head: '' };
+  if (n.deed === 'radar') return { path: 'M5 9H35V25H5ZM20 25V36M11 17H17M21 17H29', head: '' };
+  if (n.deed === 'drift') return { path: 'M9 36Q7 22 19 19T27 4M19 36Q18 29 27 25T36 6', head: '' };
   if (n.kind === 'climb' || n.kind === 'descent') {
     // The steeper the real hill, the steeper the arrow.
     const tilt = Math.min(1, (n.slope ?? 5) / 12) * (n.kind === 'climb' ? 1 : -1);

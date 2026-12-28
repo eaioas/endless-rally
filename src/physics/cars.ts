@@ -21,8 +21,6 @@ export interface CarSpec {
   power: number;
   config: CarConfig;
   engine: EngineSpec;
-  /** Ignition pulses per crank turn, roughness and turbo whistle for the sound. */
-  sound: { fire: number; grit: number; whistle: number };
 }
 
 /** Springs, dampers and roll bars grow with the mass, so every car sits and breathes alike. */
@@ -62,7 +60,6 @@ export const CARS: CarSpec[] = [
       turbo: 0,
       lag: 0.1,
     },
-    sound: { fire: 2, grit: 0.5, whistle: 0.2 },
   },
   {
     id: 'granite',
@@ -101,7 +98,6 @@ export const CARS: CarSpec[] = [
       turbo: 0.42,
       lag: 0.38,
     },
-    sound: { fire: 2.5, grit: 0.75, whistle: 0.9 },
   },
   {
     id: 'swift',
@@ -143,7 +139,6 @@ export const CARS: CarSpec[] = [
       turbo: 0.34,
       lag: 0.26,
     },
-    sound: { fire: 2, grit: 0.7, whistle: 1 },
   },
   {
     id: 'arrow',
@@ -189,7 +184,6 @@ export const CARS: CarSpec[] = [
       turbo: 0,
       lag: 0.1,
     },
-    sound: { fire: 2, grit: 0.55, whistle: 0.5 },
   },
   {
     id: 'hedgehog',
@@ -232,7 +226,6 @@ export const CARS: CarSpec[] = [
       turbo: 0,
       lag: 0.1,
     },
-    sound: { fire: 3, grit: 0.35, whistle: 0 },
   },
 ];
 

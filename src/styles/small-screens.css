@@ -36,6 +36,16 @@
   #menu .board {
     padding: 7px 14px 9px;
   }
+  #menu .photos {
+    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    gap: 7px;
+  }
+  #menu .photos b {
+    font-size: 17px;
+  }
+  #menu .photos span {
+    font-size: 14px;
+  }
   #menu .board b {
     font-size: 22px;
   }
@@ -67,5 +77,9 @@
 @media (prefers-reduced-motion: reduce) {
   #toast {
     transition: none;
+  }
+  #snap,
+  #call .now {
+    animation: none;
   }
 }

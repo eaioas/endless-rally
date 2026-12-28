@@ -3,8 +3,9 @@ import { clamp } from '../core/rng';
 import type { Quality } from '../core/save';
 import { STRETCH, TILE, tileKey } from '../world/props';
 import { newSample, type GroundSample } from '../world/terrain';
+import type { RoadState } from '../world/climate';
 import type { World } from '../world/world';
-import { weave } from './atmosphere';
+import { WET, weave } from './atmosphere';
 import { Builder, type Job, type Task } from './builder';
 import { Grass } from './grass';
 import { EARTH, GroundPaint } from './groundPaint';
@@ -83,7 +84,7 @@ export class WorldView {
   readonly grass: Grass;
   readonly props: PropField;
   private readonly detail: RoadDetail;
-  private readonly ground = weave(new MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+  private readonly ground = weave(new MeshLambertMaterial({ vertexColors: true, flatShading: true }), { ...WET, key: 'road' });
   /**
    * Land knows the shape and colour of its next coarser version and flows into it with distance,
    * so exchanging one tile for the other changes nothing on the screen. plain: x = height, y = where it is fully plain.
@@ -111,6 +112,7 @@ export class WorldView {
   private reach = REACHES.high;
   private readonly g: GroundSample = newSample();
   private readonly color = new Color();
+  private readonly state: RoadState = { dirt: 0, mud: 0, wet: 0, snow: 0, ice: 0, leaves: 0 };
 
   constructor(private readonly world: World) {
     this.paint = new GroundPaint(world);
@@ -282,6 +284,8 @@ export class WorldView {
     const pos = new Float32Array(count * 3);
     const col = new Float32Array(count * 3);
     const across = new Float32Array(count);
+    const wet = new Float32Array(count * 3);
+    const base = Math.floor((first * 2) / 320) * 320;
     const last = COLUMNS.length - 1;
     let n = 0;
     for (let r = 0; r <= STRETCH; r++) {
@@ -290,6 +294,7 @@ export class WorldView {
       const cos = Math.cos(road.heading[i]);
       const sin = Math.sin(road.heading[i]);
       const hw = road.halfWidth[i];
+      const damp = this.world.roadState(s, this.state).wet;
       yield;
       for (let c = 0; c <= last; c++) {
         const side = c <= CENTER ? 1 : -1;
@@ -306,9 +311,10 @@ export class WorldView {
         pos[n + 1] = y;
         pos[n + 2] = z - oz;
         const onRoad = c >= 7 && c <= last - 7;
+        wet.set([u, s - base, onRoad ? damp : 0], n);
         if (onRoad) this.paint.road(s, u, this.color).multiplyScalar(dentTone(terrain.relief.ruts(s, u)));
         else {
-          this.paint.field(ground, this.paint.wild(x, z, 0, this.color));
+          this.paint.field(ground, x, z, this.paint.wild(x, z, 0, this.color));
           if (spec.edge) this.color.lerp(EARTH, (spec.u < 1 ? 0.6 : 0.25) * (1 - this.world.snowAt(x, z) * 0.8));
         }
         this.color.toArray(col, n);
@@ -316,6 +322,7 @@ export class WorldView {
       }
     }
     const mesh = this.groundMesh(this.ground, pos, col, this.roadIndex, ox, oz);
+    mesh.geometry.setAttribute('wetness', new BufferAttribute(wet, 3));
     this.stretches.set(k, mesh);
     this.offsets.set(k, across);
     this.root.add(mesh);
@@ -406,7 +413,7 @@ export class WorldView {
       this.paint.wild(ox + c * cell, oz + r * cell, Math.hypot(dx, dz) / cell, this.color);
       if (near[i * 4] < Infinity) {
         [g.d, g.u, g.s, g.halfWidth] = near.subarray(i * 4, i * 4 + 4);
-        this.paint.field(g, this.color);
+        this.paint.field(g, ox + c * cell, oz + r * cell, this.color);
       }
       this.color.toArray(color, i * 3);
     }

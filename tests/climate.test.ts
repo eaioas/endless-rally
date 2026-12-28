@@ -3,7 +3,7 @@ import { Climate, SEASONS, SEASON_LENGTH, type RoadState, type SeasonMix, type W
 import { World } from '../src/world/world';
 
 const mix = (): SeasonMix => ({ summer: 0, autumn: 0, winter: 0, spring: 0 });
-const sky = (): Weather => ({ fall: 0, fog: 0, cloud: 0, wind: 0, storm: 0 });
+const sky = (): Weather => ({ fall: 0, fog: 0, cloud: 0, wind: 0, storm: 0, dust: 0 });
 const state = (): RoadState => ({ dirt: 0, mud: 0, wet: 0, snow: 0, ice: 0, leaves: 0 });
 
 describe('сезоны', () => {

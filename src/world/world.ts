@@ -36,7 +36,7 @@ export class World implements Ground {
     readonly rally = false,
     relief?: ReliefName,
   ) {
-    this.terrain = new Terrain(seed, relief);
+    this.terrain = new Terrain(seed, relief, climate?.lively ?? false, (climate?.lively && climate.deeds) ?? false);
     this.climate = new Climate(seed, climate);
   }
 
@@ -77,7 +77,16 @@ export class World implements Ground {
   }
 
   roadState(s: number, out: RoadState): RoadState {
-    return roadState(this.climate, this.terrain.noise, this.terrain.noise2, s, out);
+    roadState(this.climate, this.terrain.noise, this.terrain.noise2, s, out);
+    const washed = this.terrain.deeds?.washed(s) ?? 0;
+    if (washed > 0) {
+      // Bare clay after the flood; in winter it is frozen.
+      const cold = this.climate.winter(s);
+      out.mud = Math.max(out.mud, washed * 0.8 * (1 - cold));
+      out.wet = Math.max(out.wet, washed * (1 - cold));
+      out.ice = Math.max(out.ice, washed * 0.55 * cold);
+    }
+    return out;
   }
 
   snowAt(x: number, z: number): number {
@@ -163,7 +172,7 @@ export class World implements Ground {
   stretchProps(index: number): Prop[] {
     let props = this.stretches.get(index);
     if (!props) {
-      props = roadsideProps(this.terrain, index, this.rally);
+      props = roadsideProps(this.terrain, index, this.rally, this.climate.seasonAt((index >> 1) * 2 * STRETCH * ROAD_STEP + STRETCH * ROAD_STEP));
       this.stretches.set(index, props);
     }
     return props;

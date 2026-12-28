@@ -1,10 +1,26 @@
 import type { Car } from '../physics/car';
 import { SURFACE_LABELS, type SurfaceName } from '../physics/surfaces';
-import { noteText, tulip, type PaceNote } from '../modes/paceNotes';
+import { HAZARDS, noteText, tulip, type PaceNote } from '../modes/paceNotes';
 import { formatTime, routeMap, type StageRun } from '../modes/stage';
 import type { Road } from '../world/road';
 
 const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
+
+/** Class names for the colour of a sign: the tighter the bend, the warmer. */
+function levelOf(n: PaceNote): string {
+  if (n.deed) return HAZARDS.has(n.deed) ? 'deed hazard' : 'deed';
+  if (n.kind === 'climb' || n.kind === 'descent') return `${n.kind}${(n.slope ?? 0) >= 10 ? ' steep' : ''}`;
+  if (n.kind !== 'corner') return n.kind;
+  return n.grade <= 1 ? 'slow' : n.grade <= 3 ? 'medium' : 'fast';
+}
+
+export interface DeedPanel {
+  name: string;
+  value: string;
+  note: string;
+  /** Better than ever at this place. */
+  record: boolean;
+}
 
 export class Hud {
   private readonly root = $('hud');
@@ -22,6 +38,13 @@ export class Hud {
   private readonly here = $<SVGCircleElement>('here');
   private readonly route = $<SVGPathElement>('route');
   private readonly countBox = $('count');
+  private readonly deed = $('deed');
+  private readonly deedParts = [...this.deed.children] as HTMLElement[];
+  private deedShown = '';
+  private readonly snap = $('snap');
+  private readonly call = $('call');
+  private called: { now: PaceNote; then: PaceNote | null } | null = null;
+  private snapTimer = 0;
   private toastTimer = 0;
   private countTimer = 0;
   private shownNotes: PaceNote[] = [];
@@ -83,15 +106,39 @@ export class Hud {
     if (text) this.countTimer = window.setTimeout(() => (this.countBox.textContent = ''), 900);
   }
 
+  /** Small panel for what is being done along the way: name, number, remark. Null puts it away. */
+  showDeed(panel: DeedPanel | null) {
+    const key = panel ? `${panel.name}|${panel.value}|${panel.note}|${panel.record}` : '';
+    if (key === this.deedShown) return;
+    this.deedShown = key;
+    this.deed.hidden = !panel;
+    if (!panel) return;
+    [panel.name, panel.value, panel.note].forEach((text, i) => (this.deedParts[i].textContent = text));
+    this.deed.classList.toggle('record', panel.record);
+  }
+
+  /** A fresh photo for the album slides in for a few seconds. */
+  showPhoto(photo: string, caption: string, count: string) {
+    this.snap.hidden = false;
+    const [img, name, number] = [this.snap.querySelector('img')!, this.snap.querySelector('b')!, this.snap.querySelector('span')!];
+    img.src = photo;
+    name.textContent = caption;
+    number.textContent = count;
+    // Starts the movement again when two come one after another.
+    this.snap.style.animation = 'none';
+    void this.snap.offsetWidth;
+    this.snap.style.animation = '';
+    window.clearTimeout(this.snapTimer);
+    this.snapTimer = window.setTimeout(() => (this.snap.hidden = true), 4200);
+  }
+
   setNotes(road: Road, list: PaceNote[], s: number) {
     if (list.length !== this.shownNotes.length || list.some((n, i) => n !== this.shownNotes[i])) {
       this.shownNotes = list;
       this.notes.innerHTML = list
         .map((n) => {
           const t = tulip(road, n);
-          const hill = n.kind === 'climb' || n.kind === 'descent';
-          const level = hill ? `${n.kind}${(n.slope ?? 0) >= 10 ? ' steep' : ''}` : n.kind !== 'corner' ? n.kind : n.grade <= 1 ? 'slow' : n.grade <= 3 ? 'medium' : 'fast';
-          return `<div class="note ${level}"><svg viewBox="0 0 40 40"><path d="${t.path}"/><path class="head" d="${t.head}"/></svg><div><b>${noteText(n)}</b><span></span></div></div>`;
+          return `<div class="note ${levelOf(n)}"><svg viewBox="0 0 40 40"><path d="${t.path}"/><path class="head" d="${t.head}"/></svg><div><b>${noteText(n)}</b><span></span></div></div>`;
         })
         .join('');
     }
@@ -100,6 +147,42 @@ export class Hud {
       const label = this.notes.children[i]?.querySelector('span');
       if (label) label.textContent = left > 0 ? `${left} м` : 'сейчас';
     });
+  }
+
+  /** The large sign over the road: jumps up in time, its bar runs out until the place begins. left = share of the way still ahead. */
+  callSign(road: Road, sign: { now: PaceNote; then: PaceNote | null } | null, left: number) {
+    const { call } = this;
+    if (!sign) {
+      if (this.called) call.hidden = true;
+      this.called = null;
+      return;
+    }
+    const [now, then] = call.children as unknown as [HTMLElement, HTMLElement];
+    const draw = (box: HTMLElement, n: PaceNote) => {
+      const t = tulip(road, n);
+      const [path, head] = box.querySelectorAll('path');
+      path.setAttribute('d', t.path);
+      head.setAttribute('d', t.head);
+      box.className = `${box === now ? 'now' : 'then'} note ${levelOf(n)}`;
+    };
+    if (sign.now !== this.called?.now) {
+      draw(now, sign.now);
+      const corner = sign.now.kind === 'corner';
+      const word = now.querySelector('b')!;
+      word.textContent = corner ? String(sign.now.grade) : noteText(sign.now);
+      word.className = corner ? 'number' : '';
+      call.hidden = false;
+      // Starts the jump again for every new sign.
+      now.style.animation = 'none';
+      void now.offsetWidth;
+      now.style.animation = '';
+    }
+    if (sign.then !== this.called?.then || sign.now !== this.called?.now) {
+      then.hidden = !sign.then;
+      if (sign.then) draw(then, sign.then);
+    }
+    this.called = { ...sign };
+    (now.querySelector('i > i') as HTMLElement).style.transform = `scaleX(${Math.max(0, Math.min(1, left)).toFixed(3)})`;
   }
 
   toast(text: string, seconds = 2.2) {

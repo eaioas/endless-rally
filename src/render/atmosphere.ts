@@ -29,6 +29,49 @@ export const air = {
   uEdge: { value: 580 },
   /** How far ruts, holes and stones on the road are shown. */
   uTrack: { value: 84 },
+  /** How hard it rains right now, for the rings on the puddles. */
+  uRain: { value: 0 },
+};
+
+/** For roads: puddles that lie in the ruts and mirror the sky. wetness = metres to the left of the middle, metres along, how wet. */
+export const WET = {
+  vertexHead: 'attribute vec3 wetness; varying vec3 vWet;',
+  vertexBody: 'vWet = wetness;',
+  fragmentHead: 'varying vec3 vWet; uniform vec3 uSkyLow; uniform vec3 uSkyHigh; uniform float uRain; float wetPool; float wetDamp;',
+  fragmentColor: /* glsl */ `
+  {
+    wetDamp = vWet.z;
+    float rut = 1.0 - smoothstep(0.08, 0.7, abs(abs(vWet.x) - 0.95));
+    float lay = airNoise(vec2(vWet.y * 0.2, vWet.x * 0.6 + 5.0)) * 0.64 + airNoise(vec2(vWet.y * 0.7, vWet.x * 1.5 + 11.0)) * 0.36;
+    float level = lay * 0.9 + rut * 0.17 + wetDamp * 0.15;
+    float open = smoothstep(0.3, 0.6, wetDamp);
+    wetPool = smoothstep(0.79, 0.815, level) * open;
+    // Soaked ground is darker, darkest around the water.
+    float rim = smoothstep(0.62, 0.8, level) * open;
+    diffuseColor.rgb *= (1.0 - 0.2 * wetDamp) * (1.0 - 0.2 * rim);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.4, 0.42, 0.46), wetPool);
+  }`,
+  fragmentBody: /* glsl */ `
+  if (wetDamp > 0.05) {
+    vec3 wN = vec3(0.0, 1.0, 0.0);
+    if (uRain > 0.02 && airDist < 34.0 && wetPool > 0.01) {
+      // Rings run over the water, two sizes of them.
+      for (int i = 0; i < 2; i++) {
+        vec2 q = vWet.xy * (i == 0 ? 2.6 : 4.1) + float(i) * 7.3;
+        vec2 c = floor(q);
+        float r = airHash(c);
+        float t = fract(uTime * (1.1 + r * 0.5) + r * 9.0);
+        vec2 to = fract(q) - 0.5 - (vec2(airHash(c + 3.0), airHash(c + 8.0)) - 0.5) * 0.4;
+        float d = length(to);
+        wN.xz += to / max(d, 0.01) * smoothstep(0.09, 0.0, abs(d - t * 0.4)) * (1.0 - t) * 0.5 * min(1.0, uRain * 1.6) * smoothstep(34.0, 18.0, airDist);
+      }
+    }
+    wN = normalize(wN);
+    float edgeOn = pow(1.0 - max(dot(-airDir, wN), 0.0), 3.0);
+    vec3 up = reflect(airDir, wN);
+    vec3 env = mix(uSkyLow, uSkyHigh, smoothstep(0.05, 0.75, up.y) * 0.8) * 0.78;
+    outgoingLight = mix(outgoingLight, env, max(wetPool * (0.26 + 0.5 * edgeOn), wetDamp * edgeOn * edgeOn * 0.26));
+  }`,
 };
 
 export interface WeaveOptions {

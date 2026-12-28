@@ -250,6 +250,64 @@ b {
 #menu .stage.spring {
   --line: #a5dc6a;
 }
+#menu.album {
+  width: min(760px, 100vw);
+}
+#menu section {
+  display: grid;
+  gap: 8px;
+}
+#menu h3 {
+  margin: 0;
+  font-size: 30px;
+  line-height: 1.1;
+}
+#menu h3 em {
+  font-style: normal;
+  font-size: 20px;
+  color: var(--mist);
+}
+#menu section .hint {
+  margin: 0;
+}
+#menu .photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  list-style: none;
+}
+#menu .photos li {
+  display: grid;
+  align-content: start;
+  padding: 7px 7px 9px;
+  clip-path: var(--notch);
+  background: var(--ink-2);
+  color: var(--mist);
+  line-height: 1.2;
+}
+#menu .photos .found {
+  background: var(--paper);
+  color: var(--ink);
+}
+#menu .photos img,
+#menu .photos i {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 8 / 5;
+  margin-bottom: 6px;
+  object-fit: cover;
+  background: var(--ink-3);
+  font-style: normal;
+  font-size: 40px;
+  color: var(--mist);
+}
+#menu .photos b {
+  font-size: 20px;
+}
+#menu .photos span {
+  font-size: 16px;
+}
 #menu .keys {
   display: grid;
   gap: 4px;
