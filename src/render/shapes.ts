@@ -1,5 +1,6 @@
 import { BoxGeometry, BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, IcosahedronGeometry, TorusGeometry, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { lerp, smoothstep } from '../core/rng';
 
 type V3 = [number, number, number];
 
@@ -93,8 +94,21 @@ export function blob(r: number, x: number, y: number, z: number, squash: number,
   return paint(g.translate(x, y, z), grey);
 }
 
+/** Crowns are dark below and inside, light on top. */
 export function crown(cy: number, parts: BufferGeometry[]): BufferGeometry {
-  return soften(merge(parts), cy, 0.62);
+  return deepen(soften(merge(parts), cy, 0.62), 0.68, 1.1);
+}
+
+/** Tones a shape from its foot to its top. */
+export function deepen(g: BufferGeometry, low: number, high: number): BufferGeometry {
+  g.computeBoundingBox();
+  const { min, max } = g.boundingBox!;
+  const { position: p, color: c } = g.attributes;
+  for (let i = 0; i < p.count; i++) {
+    const k = lerp(low, high, smoothstep(0, 0.85, (p.getY(i) - min.y) / (max.y - min.y || 1)));
+    c.setXYZ(i, c.getX(i) * k, c.getY(i) * k, c.getZ(i) * k);
+  }
+  return g;
 }
 
 /** Small balls sprinkled over a crown: berries, hips or blossom. */

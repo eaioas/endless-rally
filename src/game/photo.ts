@@ -9,12 +9,14 @@ const UP = new Vector3(0, 1, 0);
 /** Takes the pictures for the album: one extra look at the world, from a place of its own. */
 export class Photographer {
   readonly camera = new PerspectiveCamera(46, 1.6, 0.1, 1400);
-  private readonly sheet = Object.assign(document.createElement('canvas'), { width: WIDE, height: HIGH });
   private readonly matrix = new Matrix4();
   private readonly look = new Vector3();
 
-  /** car = where the car is; way = where the usual camera points. The caller draws the usual picture afterwards. */
-  take(stage: Stage, sight: Sight, car: Vector3, way: Vector3, ground: (x: number, z: number) => number): string {
+  /**
+   * car = where the car is; way = where the usual camera points. The caller draws the usual picture afterwards.
+   * The look at the world is taken at once, the photograph is developed later: waiting for it stopped the game for 58 ms.
+   */
+  take(stage: Stage, sight: Sight, car: Vector3, way: Vector3, ground: (x: number, z: number) => number): Promise<string> {
     const { camera, look } = this;
     const { target, distance } = sight;
     const flat = Math.hypot(way.x, way.z) || 1;
@@ -42,9 +44,28 @@ export class Photographer {
     // The middle of the picture, in the shape of a photograph.
     const w = Math.min(canvas.width, canvas.height * (WIDE / HIGH));
     const h = w / (WIDE / HIGH);
-    const ctx = this.sheet.getContext('2d')!;
+    return develop(createImageBitmap(canvas, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h));
+  }
+}
+
+/** A small JPEG as text, made while nobody waits. Empty when the browser refuses: the page of the album counts without it. */
+async function develop(look: Promise<ImageBitmap>): Promise<string> {
+  try {
+    const sheet = Object.assign(document.createElement('canvas'), { width: WIDE, height: HIGH });
+    const ctx = sheet.getContext('2d')!;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(canvas, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h, 0, 0, WIDE, HIGH);
-    return this.sheet.toDataURL('image/jpeg', 0.72);
+    const picture = await look;
+    ctx.drawImage(picture, 0, 0, WIDE, HIGH);
+    picture.close();
+    const blob = await new Promise<Blob | null>((done) => sheet.toBlob(done, 'image/jpeg', 0.72));
+    if (!blob) return '';
+    return await new Promise<string>((done) => {
+      const reader = new FileReader();
+      reader.onload = () => done(String(reader.result));
+      reader.onerror = () => done('');
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return '';
   }
 }

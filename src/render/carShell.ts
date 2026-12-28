@@ -265,6 +265,16 @@ export function wheelGeometry(rim: Rim, color: Hex): BufferGeometry {
     parts.push(solid(new BoxGeometry(W * 1.9, 0.014, 0.03).translate(0, R + 0.002, 0).rotateX((i / 26) * Math.PI * 2), 0x141518));
   }
   const shade = new Color(color).multiplyScalar(0.4).getHex();
+  // The flank of the tyre catches a little light, with a thin pale line around it.
+  for (const s of [1, -1]) {
+    const flank = (r0: number, r1: number, out: number, c: Hex) => {
+      const pts: [number, number][] = [[R * r0, s * W * out], [R * r1, s * W * (out - 0.015)]];
+      parts.push(lathe(s > 0 ? pts.reverse() : pts, c));
+    };
+    flank(0.71, 0.9, 1.045, 0x2b2d31);
+    flank(0.8, 0.825, 1.06, 0xb9b6aa);
+    if (rim !== 'dish') parts.push(solid(new CylinderGeometry(R * 0.44, R * 0.44, 0.012, 20).rotateZ(Math.PI / 2).translate(-s * W * 0.58, 0, 0), 0x8d979c));
+  }
   for (const s of [1, -1]) {
     const bowl: [number, number][] = [[R * 0.67, W * 0.98], [R * 0.7, W * 1.03], [R * 0.62, W * 0.98], [R * 0.58, W * 0.55], [0, W * 0.5]];
     parts.push(lathe((s > 0 ? bowl : [...bowl].reverse()).map(([r, y]) => [r, y * s]), rim === 'dish' ? color : shade));
@@ -272,7 +282,8 @@ export function wheelGeometry(rim: Rim, color: Hex): BufferGeometry {
     for (let i = 0; i < spokes; i++) {
       const thick = rim === 'five' ? 0.085 : rim === 'mesh' ? 0.02 : 0.045;
       const lean = rim === 'mesh' ? (i % 2 ? 0.45 : -0.45) : 0;
-      const g = new RoundedBoxGeometry(0.03, R * 0.56, thick, 1, 0.009).rotateX(lean).translate(-s * W * 0.72, R * 0.37, 0);
+      // Plain boxes: rounded edges two millimetres wide were three quarters of all triangles of a wheel.
+      const g = new BoxGeometry(0.03, R * 0.56, thick).rotateX(lean).translate(-s * W * 0.72, R * 0.37, 0);
       parts.push(solid(g.rotateX(((rim === 'mesh' ? Math.floor(i / 2) * 2 : i) / spokes) * Math.PI * 2), color));
     }
     if (rim === 'dish') {

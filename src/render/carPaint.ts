@@ -30,6 +30,12 @@ export interface Face {
   digits(text: string, a: number, b: number, h: number, color: string): void;
 }
 
+/** A seam between two panels: a dark line, and light on the edge behind it. */
+const groove = (f: Face, pts: P2[], width = 2.5) => {
+  f.line(pts.map(([a, b]) => [a + 0.008, b - 0.008]), 1.6, 'rgba(255,255,255,0.2)');
+  f.line(pts, width);
+};
+
 export interface Colors {
   paint: string;
   stripe: string;
@@ -136,6 +142,14 @@ export function paintSheet(p: Plan, livery: Livery, art: Graphics): HTMLCanvasEl
     const Y = (y: number) => oy + (1.1 - (y - S.y0)) * S.scale + 60;
     const f = face(X, Y);
     art.side(f, c);
+    // The flank turns away from the sky towards the ground.
+    const fall = g.createLinearGradient(0, Y(0.36), 0, Y(-0.3));
+    fall.addColorStop(0, 'rgba(255,255,255,0.16)');
+    fall.addColorStop(0.3, 'rgba(255,255,255,0)');
+    fall.addColorStop(0.55, 'rgba(8,12,20,0)');
+    fall.addColorStop(1, 'rgba(8,12,20,0.34)');
+    g.fillStyle = fall;
+    g.fillRect(0, Y(0.62), S.w, 0.95 * S.scale);
     f.fill(DARK, [[2.2, -0.5], [2.2, -0.17], [-2.2, -0.17], [-2.2, -0.5]]);
 
     // Side glass follows the roof line; pillars are simply what is left between the panes.
@@ -165,10 +179,15 @@ export function paintSheet(p: Plan, livery: Livery, art: Graphics): HTMLCanvasEl
     // Shut lines, handle, filler cap, shoulder highlight.
     const [d1, d2] = art.doorLines;
     const belt = (z: number) => p.belt(z);
-    f.line([[d1 + 0.05, belt(d1) + 0.09], [d1 + 0.05, 0.08], [d1, -0.18], [d2 + 0.08, -0.18], [d2, 0.08], [d2, belt(d2) + 0.09]]);
-    f.line([[d1 + 0.05, belt(d1) + 0.02], [p.nose - 0.06, belt(p.nose - 0.06) + 0.01]], 2);
-    f.line([[d2, belt(d2) + 0.02], [p.tail + 0.06, belt(p.tail + 0.06) + 0.01]], 2);
+    groove(f, [[d1 + 0.05, belt(d1) + 0.09], [d1 + 0.05, 0.08], [d1, -0.18], [d2 + 0.08, -0.18], [d2, 0.08], [d2, belt(d2) + 0.09]]);
+    groove(f, [[d1 + 0.05, belt(d1) + 0.02], [p.nose - 0.06, belt(p.nose - 0.06) + 0.01]], 2);
+    groove(f, [[d2, belt(d2) + 0.02], [p.tail + 0.06, belt(p.tail + 0.06) + 0.01]], 2);
     f.rect('#14181c', d2 + 0.09, belt(d2) - 0.02, 0.12, 0.035);
+    f.rect('rgba(255,255,255,0.45)', d2 + 0.09, belt(d2) - 0.02, 0.12, 0.009);
+    // Slots that let the heat out behind the front wheel, and a lamp on the wing.
+    const slot = p.axle - p.archR - 0.07;
+    if (slot - 0.16 > d1 + 0.05) for (let i = 0; i < 3; i++) f.fill('#14181c', [[slot - i * 0.045, belt(slot) - 0.05], [slot - 0.022 - i * 0.045, belt(slot) - 0.05], [slot - 0.05 - i * 0.045, belt(slot) - 0.15], [slot - 0.028 - i * 0.045, belt(slot) - 0.15]]);
+    f.rect('#f08a24', p.nose - 0.34, belt(p.nose - 0.34) - 0.05, 0.075, 0.032);
     f.line([[d1, belt(d1) - 0.035], [d2, belt(d2) - 0.035]], 2, 'rgba(255,255,255,0.3)');
     g.strokeStyle = LINE;
     g.lineWidth = 2;
@@ -193,9 +212,31 @@ export function paintSheet(p: Plan, livery: Livery, art: Graphics): HTMLCanvasEl
     };
     screen(cab.front - 0.03, cab.roofFront + 0.06);
     screen(cab.back + 0.05, cab.roofBack - 0.06);
+    // Behind the rear glass: two seats between the bars of the cage.
+    {
+      const [z0, z1] = [cab.back + 0.05, cab.roofBack - 0.06];
+      const at = (t: number) => z0 + (z1 - z0) * t;
+      f.line([[at(0.2), 0.46], [at(0.94), 0.3], [at(0.94), -0.3], [at(0.2), -0.46]], 5, 'rgba(120,142,158,0.5)');
+      f.line([[at(0.24), 0.4], [at(0.9), -0.24]], 4, 'rgba(120,142,158,0.34)');
+      for (const side of [1, -1]) f.fill('rgba(4,8,12,0.7)', [[at(0.1), side * 0.38], [at(0.55), side * 0.36], [at(0.72), side * 0.3], [at(0.72), side * 0.17], [at(0.55), side * 0.11], [at(0.1), side * 0.09]]);
+    }
+    // A strip against the sun along the top of the windscreen.
+    {
+      const [z0, z1] = [cab.front - 0.03, cab.roofFront + 0.06];
+      const t = 0.76;
+      const z = z0 + (z1 - z0) * t;
+      const wide = (q: number) => (cab.low(z0) - 0.075) * (1 - q) + clamp(cab.high(z1) - 0.045, 0, cab.low(z0) - 0.075) * q;
+      f.fill(c.stripe, [[z, wide(t) - 0.02], [z1 + 0.015, wide(1) - 0.02], [z1 + 0.015, -wide(1) + 0.02], [z, -wide(t) + 0.02]]);
+    }
     const n = p.nose;
     const w = p.half(n - 0.15) * 0.8;
-    f.line([[n - 0.1, w], [cab.front + 0.03, w + 0.06], [cab.front + 0.03, -w - 0.06], [n - 0.1, -w]], 3);
+    groove(f, [[n - 0.1, w], [cab.front + 0.03, w + 0.06], [cab.front + 0.03, -w - 0.06], [n - 0.1, -w]], 3);
+    // Vents in the bonnet, three slats each.
+    for (const s of [1, -1]) {
+      const z = (n + cab.front) / 2 + 0.06;
+      f.rect('#14181c', z - 0.12, s * w * 0.4 + 0.1, 0.24, 0.2);
+      for (let i = 0; i < 3; i++) f.rect('#39424a', z - 0.1 + i * 0.075, s * w * 0.4 + 0.085, 0.03, 0.17);
+    }
     for (const s of [1, -1]) {
       f.disc('#cfd6da', n - 0.17, s * w * 0.72, 0.02);
       // Wipers.
@@ -220,15 +261,25 @@ export function paintSheet(p: Plan, livery: Livery, art: Graphics): HTMLCanvasEl
         f.rect('#c7201b', left, y, w, h);
         f.rect('#f08a24', s > 0 ? x1 - w * 0.26 : -x1, y, w * 0.26, h);
         f.rect('#f1ece0', s > 0 ? x0 : -x0 - w * 0.16, y, w * 0.16, h);
-        f.rect('rgba(255,255,255,0.26)', left, y, w, 0.022);
+        // Ribs in the glass of the lamps, a bulb behind it, a dark rim around.
+        for (let i = 1; i < 6; i++) f.rect('rgba(60,6,6,0.3)', left, y - (h * i) / 6, w, 0.006);
+        f.disc('rgba(255,150,110,0.55)', left + w * 0.5, y - h * 0.3, h * 0.17);
+        f.rect('rgba(255,255,255,0.3)', left, y, w, 0.02);
         f.rect('rgba(0,0,0,0.35)', left, y - h * 0.52, w, 0.01);
       }
+      // The lid of the boot, its lock, and the frame of the plate.
+      const lid = y + 0.035;
+      groove(f, [[-x1 + 0.02, lid + 0.09], [-x1 + 0.04, lid], [x1 - 0.04, lid], [x1 - 0.02, lid + 0.09]]);
+      f.disc('#cfd6da', 0, y + 0.06, 0.018);
+      f.rect('#0a0d10', -0.165, y - h * 0.12 + 0.012, 0.33, 0.139);
       f.rect('#f7c92b', -0.15, y - h * 0.12, 0.3, 0.115);
       f.digits(art.number, 0, y - h * 0.12 - 0.057, 0.075, '#14181c');
     } else {
       const [half, y, h] = art.grille;
       f.rect('#101418', -half, y, half * 2, h);
-      for (let i = 1; i < h / 0.03; i++) f.rect('#2c343b', -half * 0.94, y - i * 0.03, half * 1.88, 0.009);
+      for (let i = 1; i < h / 0.03; i++) f.rect('#39424a', -half * 0.94, y - i * 0.03, half * 1.88, 0.009);
+      for (let i = 1; i < 8; i++) f.rect('#0a0d10', -half + (half * 2 * i) / 8, y, 0.012, h);
+      f.rect('rgba(255,255,255,0.35)', -half, y, half * 2, 0.008);
       if (art.head) {
         const [x0, x1, hy, hh] = art.head;
         for (const s of [1, -1]) {

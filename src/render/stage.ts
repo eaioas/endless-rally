@@ -183,6 +183,7 @@ export class Stage {
     cam.far = 300;
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.06;
+    this.sun.shadow.radius = 1.8;
     this.root.add(this.sun, this.sun.target);
 
     this.sky = new Mesh(

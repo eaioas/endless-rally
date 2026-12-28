@@ -7,6 +7,7 @@ import {
   NearestFilter,
   OrthographicCamera,
   PlaneGeometry,
+  RedFormat,
   Scene,
   ShaderMaterial,
   Vector2,
@@ -64,15 +65,62 @@ void main() {
   gl_FragColor = vec4(vec3(light / 16.0), 1.0);
 }`;
 
+/** How much of the open sky a point misses because something stands close to it: dark corners, roots of the grass, the ground under the car. */
+const NOOK = /* glsl */ `
+varying vec2 vUv;
+uniform sampler2D tDepth;
+uniform float near;
+uniform float far;
+uniform vec2 lens;
+uniform vec2 pixel;
+const float REACH = 1.5;
+float away(vec2 uv) {
+  return near * far / (far - texture2D(tDepth, uv).x * (far - near));
+}
+vec3 spot(vec2 uv) {
+  // Exactly the middle of a point of the picture: a little beside it, a flat road would look bumpy.
+  vec2 size = vec2(textureSize(tDepth, 0));
+  uv = (floor(clamp(uv, 0.0, 0.9999) * size) + 0.5) / size;
+  float z = away(uv);
+  return vec3((uv * 2.0 - 1.0) * lens * z, -z);
+}
+void main() {
+  vec3 p = spot(vUv);
+  float z = -p.z;
+  if (z > 110.0) { gl_FragColor = vec4(1.0); return; }
+  // Of the two neighbours the closer one lies on the same surface.
+  vec3 l = p - spot(vUv - vec2(pixel.x, 0.0));
+  vec3 r = spot(vUv + vec2(pixel.x, 0.0)) - p;
+  vec3 b = p - spot(vUv - vec2(0.0, pixel.y));
+  vec3 t = spot(vUv + vec2(0.0, pixel.y)) - p;
+  vec3 n = normalize(cross(abs(l.z) < abs(r.z) ? l : r, abs(b.z) < abs(t.z) ? b : t));
+  vec2 wide = min(REACH / (lens * 2.0 * z), vec2(0.16, 0.16 * lens.x / lens.y));
+  // Sixteen turns of one spiral, laid out four by four: the final pass averages exactly such a square, so no grain is left.
+  ivec2 c = ivec2(gl_FragCoord.xy) & 3;
+  float turn = float(c.x + c.y * 4) * 0.3927;
+  float sum = 0.0;
+  for (int i = 0; i < 12; i++) {
+    float k = (float(i) + 0.5) / 12.0;
+    float a = float(i) * 2.39996 + turn;
+    vec3 v = spot(vUv + vec2(cos(a), sin(a)) * wide * k) - p;
+    float d = dot(v, v);
+    float w = max(REACH * REACH - d, 0.0) / (REACH * REACH);
+    sum += w * w * max(dot(v, n) - 0.02 - z * 0.0012, 0.0) / (d + 0.02);
+  }
+  gl_FragColor = vec4(vec3(clamp(1.0 - sum / 12.0 * 2.6, 0.0, 1.0)), 1.0);
+}`;
+
 const FINAL = /* glsl */ `
 uniform sampler2D tColor;
 uniform sampler2D tDepth;
 uniform sampler2D tGlow;
 uniform sampler2D tRays;
+uniform sampler2D tNook;
+uniform vec2 nookPixel;
+uniform float nook;
 uniform ivec2 size;
 uniform float near;
 uniform float far;
-uniform float levels;
 uniform float ink;
 uniform float glow;
 uniform float rays;
@@ -89,15 +137,19 @@ float closeness(ivec2 p) {
   return (far - d * (far - near)) / (near * far);
 }
 
-float bayer(ivec2 p) {
-  int m[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
-  return (float(m[(p.y & 3) * 4 + (p.x & 3)]) + 0.5) / 16.0 - 0.5;
-}
-
 void main() {
   ivec2 p = min(ivec2(gl_FragCoord.xy), size - 1);
   vec2 uv = (vec2(p) + 0.5) / vec2(size);
   vec3 c = max(texelFetch(tColor, p, 0).rgb, 0.0);
+
+  if (nook > 0.0) {
+    // Four looks between the points, each of them a mean of four: the whole square of sixteen turns.
+    float open = 0.0;
+    for (int i = 0; i < 4; i++) open += texture(tNook, uv + (vec2(i & 1, i >> 1) * 2.0 - 0.5) * nookPixel).r * 0.25;
+    // The haze lies between the eye and a far corner.
+    float close = smoothstep(105.0, 35.0, 1.0 / closeness(p));
+    c *= mix(vec3(1.0), vec3(0.36, 0.34, 0.46), (1.0 - open) * nook * close);
+  }
 
   if (ink > 0.0) {
     float here = closeness(p);
@@ -123,7 +175,6 @@ void main() {
   c = mix(vec3(l), c, 1.0 + (saturation - 1.0) * (0.45 + 0.55 * dull));
   vec2 v = uv - 0.5;
   c *= 1.0 - 0.5 * pow(dot(v, v) * 1.7, 1.6);
-  if (levels > 0.0) c = floor(clamp(c + bayer(p) * 0.6 / levels, 0.0, 1.0) * levels + 0.5) / levels;
   gl_FragColor = vec4(c, 1.0);
 }`;
 
@@ -132,10 +183,15 @@ export class Painter {
   /** Picture height in chunky pixels; 0 = full resolution. */
   lines = 540;
   quality: Quality = 'high';
+  /** How dark corners get, 0..1. */
+  shade = 1;
+  /** Looks per point at the edges of things. */
+  smooth = 4;
   private readonly color: WebGLRenderTarget;
   private readonly a: WebGLRenderTarget;
   private readonly b: WebGLRenderTarget;
   private readonly rays: WebGLRenderTarget;
+  private readonly nook: WebGLRenderTarget;
   private readonly scene = new Scene();
   private readonly camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly quad: Mesh<PlaneGeometry, ShaderMaterial>;
@@ -144,6 +200,7 @@ export class Painter {
   private readonly bright: ShaderMaterial;
   private readonly blur: ShaderMaterial;
   private readonly beams: ShaderMaterial;
+  private readonly corners: ShaderMaterial;
   private readonly final: ShaderMaterial;
 
   constructor() {
@@ -157,6 +214,7 @@ export class Painter {
     this.a = soft();
     this.b = soft();
     this.rays = soft();
+    this.nook = new WebGLRenderTarget(4, 4, { format: RedFormat, minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: false });
     const make = (fragmentShader: string, uniforms: Record<string, unknown>) =>
       new ShaderMaterial({
         vertexShader: VERTEX,
@@ -168,15 +226,18 @@ export class Painter {
     this.bright = make(BRIGHT, { tColor: this.color.texture, tDepth: this.color.depthTexture, sun: new Vector2(), aspect: 1 });
     this.blur = make(BLUR, { tInput: null, dir: new Vector2() });
     this.beams = make(RAYS, { tInput: null, sun: new Vector2() });
+    this.corners = make(NOOK, { tDepth: this.color.depthTexture, near: 0.1, far: 1000, lens: new Vector2(), pixel: new Vector2() });
     this.final = make(FINAL, {
       tColor: this.color.texture,
       tDepth: this.color.depthTexture,
       tGlow: this.a.texture,
       tRays: this.rays.texture,
+      tNook: this.nook.texture,
+      nookPixel: new Vector2(),
+      nook: 0,
       size: [4, 4],
       near: 0.1,
       far: 1000,
-      levels: 26,
       ink: 0.6,
       glow: 0.6,
       rays: 0.4,
@@ -194,14 +255,14 @@ export class Painter {
   /** Bytes of all pictures on the way to the screen: colour, its depth, the small ones for the glow, and the canvas. */
   get weight(): number {
     const { color, a } = this;
-    return color.width * color.height * (12 * Math.max(1, color.samples) + (color.samples ? 12 : 0) + 8) + a.width * a.height * 8 * 3;
+    return color.width * color.height * (12 * Math.max(1, color.samples) + (color.samples ? 12 : 0) + 8) + a.width * a.height * 8 * 3 + this.nook.width * this.nook.height;
   }
 
   /** Prepares every graphics program now, so none is built in the middle of a drive, where it would be felt as a jerk. */
   warm(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera) {
     renderer.setRenderTarget(this.color);
     renderer.compile(scene, camera);
-    for (const material of [this.bright, this.blur, this.beams]) {
+    for (const material of [this.bright, this.blur, this.beams, this.corners]) {
       this.quad.material = material;
       renderer.setRenderTarget(this.a);
       renderer.compile(this.scene, this.camera);
@@ -219,13 +280,16 @@ export class Painter {
     // With chunky pixels the canvas itself is that small, see Stage.resize.
     renderer.getDrawingBufferSize(this.full);
     const { x: w, y: h } = this.full;
-    const samples = this.lines === 0 && this.quality !== 'low' ? 4 : 0;
+    // Smooth edges with chunky pixels too: the pixels stay, but thin things no longer break up and flicker.
+    const samples = this.quality === 'high' ? this.smooth : this.quality === 'medium' ? Math.min(this.smooth, this.lines > 0 ? 2 : 4) : 0;
     if (this.color.width !== w || this.color.height !== h || this.color.samples !== samples) {
       this.color.samples = samples;
       this.color.dispose();
       this.color.setSize(w, h);
       const quarter = Math.max(2, Math.round(h / 180));
       for (const t of [this.a, this.b, this.rays]) t.setSize(Math.ceil(w / quarter), Math.ceil(h / quarter));
+      const share = Math.max(1, Math.round(h / 600));
+      this.nook.setSize(Math.ceil(w / share), Math.ceil(h / share));
     }
     renderer.setRenderTarget(this.color);
     renderer.render(scene, camera);
@@ -253,12 +317,23 @@ export class Painter {
         this.smear(renderer, this.b.texture, this.a, 0, step / this.a.height);
       }
     }
+    const deep = this.quality === 'high' && this.shade > 0;
+    if (deep) {
+      const n = this.corners.uniforms;
+      n.near.value = camera.near;
+      n.far.value = camera.far;
+      const high = Math.tan((camera.fov * Math.PI) / 360) / camera.zoom;
+      n.lens.value.set(high * camera.aspect, high);
+      n.pixel.value.set(1 / this.nook.width, 1 / this.nook.height);
+      this.pass(renderer, this.corners, this.nook);
+    }
     u.size.value = [w, h];
     u.near.value = camera.near;
     u.far.value = camera.far;
-    u.levels.value = this.lines > 0 ? 26 : 0;
     u.ink.value = this.lines > 0 ? 0.62 : 0.25;
     u.glow.value = fine ? 0.55 : 0;
+    u.nook.value = deep ? this.shade : 0;
+    u.nookPixel.value.set(1 / this.nook.width, 1 / this.nook.height);
     u.rays.value = beams;
     u.sunColor.value.set(mood.sun.r, mood.sun.g, mood.sun.b);
     u.shadowTint.value.copy(mood.shadowTint);

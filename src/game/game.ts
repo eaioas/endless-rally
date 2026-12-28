@@ -80,7 +80,7 @@ export class Game {
   private readonly fingers = isTouchDevice();
   private quality: Quality = 'high';
   private readonly pacer = new Pacer();
-  private readonly timer: GpuTimer;
+  readonly timer: GpuTimer;
   readonly meter: Meter;
   private readonly before = { position: new Vector3(), rotation: new Quaternion() };
   private readonly shown = { position: new Vector3(), rotation: new Quaternion() };
@@ -226,6 +226,7 @@ export class Game {
     if (this.session as Session | undefined) disposeSession(this.session);
     this.session = createSession(options, this.config, this.spec.engine, this.override, this.quality, this.stage.root);
     this.session.effects.setRain(this.settings.rain);
+    this.model.dirt?.clear();
     this.driven = 0;
     this.counted = 0;
     this.ticks = 0;
@@ -361,7 +362,7 @@ export class Game {
     this.session.free?.interrupt();
   }
 
-  private applySettings() {
+  applySettings() {
     this.stage.painter.lines = this.settings.pixels;
     this.sound.setVolume(this.settings.volume);
     this.sound.setCoDriver(this.settings.voice, this.settings.codriver);
@@ -552,8 +553,7 @@ export class Game {
     this.tint.copy(mood.low).lerp(mood.skyFill, 0.5);
     // Point sizes are in picture pixels, so they follow the height of the picture.
     const dot = this.stage.renderer.domElement.height / 190;
-    effects.update(dt, car, shown.position, this.chase.camera, weather, season, mood, this.tint, dot);
-    model.setDirt(effects.dirt, effects.dirtColor);
+    effects.update(dt, car, shown.position, this.chase.camera, weather, season, mood, this.tint, dot, model.dirt);
     if (dt > 0) {
       this.company(dt);
       life.update(dt, car, mood.dark, weather.storm, { hour: this.morning(), calm: clamp(1.3 - weather.cloud * 1.6 - weather.wind - season.winter * 0.5, 0, 1), wind: weather.wind });
@@ -627,11 +627,18 @@ export class Game {
   /** A new page of the album: one more picture is drawn before the usual one, so nothing flickers. */
   private collect(sight: Sight) {
     const { world } = this.session;
-    const photo = this.photographer.take(this.stage, sight, this.shown.position, this.chase.direction, (x, z) => world.height(x, z));
+    const developing = this.photographer.take(this.stage, sight, this.shown.position, this.chase.direction, (x, z) => world.height(x, z));
     this.album.add(sight.id);
-    saveSight(sight.id, photo);
-    const entry = albumEntry(sight.id);
-    this.hud.showPhoto(photo, entry.name, `В альбоме ${this.album.size} из ${ALBUM.length}`);
+    const { id } = sight;
+    const entry = albumEntry(id);
+    const count = `В альбоме ${this.album.size} из ${ALBUM.length}`;
+    // The page counts from now on, even if the game is closed before the photo is ready.
+    saveSight(id, '');
+    void developing.then((photo) => {
+      if (!photo) return;
+      saveSight(id, photo);
+      if (this.state === 'drive') this.hud.showPhoto(photo, entry.name, count);
+    });
     this.sound.shutter();
     if (entry.group === 'finds') {
       this.hud.toast(`Тайник найден: ${entry.name.toLowerCase()}`, 3);

@@ -19,7 +19,7 @@ import { landMix } from '../world/lands';
 import { POLE_STEP, STRETCH, polesAt, type Prop, type PropKind } from '../world/props';
 import type { World } from '../world/world';
 import type { Touch } from '../world/year';
-import { RISE_BODY, RISE_HEAD, air, weave } from './atmosphere';
+import { NEAREST, RISE_BODY, RISE_HEAD, air, weave } from './atmosphere';
 import type { Task } from './builder';
 import { hex } from './color';
 import { HAY } from './groundPaint';
@@ -84,6 +84,8 @@ const REACH: Partial<Record<PropKind, number>> = {
   samovar: 520, goose: 520, rocket: 610, busHouse: 420, ship: 610, saucer: 520, dolls: 520, boot: 520, bigPumpkin: 520, dino: 520, toadstool: 520, bigCat: 520, shed: 420, apple: 360, lamp: 320, tractor: 320, pole: 480, haystack: 420, tent: 420, banner: 320,
 };
 const SMALL = 230;
+/** Share of the distance of detail for low plants: a bush is only a few pixels high long before a tree is. */
+const LOW: Partial<Record<PropKind, number>> = { bush: 0.4, briar: 0.4, hibiscus: 0.4, fireweed: 0.4 };
 /** Metres the car may travel before the lists are renewed, and how much further they reach because of it. */
 const STRIDE = 20;
 const SPARE = 32;
@@ -111,6 +113,8 @@ type FieldPart = Part & {
   /** Which of the parts of its kind this is. */
   order: number;
   reach: number;
+  /** Share of the distance of detail, see LOW. */
+  near: number;
   /** The car's position when the list was filled: instances are counted from here to stay precise. */
   base: Vector3;
   /** Where breakable things stand in the list. */
@@ -171,11 +175,12 @@ export class PropField {
       mesh.receiveShadow = part.lod !== 'far';
       const reach = REACH[part.kind] ?? SMALL;
       const lod = part.lod === 'near' ? 1 : part.lod === 'far' ? 2 : 0;
-      const span = new Float32Array(part.geometry.attributes.position.count * 2);
-      for (let i = 0; i < span.length; i += 2) span.set([lod, reach], i);
-      part.geometry.setAttribute('span', new BufferAttribute(span, 2));
+      const near = LOW[part.kind] ?? 1;
+      const span = new Float32Array(part.geometry.attributes.position.count * 3);
+      for (let i = 0; i < span.length; i += 3) span.set([lod, reach, near], i);
+      part.geometry.setAttribute('span', new BufferAttribute(span, 3));
       const family = this.kinds.get(part.kind) ?? [];
-      const made: FieldPart = { ...part, mesh, order: family.length, reach, base: new Vector3(), slots: new Map(), shady: 0 };
+      const made: FieldPart = { ...part, mesh, order: family.length, reach, near, base: new Vector3(), slots: new Map(), shady: 0 };
       this.shadeLess(made);
       family.push(made);
       this.kinds.set(part.kind, family);
@@ -307,7 +312,8 @@ export class PropField {
       part.slots.clear();
       return;
     }
-    const { detail, props } = this.shown;
+    const { props } = this.shown;
+    const detail = Math.max(this.shown.detail * part.near, NEAREST);
     const max = (part.lod === 'near' ? detail * 1.05 + 4 : Math.min(part.reach, props)) + SPARE;
     const min = part.lod === 'far' ? Math.max(0, detail * 0.95 - 4 - SPARE) : 0;
     let room = part.mesh.instanceMatrix.count;

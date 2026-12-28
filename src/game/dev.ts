@@ -111,13 +111,13 @@ export class Dev {
 
   info() {
     const { game } = this;
-    const { car, view, life, effects } = game.session;
+    const { car, view, life } = game.session;
     return {
       s: Math.round(game.s),
       kmh: Math.round(car.speed * 3.6),
       drift: Math.round((car.drift * 180) / Math.PI),
       surface: game.session.world.surfaceName(car.position.x, car.position.z),
-      dirt: +effects.dirt.toFixed(2),
+      dirt: +(game.model.dirt?.level ?? 0).toFixed(2),
       ...view.stats,
       grass: view.grass.count,
       ...life.stats,
@@ -147,6 +147,72 @@ export class Dev {
     times.sort((a, b) => a - b);
     const at = (share: number) => +times[Math.min(frames - 1, Math.floor(frames * share))].toFixed(1);
     return { median: at(0.5), p95: at(0.95), p99: at(0.99), worst: at(1), over16: times.filter((t) => t > 16.6).length };
+  }
+
+  /**
+   * Real driving on the real screen, as the player sees it: which frames came late and what the game was doing then.
+   * The window has to be in front. 'outside' = the game was ready in time, something else held the picture up.
+   */
+  async live(seconds = 20) {
+    const { game } = this;
+    const { session } = game;
+    const spent: Record<string, number> = {};
+    const undo: (() => void)[] = [];
+    const watch = (owner: object, method: string, label: string) => {
+      const o = owner as Record<string, (...a: unknown[]) => unknown>;
+      const own = Object.hasOwn(o, method);
+      const real = o[method];
+      o[method] = function (this: unknown, ...a: unknown[]) {
+        const start = performance.now();
+        try {
+          return real.apply(this, a);
+        } finally {
+          spent[label] = (spent[label] ?? 0) + performance.now() - start;
+        }
+      };
+      undo.push(() => (own ? (o[method] = real) : delete o[method]));
+    };
+    watch(game, 'simulate', 'physics');
+    watch(game, 'draw', 'draw');
+    watch(game, 'collect', 'photo');
+    watch(game.stage, 'render', 'render');
+    watch(session.view, 'update', 'build');
+    watch(session.effects, 'update', 'effects');
+    watch(session.life, 'update', 'life');
+    game.meter.set('full');
+    game.enter('drive');
+    game.autopilot = true;
+    const frames: { gap: number; gpu: number; spent: Record<string, number> }[] = [];
+    await new Promise<void>((done) => {
+      let last = 0;
+      let first = 0;
+      const tick = (now: number) => {
+        first ||= now;
+        // What was done since the last tick belongs to the frame that is shown now.
+        if (last) frames.push({ gap: now - last, gpu: game.timer.last, spent: { ...spent } });
+        for (const k of Object.keys(spent)) delete spent[k];
+        last = now;
+        if (now - first < seconds * 1000) requestAnimationFrame(tick);
+        else done();
+      };
+      requestAnimationFrame(tick);
+    });
+    for (const f of undo.reverse()) f();
+    const gaps = frames.map((f) => f.gap).sort((a, b) => a - b);
+    const usual = gaps[Math.floor(gaps.length * 0.3)];
+    const late = frames.filter((f) => f.gap > usual * 1.5);
+    const causes: Record<string, number> = {};
+    for (const f of late) {
+      const work = (f.spent.draw ?? 0) + (f.spent.physics ?? 0);
+      const parts = Object.entries(f.spent).filter(([k]) => k !== 'draw').sort((a, b) => b[1] - a[1]);
+      const cause = work > usual * 0.75 ? parts[0][0] : f.gpu > usual * 0.75 ? 'gpu' : 'outside';
+      causes[cause] = (causes[cause] ?? 0) + 1;
+    }
+    const round = (n: number) => +n.toFixed(1);
+    const worst = [...late].sort((a, b) => b.gap - a.gap).slice(0, 8).map((f) => ({ gap: round(f.gap), gpu: round(f.gpu), ...Object.fromEntries(Object.entries(f.spent).filter(([, v]) => v > 1).map(([k, v]) => [k, round(v)])) }));
+    game.applySettings();
+    this.freeze();
+    return { fps: round((frames.length * 1000) / gaps.reduce((a, b) => a + b, 0)), usual: round(usual), late: late.length, causes, worst };
   }
 
   /**

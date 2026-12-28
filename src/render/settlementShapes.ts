@@ -2,7 +2,7 @@ import { BufferAttribute, ConeGeometry, CylinderGeometry, IcosahedronGeometry, S
 import type { PropKind } from '../world/props';
 import type { Part, Role } from './propShapes';
 import { ball, bar, blob, box, cone, crown, cyl, lying, merge, paint, ring, soften, taper } from './shapes';
-import { BRICK, FRAME, PLANK, PLASTER, STONE, frame, gable, lights, pane, shutters, slopes } from './villageShapes';
+import { BRICK, FRAME, PLANK, PLASTER, STONE, barge, corners, frame, gable, lights, pane, roofing, shutters, slopes } from './villageShapes';
 
 type V = [number, number, number];
 
@@ -54,13 +54,15 @@ function home(kind: PropKind, o: HomePlan): Part[] {
       geometry: merge([
         ...(o.lift ? [] : [box(w * 2 + 0.2, 2.2, l * 2 + 0.2, 0, base - 1.08, 0, STONE)]),
         ...panes.flatMap(([p, side]) => frame(...p, side)),
-        ...(o.door ? [box(1, 1.95, 0.12, o.door[0], base + 0.98, l + 0.02, o.door[1]), box(1.3, 0.16, 1, o.door[0], base - 0.06, l + 0.5, STONE)] : []),
-        ...(o.chimney ? [box(0.65, 1.7, 0.65, o.chimney[0], top + roof * 0.72, o.chimney[1], BRICK)] : []),
+        ...barge(top - 0.12, top + roof + 0.12, w + over, l + over),
+        ...(skin === 'wall' ? corners(w, l, base, h) : []),
+        ...(o.door ? [box(0.62, 0.62, 0.05, o.door[0], base + 1.35, l + 0.09, FRAME), box(0.5, 0.5, 0.07, o.door[0], base + 1.35, l + 0.09, 0x4a6470), box(0.07, 0.07, 0.1, o.door[0] + 0.36, base + 0.92, l + 0.1, 0xd9b04a), box(1, 1.95, 0.12, o.door[0], base + 0.98, l + 0.02, o.door[1]), box(1.3, 0.16, 1, o.door[0], base - 0.06, l + 0.5, STONE)] : []),
+        ...(o.chimney ? [box(0.65, 1.7, 0.65, o.chimney[0], top + roof * 0.72, o.chimney[1], BRICK), box(0.8, 0.16, 0.8, o.chimney[0], top + roof * 0.72 + 0.8, o.chimney[1], 0x7c4736)] : []),
         ...(o.attic ? [box(0.9, 0.9, 0.12, 0, top + roof * 0.36, l + 0.02, FRAME)] : []),
         ...(o.more ?? []),
       ]),
     },
-    { kind, role: 'roof', geometry: merge(slopes(top - 0.12, top + roof + 0.12, w + over, l + over, 0.15, 0xffffff)) },
+    { kind, role: 'roof', geometry: merge(roofing(top - 0.12, top + roof + 0.12, w + over, l + over, 0.15)) },
     { kind, role: 'window', geometry: merge([...panes.map(([p, side]) => pane(...p, side)), ...(o.attic ? [box(0.6, 0.6, 0.14, 0, top + roof * 0.36, l + 0.03, 0xffffff)] : [])]) },
     { kind, role: 'snow', geometry: merge([...slopes(top - 0.17, top + roof + 0.18, w + over + 0.14, l + over + 0.12, 0.3, 0xffffff, 0.12), ...(o.chimney ? [box(0.85, 0.2, 0.85, o.chimney[0], top + roof * 0.72 + 0.92, o.chimney[1], 0xffffff)] : [])]) },
   ];

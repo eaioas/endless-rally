@@ -7,6 +7,7 @@ import { newSample, type GroundSample } from '../../world/terrain';
 import type { World } from '../../world/world';
 import { air } from '../atmosphere';
 import type { Mood } from '../mood';
+import type { CarDirt, Stuff } from '../carDirt';
 import type { GroundPaint } from '../groundPaint';
 import { Debris } from './debris';
 import { Precipitation } from './precipitation';
@@ -18,6 +19,7 @@ const SPLASH = new Color(0xa9bcc6);
 const GRASS_BIT = new Color(0x6d6a38);
 const POWDER = new Color(0xf4f8fa);
 const DUST = new Color(0xf3e3c4);
+const TURF = new Color(0x4d4a2a);
 const LEAVES = [new Color(0xe0a035), new Color(0xc8572b), new Color(0xdcbc45)];
 
 /** Everything the car and the weather throw into the air or leave on the ground. */
@@ -27,9 +29,6 @@ export class Effects {
   private readonly motes = new Motes();
   private readonly hard = new Debris(420);
   private readonly hot = new Debris(90, true);
-  /** How dirty the car is, 0..1, and with what. */
-  dirt = 0;
-  readonly dirtColor = new Color(0x8a6a48);
   private readonly sunLight = new Color();
   private readonly fillLight = new Color();
   private readonly tracks = new Tracks();
@@ -48,6 +47,7 @@ export class Effects {
   private readonly v = new Vector3();
   private readonly side = new Vector3();
   private readonly wind = new Vector3();
+  private readonly dirtTone = new Color();
 
   constructor(
     private readonly world: World,
@@ -67,11 +67,11 @@ export class Effects {
     this.tracks.clear();
   }
 
-  update(dt: number, car: Car, position: Vector3, camera: PerspectiveCamera, weather: Weather, season: SeasonMix, mood: Mood, light: Color, dot: number) {
+  update(dt: number, car: Car, position: Vector3, camera: PerspectiveCamera, weather: Weather, season: SeasonMix, mood: Mood, light: Color, dot: number, dirt: CarDirt | null) {
     const roof = this.world.terrain.canyon.roof(this.world.routeAt(position.z));
     this.clear = 1 - 0.65 * roof;
     if (dt > 0) {
-      this.wheels(dt, car);
+      this.wheels(dt, car, dirt);
       this.wind.set(weather.wind * 5, 0, weather.wind * 2);
       this.sunLight.copy(mood.sun).multiplyScalar(mood.sunPower * 0.24 * (1 - roof));
       this.fillLight.copy(mood.skyFill).multiplyScalar(mood.fill * 0.3 * (1 - 0.4 * roof));
@@ -80,7 +80,8 @@ export class Effects {
       this.hot.update(dt, position, this.wind);
       const daylight = Math.min(1.1, mood.sunPower * 0.28 + mood.fill * 0.22);
       this.motes.update(dt, camera, season, mood.dark, weather.fall, weather.wind, daylight, dot);
-      this.soil(dt, car, weather);
+      if (dirt) this.wash(dt, car, weather, dirt, roof);
+      if (car.depth > 0.05 && car.velocity.length() > 1) this.ford(car, car.velocity.length());
     }
     const winter = this.world.climate.winter(this.world.routeAt(position.z));
     const sample = performance.now() < this.sampleUntil;
@@ -91,7 +92,7 @@ export class Effects {
     this.rain.update(dt, camera, position, car, wet, light, dot * 190);
   }
 
-  private wheels(dt: number, car: Car) {
+  private wheels(dt: number, car: Car, dirt: CarDirt | null) {
     const speed = car.velocity.length();
     this.side.set(1, 0, 0).applyQuaternion(car.rotation);
     car.wheels.forEach((w, i) => {
@@ -113,6 +114,14 @@ export class Effects {
       const mark = snow > 0.4 ? 0.5 : sand ? 0.4 : mud > 0.4 ? 0.55 : onRoad ? slide * 0.45 : 0.12 + slide * 0.4;
       this.c2.copy(this.color).multiplyScalar(snow > 0.4 ? 0.74 : 0.5);
       this.tracks.lay(i, w.contact, this.side, this.c2, st.ice > 0.4 && onRoad ? slide * 0.3 : mark);
+
+      if (dirt && car.depth < 0.05) {
+        const stuff: Stuff = snow > 0.4 ? 'snow' : sand ? 'sand' : !onRoad ? 'grass' : mud > 0.35 ? 'mud' : st.wet > 0.35 ? 'slurry' : 'dust';
+        const rolled = Math.max(speed, Math.min(12, Math.abs(w.omega * car.config.wheelRadius) * 0.6)) * dt;
+        const power = clamp((speed - 2) / 18, 0, 1.1) + slide * 0.45;
+        // Bare ice has nothing to throw.
+        if (power > 0 && !(onRoad && st.ice > 0.4)) dirt.throwUp(i, stuff, this.stain(stuff), rolled, power, car.velocity.dot(this.side));
+      }
 
       const roll = clamp((speed - 4) / 26, 0, 1);
       // Behind a car that hardly moves the billows stay where they are and pile up: a few are enough for the same cloud.
@@ -167,27 +176,31 @@ export class Effects {
     }
   }
 
-  /** Mud and dust stick to the car; rain and fords wash it. */
-  private soil(dt: number, car: Car, weather: Weather) {
+  /** What the ground under the wheel (its colour lies in `color`) looks like on the car. */
+  private stain(stuff: Stuff): Color {
+    const c = this.dirtTone.copy(this.color);
+    if (stuff === 'snow') return c.lerp(POWDER, 0.75);
+    if (stuff === 'dust') return c.lerp(DUST, 0.3).multiplyScalar(0.86);
+    if (stuff === 'sand') return c.lerp(DUST, 0.35).multiplyScalar(0.95);
+    if (stuff === 'grass') return Math.random() < 0.6 ? c.lerp(TURF, 0.75) : c.multiplyScalar(0.6);
+    return c.multiplyScalar(stuff === 'mud' ? 0.7 : 0.62);
+  }
+
+  /** Rain, fords and warm air take the dirt off again, a storm brings more. */
+  private wash(dt: number, car: Car, weather: Weather, dirt: CarDirt, roof: number) {
     const speed = car.velocity.length();
-    const g = this.world.locate(car.position.x, car.position.z, this.g);
-    if (car.depth > 0.05 && speed > 1) {
-      this.dirt = Math.max(0, this.dirt - dt * 0.9);
-      this.ford(car, speed);
-      return;
+    const s = this.world.routeAt(car.position.z);
+    const winter = this.world.climate.winter(s);
+    const fall = weather.fall * (1 - roof) * (winter < 0.5 ? 1 : 0);
+    if (fall > 0.05) dirt.rain(dt, fall, speed);
+    // Fords are shallow, but a car at speed pushes a wave that reaches the doors.
+    if (car.depth > 0.05) dirt.ford(dt, car.depth - 0.52 + 0.26 * clamp(speed / 10, 0, 1) * clamp(car.depth / 0.2, 0, 1), speed);
+    dirt.melt(dt, clamp(0.6 - winter, 0, 1));
+    dirt.wipe(dt, fall);
+    if (weather.dust > 0.2 && roof < 0.5) {
+      this.paint.wild(car.position.x, car.position.z, 0, this.color);
+      dirt.settle(dt, this.stain('sand'), weather.dust);
     }
-    const onRoad = g.d < g.halfWidth;
-    const st = this.world.roadState(g.s, this.state);
-    const mud = onRoad ? st.mud : 0;
-    const snow = onRoad ? st.snow : this.world.snowAt(car.position.x, car.position.z);
-    if (car.grounded && speed > 3) {
-      const rate = (0.006 + mud * 0.05 + st.wet * 0.016 + snow * 0.016) * Math.min(1.5, speed / 20);
-      this.dirt = Math.min(1, this.dirt + rate * dt);
-      this.paint.at(g, car.position.x, car.position.z, this.color);
-      if (snow < 0.4) this.color.multiplyScalar(0.72);
-      this.dirtColor.lerp(this.color, Math.min(1, dt * 0.12));
-    }
-    this.dirt = Math.max(0, this.dirt - weather.fall * (1 - snow) * (1 - mud) * 0.014 * dt);
   }
 
   private ford(car: Car, speed: number) {

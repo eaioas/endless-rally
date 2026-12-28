@@ -5,8 +5,9 @@ import { STRETCH, TILE, tileKey } from '../world/props';
 import { newSample, type GroundSample } from '../world/terrain';
 import type { RoadState } from '../world/climate';
 import type { World } from '../world/world';
-import { ICE, WET, weave } from './atmosphere';
+import { FACET, ICE, WET, weave } from './atmosphere';
 import { Builder, type Job, type Task } from './builder';
+import { Clutter } from './clutter';
 import { Grass } from './grass';
 import { EARTH, GroundPaint } from './groundPaint';
 import { PropField } from './propField';
@@ -14,7 +15,7 @@ import { PIECE, RoadDetail, dentTone, still, upwards } from './roadDetail';
 
 /** How far the land, the things on it and the detailed trees are drawn. */
 export const REACHES: Record<Quality, { land: number; props: number; detail: number }> = {
-  high: { land: 620, props: 600, detail: 165 },
+  high: { land: 620, props: 600, detail: 135 },
   medium: { land: 470, props: 440, detail: 105 },
   low: { land: 330, props: 300, detail: 60 },
 };
@@ -83,6 +84,7 @@ export class WorldView {
   readonly paint: GroundPaint;
   readonly grass: Grass;
   readonly props: PropField;
+  readonly clutter: Clutter;
   private readonly detail: RoadDetail;
   private readonly ground = weave(new MeshLambertMaterial({ vertexColors: true, flatShading: true }), {
     key: 'road',
@@ -98,8 +100,8 @@ export class WorldView {
    */
   private readonly land = weave(new MeshLambertMaterial({ vertexColors: true, flatShading: true }), {
     key: 'land',
-    vertexHead: 'attribute vec2 plain; attribute vec3 plainColor; attribute vec2 rock; varying vec3 vRock;' + ICE.vertexHead,
-    fragmentHead: 'varying vec3 vRock; uniform vec3 uSkyLow; uniform vec3 uSkyHigh;' + ICE.fragmentHead,
+    vertexHead: 'attribute vec2 plain; attribute vec3 plainColor; attribute vec2 rock; varying vec3 vRock;' + ICE.vertexHead + FACET.vertexHead,
+    fragmentHead: 'varying vec3 vRock; uniform vec3 uSkyLow; uniform vec3 uSkyHigh;' + ICE.fragmentHead + FACET.fragmentHead,
     fragmentBody: ICE.fragmentBody,
     // Layers of old seabeds in the walls of a canyon: every one has its own thickness and tone.
     fragmentColor: `if (vRock.x > 0.02) {
@@ -108,14 +110,14 @@ export class WorldView {
         float tone = airHash(vec2(layer, 3.0));
         float seam = smoothstep(0.0, 0.14, fract(level)) * smoothstep(1.0, 0.9, fract(level));
         diffuseColor.rgb *= mix(1.0, (0.74 + 0.52 * tone) * mix(0.72, 1.0, seam), vRock.x);
-      }${ICE.fragmentColor}`,
+      }${FACET.fragmentColor(0.13)}${ICE.fragmentColor}`,
     // Far levels flow late and quickly: the finer tile that comes next knows only the level itself, not one that is half way to the next.
     // Six metres early at the end, because the plan of work is made only every six metres.
     vertexBody: `float settle = smoothstep(max(plain.y * 0.66, plain.y - 26.0), plain.y - 6.0, distance((modelMatrix * vec4(position, 1.0)).xz, uCar.xz));
       transformed.y = mix(transformed.y, plain.x, settle);
       vColor.rgb = mix(vColor.rgb, plainColor, settle);
       vec3 stone = (modelMatrix * vec4(transformed, 1.0)).xyz;
-      vRock = vec3(mix(rock.x, rock.y, settle), stone.y, stone.x + stone.z);${ICE.vertexBody}`,
+      vRock = vec3(mix(rock.x, rock.y, settle), stone.y, stone.x + stone.z);${ICE.vertexBody}${FACET.vertexBody}`,
   });
   private readonly builder = new Builder();
   /** Where the plan of work was made last, and whether anything of it is left. */
@@ -140,7 +142,8 @@ export class WorldView {
     this.props = new PropField(world);
     this.grass = new Grass(world, (x, z, out) => this.paint.wild(x, z, 0, out));
     this.detail = new RoadDetail(world, this.paint, (p) => this.makeRoom(Math.floor((p * PIECE) / STRETCH)), (p, s, u) => this.plainRoad(Math.floor((p * PIECE) / STRETCH), s, u));
-    this.root.add(this.props.root, this.grass.root, this.detail.root);
+    this.clutter = new Clutter(world, this.paint);
+    this.root.add(this.props.root, this.grass.root, this.detail.root, this.clutter.root);
   }
 
   setQuality(quality: Quality) {
@@ -149,6 +152,7 @@ export class WorldView {
     this.grass.quality = quality;
     this.props.reach = this.reach;
     this.detail.quality = quality;
+    this.clutter.quality = quality;
     this.planX = Infinity;
   }
 
@@ -162,6 +166,7 @@ export class WorldView {
     this.props.dispose();
     this.grass.dispose();
     this.detail.dispose();
+    this.clutter.dispose();
     this.ground.dispose();
     this.land.dispose();
     this.root.removeFromParent();
@@ -184,6 +189,7 @@ export class WorldView {
       });
     }
     this.grass.update(x, z, dt);
+    this.clutter.update(dt);
     this.props.update(x, z, dt, budget, look);
   }
 
@@ -194,6 +200,7 @@ export class WorldView {
     this.planTiles(x, z, jobs);
     this.detail.plan(x, z, (p) => this.stretches.has(Math.floor((p * PIECE) / STRETCH)), jobs);
     this.grass.plan(x, z, jobs);
+    this.clutter.plan(x, z, jobs);
     return jobs;
   }
 
@@ -220,6 +227,7 @@ export class WorldView {
     }
     this.detail.dropFar(x, z);
     this.grass.dropFar(x, z);
+    this.clutter.dropFar(x, z);
   }
 
   private disposeStretch(mesh: Mesh) {

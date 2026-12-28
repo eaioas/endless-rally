@@ -2,6 +2,7 @@ import { BufferAttribute, Color, Group, InstancedBufferAttribute, InstancedBuffe
 import { approach, clamp, hashInts, lerp, mulberry32 } from '../core/rng';
 import type { Quality } from '../core/save';
 import type { SeasonMix } from '../world/climate';
+import { ROAD_STEP } from '../world/road';
 import { newSample } from '../world/terrain';
 import { landMix, type LandMix } from '../world/lands';
 import type { World } from '../world/world';
@@ -14,7 +15,7 @@ import { hex } from './color';
 const PATCH = 32;
 /** How far grass grows and how many tufts are tried in one patch. Further away only some of them stand. */
 const LEVELS: Record<Quality, { reach: number; count: number }> = {
-  high: { reach: 112, count: 1200 },
+  high: { reach: 112, count: 1700 },
   medium: { reach: 86, count: 600 },
   low: { reach: 54, count: 230 },
 };
@@ -22,6 +23,9 @@ const LEVELS: Record<Quality, { reach: number; count: number }> = {
 const THIN = 0.58;
 /** From the middle of a patch to its corner. */
 const CORNER = PATCH * 0.71;
+
+/** From this tuft on they are only planted close to the road, where one looks most. */
+const OPEN = 1200;
 
 const FLOWERS = [hex(0xffffff), hex(0xffd23e), hex(0xe86fa8), hex(0x7f78e8), hex(0xf0553d)];
 const WHEAT = hex(0xe8c052);
@@ -200,8 +204,16 @@ export class Grass {
     let high = -Infinity;
     for (let i = 0; i < max; i++) {
       if (i % 16 === 15) yield;
-      const x = ox + rng() * PATCH;
-      const z = oz + rng() * PATCH;
+      let x = ox + rng() * PATCH;
+      let z = oz + rng() * PATCH;
+      if (i >= OPEN) {
+        const s = t.road.indexAtZ(z) * ROAD_STEP;
+        const h = t.road.at(t.road.heading, s);
+        const u = (rng() < 0.5 ? 1 : -1) * (t.road.at(t.road.halfWidth, s) + 0.2 + 4.8 * rng() ** 1.5);
+        x = t.road.at(t.road.x, s) + Math.cos(h) * u;
+        z = t.road.at(t.road.z, s) - Math.sin(h) * u;
+        if (x < ox || x >= ox + PATCH || z < oz || z >= oz + PATCH) continue;
+      }
       const [a, b, c] = [rng(), rng(), rng()];
       t.sample(x, z, g);
       const gap = g.d - g.halfWidth;

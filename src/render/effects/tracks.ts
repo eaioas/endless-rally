@@ -34,8 +34,15 @@ export class Tracks {
 
   clear() {
     this.col.fill(0);
-    this.mesh.geometry.attributes.color.needsUpdate = true;
+    this.send('color', 0, this.col.length);
     for (const w of this.last) w.on = false;
+  }
+
+  /** Only what has changed goes to the graphics card: all marks together are 280 kilobytes. */
+  private send(name: 'position' | 'color', from: number, count: number) {
+    const a = this.mesh.geometry.attributes[name] as BufferAttribute;
+    a.addUpdateRange(from, count);
+    a.needsUpdate = true;
   }
 
   lay(i: number, contact: Vector3, side: Vector3, color: Color, strength: number) {
@@ -64,8 +71,8 @@ export class Tracks {
         this.pos.set([w.l.x, w.l.y, w.l.z, w.r.x, w.r.y, w.r.z, l.x, l.y, l.z, r.x, r.y, r.z], n * 12);
         const { r: cr, g: cg, b: cb } = color;
         this.col.set([cr, cg, cb, w.a, cr, cg, cb, w.a, cr, cg, cb, strength, cr, cg, cb, strength], n * 16);
-        this.mesh.geometry.attributes.position.needsUpdate = true;
-        this.mesh.geometry.attributes.color.needsUpdate = true;
+        this.send('position', n * 12, 12);
+        this.send('color', n * 16, 16);
       }
     }
     w.on = true;

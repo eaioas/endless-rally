@@ -1,7 +1,20 @@
-import { Color, ShaderChunk, Vector2, Vector3, type Material } from 'three';
+import { Color, DataTexture, LinearFilter, RGFormat, RepeatWrapping, ShaderChunk, Vector2, Vector3, type Material } from 'three';
+import { mulberry32 } from '../core/rng';
+
+/** Random numbers for the shaders, two in every point. Looking them up is much cheaper than working them out, and every graphics card gets the same ones. */
+function dice(): DataTexture {
+  const side = 32;
+  const rng = mulberry32(3207);
+  const texture = new DataTexture(Uint8Array.from({ length: side * side * 2 }, () => Math.floor(rng() * 256)), side, side, RGFormat);
+  texture.wrapS = texture.wrapT = RepeatWrapping;
+  texture.magFilter = texture.minFilter = LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
 
 /** Values shared by every material in the world; changing one changes them all. */
 export const air = {
+  uDice: { value: dice() },
   uTime: { value: 0 },
   uWind: { value: 0.3 },
   uSunDir: { value: new Vector3(0, 1, 0) },
@@ -25,6 +38,8 @@ export const air = {
   uSpan: { value: new Vector2(165, 600) },
   /** How far grass grows, metres, and how many tufts a full patch has. */
   uMeadow: { value: new Vector2(92, 700) },
+  /** How far the small things on the ground are shown, metres. */
+  uClutter: { value: 78 },
   /** Where the built land ends, metres. Everything near this edge lies lower and rises out of the haze as one drives. */
   uEdge: { value: 580 },
   /** How far ruts, holes and stones on the road are shown. */
@@ -61,7 +76,7 @@ export const WET = {
         vec2 c = floor(q);
         float r = airHash(c);
         float t = fract(uTime * (1.1 + r * 0.5) + r * 9.0);
-        vec2 to = fract(q) - 0.5 - (vec2(airHash(c + 3.0), airHash(c + 8.0)) - 0.5) * 0.4;
+        vec2 to = fract(q) - 0.5 - (airDice(c + 3.0) - 0.5) * 0.4;
         float d = length(to);
         wN.xz += to / max(d, 0.01) * smoothstep(0.09, 0.0, abs(d - t * 0.4)) * (1.0 - t) * 0.5 * min(1.0, uRain * 1.6) * smoothstep(34.0, 18.0, airDist);
       }
@@ -95,7 +110,7 @@ export const ICE = {
     float b = 8.0;
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
       vec2 o = vec2(x, y);
-      vec2 q = o + vec2(airHash(c + o), airHash(c + o + 17.0)) - f;
+      vec2 q = o + airDice(c + o) - f;
       float d = dot(q, q);
       if (d < a) { b = a; a = d; } else if (d < b) b = d;
     }
@@ -146,6 +161,14 @@ export const ICE = {
   }`,
 };
 
+/** Every facet of the ground is a shade lighter or darker than the next one: cut stone rather than cloth. Fades with distance, where the facets change their size. */
+export const FACET = {
+  vertexHead: 'flat out float vFacet;',
+  vertexBody: 'vFacet = fract(sin(float(gl_VertexID % 977) * 12.9898) * 43758.5453) - 0.5;',
+  fragmentHead: 'flat in float vFacet;',
+  fragmentColor: (strength: number) => `diffuseColor.rgb *= 1.0 + vFacet * ${strength.toFixed(3)} * smoothstep(105.0, 40.0, length(vAirView));`,
+};
+
 export interface WeaveOptions {
   /** Moves the vertices in the wind. */
   sway?: 'tree';
@@ -172,15 +195,17 @@ export interface WeaveOptions {
 /**
  * Things stand up from the ground at the edge of sight instead of appearing at once. Near and far
  * versions of a tree overlap for a few metres: the new one grows inside the old one.
- * span: x = 0 always, 1 near version, 2 far version; y = how far this kind is drawn.
+ * span: x = 0 always, 1 near version, 2 far version; y = how far this kind is drawn; z = share of the usual distance of detail.
  */
-export const RISE_HEAD = 'attribute vec2 span; uniform vec2 uSpan;';
+export const RISE_HEAD = 'attribute vec3 span; uniform vec2 uSpan;';
+/** Detail never ends closer than this, metres. */
+export const NEAREST = 30;
 export const RISE_BODY = /* glsl */ `
   #ifdef USE_INSTANCING
     float away = distance((modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xz, uCar.xz);
     float last = min(span.y, uSpan.y);
     float rise = 1.0 - smoothstep(last * 0.84, last, away);
-    float mark = uSpan.x * (0.95 + 0.1 * fract(instanceMatrix[0].x * 7.31));
+    float mark = max(uSpan.x * span.z, ${NEAREST.toFixed(1)}) * (0.95 + 0.1 * fract(instanceMatrix[0].x * 7.31));
     if (span.x > 1.5) rise *= away < mark - 4.0 ? 0.0 : mix(0.5, 1.0, smoothstep(mark - 4.0, mark, away));
     else if (span.x > 0.5) rise *= away > mark + 4.0 ? 0.0 : mix(0.8, 1.0, smoothstep(mark + 4.0, mark, away));
     transformed *= rise;
@@ -192,6 +217,9 @@ const SOFT_EDGE = ShaderChunk.lights_fragment_begin.replace(
   'mix(1.0, getShadow( directionalShadowMap[ i ],$1vDirectionalShadowCoord[ i ] ), airEdge(vDirectionalShadowCoord[ i ].xy))',
 );
 
+/** The filter of three.js turns its five looks by random angles, which leaves grain on every edge. Always the same angle gives a clean soft line. */
+const CALM_SHADOW = ShaderChunk.shadowmap_pars_fragment.replaceAll('interleavedGradientNoise( gl_FragCoord.xy ) * PI2', '0.9');
+
 const HEAD = /* glsl */ `
 varying vec3 vAirView;
 uniform vec3 uSunDir;
@@ -201,13 +229,16 @@ uniform float uShade;
 uniform vec2 uDrift;
 uniform vec3 uThrough;
 uniform float uTime;
+uniform sampler2D uDice;
 float airEdge(vec2 p) { vec2 e = smoothstep(0.5, 0.41, abs(p - 0.5)); return e.x * e.y; }
-float airHash(vec2 p) { p = mod(p, 32.0); return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+// Two random numbers for whole p, the same again after 32.
+vec2 airDice(vec2 p) { return texture2D(uDice, (p + 0.5) / 32.0).rg; }
+float airHash(vec2 p) { return airDice(p).r; }
+// The graphics card itself blends the four corners.
 float airNoise(vec2 p) {
   vec2 i = floor(p);
-  vec2 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(airHash(i), airHash(i + vec2(1, 0)), f.x), mix(airHash(i + vec2(0, 1)), airHash(i + vec2(1, 1)), f.x), f.y);
+  vec2 f = p - i;
+  return texture2D(uDice, (i + f * f * (3.0 - 2.0 * f) + 0.5) / 32.0).r;
 }
 `;
 
@@ -239,6 +270,7 @@ export function weave<T extends Material>(material: T, o: WeaveOptions = {}): T 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${HEAD}\n${o.fragmentHead ?? ''}`)
       .replace('#include <lights_fragment_begin>', SOFT_EDGE)
+      .replace('#include <shadowmap_pars_fragment>', CALM_SHADOW)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${o.fragmentColor ?? ''}`)
       .replace(
         '#include <normal_fragment_begin>',
