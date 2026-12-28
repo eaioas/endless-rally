@@ -42,19 +42,19 @@
 - `carConfig.ts` все числа управления с пояснениями; `cars.ts` пять машин
 
 **src/world**
-- `road.ts` дорога; `relief.ts` наклон, колеи, ямы и камни на ней; `terrain.ts` высота земли; `land.ts` озёра, броды, поля; `climate.ts` сезоны, погода, состояние дороги; `year.ts` периоды живого года; `lands.ts` края
+- `road.ts` дорога; `relief.ts` наклон, колеи, ямы и камни на ней; `terrain.ts` высота земли; `land.ts` озёра, броды, поля; `climate.ts` сезоны, погода, состояние дороги; `year.ts` периоды живого года; `lands.ts` края; `canyon.ts` стены каньона и тоннели
 - `props.ts` где стоят деревья и знаки; `settlement.ts` посёлки: планировки, жизнь по сезонам, достопримечательности, почта; `deeds.ts` где стоят события и тайники; `earthworks.ts` насыпи, площадки и тропинки; `world.ts` всё это вместе для физики и графики
 
 **src/modes**: `stage.ts` заезды, отметки, медали; `paceNotes.ts` знаки поворотов, горок и событий; `codriver.ts` что и когда говорит штурман, какой знак показать над дорогой; `deedRun.ts` подсчёт событий; `company.ts` попутные машины, стадо и поезд; `album.ts` что собирают в альбом; `autopilot.ts` автопилот
 
 **src/render**
 - `stage.ts` сцена, свет, тени, небо; `post.ts` свечение, цвет, пиксельный фильтр; `gpuTimer.ts` сколько работает видеокарта; `mood.ts` цвета по часу, погоде и сезону; `atmosphere.ts` дымка, ветер и тени облаков внутри материалов; `clouds.ts`, `camera.ts`
-- `worldView.ts` земля и дорога вокруг машины; `builder.ts` стройка мира порциями по кадрам; `roadDetail.ts` подробная дорога вблизи; `groundPaint.ts` их цвета; `propField.ts` расстановка предметов; `propShapes.ts` их формы, `villageShapes.ts` и `settlementShapes.ts` формы домов, дворов и достопримечательностей, `deedShapes.ts` арки, табло, отметки, почта, упавшее дерево; `findShapes.ts` тайники, тоннель, гирлянды; `companyShapes.ts` машины, поезд, воздушный шар; `deedView.ts` цифры на табло и коробка на крыше; `grass.ts`, `water.ts`, `gates.ts`; `shapes.ts`, `color.ts` мелкие помощники
+- `worldView.ts` земля и дорога вокруг машины; `builder.ts` стройка мира порциями по кадрам; `roadDetail.ts` подробная дорога вблизи; `groundPaint.ts` их цвета; `propField.ts` расстановка предметов; `propShapes.ts` их формы, `hotShapes.ts` растения и дома пустыни и джунглей, `canyonShapes.ts` тоннели и глыбы, `villageShapes.ts` и `settlementShapes.ts` формы домов, дворов и достопримечательностей, `deedShapes.ts` арки, табло, отметки, почта, упавшее дерево; `findShapes.ts` тайники, тоннель, гирлянды; `companyShapes.ts` машины, поезд, воздушный шар; `deedView.ts` цифры на табло и коробка на крыше; `grass.ts`, `water.ts`, `gates.ts`; `shapes.ts`, `color.ts` мелкие помощники
 - `carBodies.ts` формы и раскраска каждой машины; `carShell.ts` построение кузова; `carPaint.ts` лист краски; `carModel.ts` готовая модель
 - `life/` кто живёт у дороги: `index.ts` расселение; `animals.ts`, `birds.ts`, `crowd.ts`, `sails.ts`, `smoke.ts` дым из труб, `traffic.ts` попутные машины, `railway.ts` пути и поезд, `balloons.ts` воздушные шары, `fireworks.ts` салют; `species.ts` формы зверей; `troupe.ts` общее
 - `effects/` `index.ts` что летит из-под колёс и когда; `puffs.ts` пыль и дым; `debris.ts` комья; `tracks.ts` следы; `precipitation.ts` снег и пыль; `rain.ts` нарисованный дождь и брызги
 
-**src/ui**: `menu.ts` все экраны меню; `hud.ts` экран езды; `tuning.ts` панель по клавише T; `meter.ts` FPS и нагрузка. **src/styles**: `base`, `hud`, `menu`, `touch`, `small-screens` (порядок в `index.css` важен). **src/audio**: `sound.ts` звук в игре; `coDriverVoice.ts` голос штурмана, `coDriverClips.ts` где какая фраза лежит в `public/sounds/codriver-*.mp3`; `engineVoice.ts` модель мотора, `engine.worklet.ts` и `engineSound.ts` её запуск в отдельном потоке, `natureVoices.ts` нарисованные голоса природы, `recordings.ts` настоящие записи из `public/sounds` (заменяют нарисованные, когда загрузятся), `ambience.ts` живой фон
+**src/ui**: `menu.ts` все экраны меню; `hud.ts` экран езды; `tuning.ts` панель по клавише T; `meter.ts` FPS и нагрузка. **src/styles**: `base`, `hud`, `menu`, `touch`, `small-screens` (порядок в `index.css` важен). **src/audio**: `sound.ts` звук в игре; `coDriverVoice.ts` голос штурмана, `coDriverClips.ts` где какая фраза лежит в `public/sounds/codriver-*.mp3`; `engineVoice.ts` модель мотора, `engine.worklet.ts` и `engineSound.ts` её запуск в отдельном потоке, `natureVoices.ts` нарисованные голоса природы, `recordings.ts` настоящие записи из `public/sounds` (заменяют нарисованные, когда загрузятся), `ambience.ts` живой фон, `echo.ts` эхо каньона и гул тоннеля
 
 **tools**: `check.mjs`, `run.mjs` запуск, `fingerprint.ts`, `drive.ts`, `stages.ts`. **tests**: по файлу на тему, общее в `helpers.ts`
 
@@ -104,7 +104,11 @@
 
 **Тайник**: имя в `FINDS` (`world/deeds.ts`), форма в `render/findShapes.ts`, твёрдые места в `FIND_BODY` (`world/props.ts`), расстояние для фото в `ROOM` (`game/scout.ts`), подпись в `modes/album.ts`.
 
-**Край или период года**: `world/lands.ts`, `world/year.ts`, цвета в `render/groundPaint.ts`, `propField.ts`, `mood.ts`.
+**Край или период года**: `world/lands.ts`, `world/year.ts`, цвета в `render/groundPaint.ts`, `propField.ts`, `mood.ts`. Таблицы по краям собирай через `landMix({…})`: забытый край получит 0. Кто с кем не соседствует: `STRANGERS`.
+
+**Каньон**: стены в `wall()`, тоннели в `dig()` (`world/canyon.ts`), слои породы в шейдере земли (`render/worldView.ts`). Рельеф нависать не умеет, поэтому тоннель собран из предметов `mouth` и `ring` (`render/canyonShapes.ts`), а бьётся машина о невидимые столбы `leg`. Под крышей (`canyon.roof(s)`) темно, сухо и тихо: новую погоду и новые предметы проверяй и там. Эхо меряй щелчком через `OfflineAudioContext`. Стережёт `tests/canyon.test.ts`.
+
+**Жаркий край** (сейчас пустыня и джунгли): впиши его в `HOT`, и зимы там не будет. Погода в `HOT_CHANCES`, названия сезонов в `labelAt()` (`world/climate.ts`). У края два вида по очереди: `LOOKS` и `lands.look(s)`. Растения и дома в `render/hotShapes.ts`, расстановка в `exotic()` и `hotGrowth()` (`world/props.ts`), звери в `settleHot()` (`life/index.ts`), голоса с пометкой `anywhere` (`audio/ambience.ts`), покрытие в `World.surface`. Логику стережёт `tests/hot.test.ts`. Листья считай поштучно: первые джунгли были вчетверо тяжелее леса.
 
 **Голос машины**: `ENGINE_TONES` в `audio/engineVoice.ts` по `id` машины.
 
@@ -127,6 +131,7 @@
 ```js
 rally.dev.scene({ season: 'winter', weather: 'snow', hour: 16, s: 1500, car: 'swift', livery: 2 }) // место, замерший кадр
 rally.dev.run(3, { throttle: 1, steer: 0.5 })  // проехать 3 секунды с этими педалями, без них ведёт автопилот
+rally.dev.scene({ land: 'desert' })  // первый такой край на дороге
 rally.dev.event('train', 0, 60)  // встать за 60 м до первого поезда; ещё 'traffic', 'herd', 'tree', 'wash', 'dust', 'find', 'feast'…
 rally.dev.freeze()  // остановить и спрятать меню для снимка
 rally.dev.cost()    // цена кадра в мс, предел для 60 кадров 16,6. Проверяй и стоя на газу с ручником: там дым

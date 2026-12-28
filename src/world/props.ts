@@ -1,8 +1,9 @@
 import type { Obstacle } from '../physics/car';
-import { clamp, hashInts, lerp, mulberry32 } from '../core/rng';
+import { clamp, hashInts, lerp, mulberry32, smoothstep } from '../core/rng';
+import { RING } from './canyon';
 import type { FindKind } from './deeds';
 import { PLOT_FROM } from './land';
-import type { LandMix } from './lands';
+import { landMix, type LandLook, type LandMix } from './lands';
 import { ROAD_STEP } from './road';
 import { ROAD_REACH, newSample, type GroundSample, type Terrain } from './terrain';
 import { settle, settlementAt } from './settlement';
@@ -12,6 +13,9 @@ export type PropKind =
   | 'spruce' | 'pine' | 'birch' | 'oak' | 'dead'
   | 'larch' | 'poplar' | 'willow' | 'rowan' | 'maple'
   | 'juniper' | 'briar' | 'log' | 'fireweed' | 'mesa'
+  | 'palm' | 'kapok' | 'treefern' | 'banana' | 'hibiscus' | 'cactus' | 'pear' | 'agave' | 'bones'
+  | 'mouth' | 'ring' | 'boulder'
+  | 'adobe' | 'domed' | 'windTower' | 'hut' | 'longhouse' | 'totem'
   | 'rock' | 'bush' | 'stump' | 'mushroom' | 'haystack'
   | 'post' | 'fence' | 'arrow' | 'tape' | 'tent' | 'banner' | 'pole'
   | 'house' | 'barn' | 'mill'
@@ -44,10 +48,11 @@ const CELL = 8;
 export const tileKey = (ix: number, iz: number) => `${ix},${iz}`;
 
 /** Habits of every country: how much wood there is, which trees prefer it, how many and how big the stones are. */
-const WOODS: LandMix = { forest: 1, steppe: 0.2, lakes: 0.78, taiga: 1.4, red: 0.07 };
-const NORTHERN: LandMix = { forest: 0, steppe: -0.45, lakes: -0.12, taiga: 0.55, red: 0.1 };
-const STONY: LandMix = { forest: 0.035, steppe: 0.015, lakes: 0.035, taiga: 0.06, red: 0.11 };
-const BOULDERS: LandMix = { forest: 1, steppe: 0.8, lakes: 1, taiga: 1.3, red: 2.3 };
+const WOODS: LandMix = { forest: 1, steppe: 0.2, lakes: 0.78, taiga: 1.4, red: 0.07, desert: 0.1, jungle: 1.5, canyon: 0.35 };
+const NORTHERN: LandMix = { forest: 0, steppe: -0.45, lakes: -0.12, taiga: 0.55, red: 0.1, desert: 0, jungle: 0, canyon: 0.35 };
+const STONY: LandMix = { forest: 0.035, steppe: 0.015, lakes: 0.035, taiga: 0.06, red: 0.11, desert: 0.02, jungle: 0.015, canyon: 0.09 };
+const BOULDERS: LandMix = { forest: 1, steppe: 0.8, lakes: 1, taiga: 1.3, red: 2.3, desert: 1.5, jungle: 1.2, canyon: 1.5 };
+const ONLY_RED = landMix({ red: 1 });
 
 /** Some trees of the four old kinds become others. The place and size stay, so the world does not shift. */
 function variety(terrain: Terrain, kind: PropKind, x: number, z: number, gap: number, roll: number): PropKind {
@@ -64,9 +69,44 @@ function variety(terrain: Terrain, kind: PropKind, x: number, z: number, gap: nu
   return roll < (kind === 'oak' ? 0.5 : 0.2) + grove * 0.5 ? 'maple' : kind;
 }
 
+/** What stands in a hot country where a tree of ours would. dice = 0..1. */
+function exotic(country: 'desert' | 'jungle', look: LandLook, dice: number, gap: number, oasis: boolean): PropKind {
+  if (country === 'desert') return oasis ? 'palm' : look.desert === 'cacti' && dice < 0.88 ? 'cactus' : 'dead';
+  if (look.jungle === 'bright') return dice < 0.1 && gap > 9 ? 'kapok' : dice < 0.68 ? 'palm' : dice < 0.86 ? 'banana' : 'treefern';
+  return dice < 0.44 && gap > 5 ? 'kapok' : dice < 0.56 ? 'palm' : dice < 0.78 ? 'treefern' : 'banana';
+}
+const THICK: Partial<Record<PropKind, [radius: number, height: number, type: Prop['type']]>> = { palm: [0.28, 6, 'solid'], kapok: [0.95, 11, 'solid'], treefern: [0.22, 2.8, 'solid'], cactus: [0.36, 3.8, 'solid'], dead: [0.3, 5, 'solid'], banana: [0.6, 2, 'soft'] };
+
+/** Undergrowth of the hot countries: a green wall beside the road in one, a lonely agave in the other. */
+function* hotGrowth(terrain: Terrain, ix: number, iz: number, share: { desert: number; jungle: number }, look: LandLook, props: Prop[]): Generator<void, void> {
+  const rng = mulberry32(hashInts(terrain.seed, 409, ix, iz));
+  const g: GroundSample = newSample();
+  const bright = look.jungle === 'bright';
+  const many = 150 + 230 * share.jungle;
+  for (let n = 0; n < many; n++) {
+    if (n % 15 === 14) yield;
+    const x = (ix + rng()) * TILE;
+    const z = (iz + rng()) * TILE;
+    const [roll, size, turn, tint, whose] = [rng(), rng(), rng() * Math.PI * 2, rng(), rng()];
+    const country = whose > share.jungle + share.desert ? null : terrain.lands.hotAt(terrain.routeAt(z));
+    if (!country) continue;
+    const few = look.desert === 'cacti' ? 0.3 : 0.012;
+    const kind: PropKind | null =
+      country === 'jungle' ? (roll < 0.46 ? 'banana' : roll < (bright ? 0.78 : 0.52) ? 'hibiscus' : roll < 0.9 ? 'bush' : 'log') : roll < few * 0.5 ? 'agave' : roll < few * 0.92 ? 'pear' : roll < few * 0.92 + 0.006 ? 'bones' : null;
+    if (!kind) continue;
+    terrain.sample(x, z, g);
+    const gap = g.d - g.halfWidth;
+    // Behind the first rows nobody would see it.
+    if ((country === 'jungle' && gap > 36) || gap < (kind === 'log' ? 6 : kind === 'banana' ? 2.7 : 1.9) || g.water > g.y - 0.2 || terrain.land.plotAt(g) !== 'wild' || terrain.deeds?.taken(x, z, g.s, g.d)) continue;
+    const scale = kind === 'banana' ? lerp(0.5, 1.15, size) : lerp(0.75, 1.35, size);
+    props.push({ x, y: g.y, z, turn, tint, broken: false, kind, scale, radius: 0.5 * scale, height: 0.8 * scale, type: 'soft' });
+  }
+}
+
 /** Bushes, tall flowers and fallen trunks between the trees, from their own dice. */
 function* undergrowth(terrain: Terrain, ix: number, iz: number, props: Prop[]): Generator<void, void> {
   const country = terrain.lands.at(terrain.routeAt((iz + 0.5) * TILE));
+  if (country === 'desert' || country === 'jungle') return;
   const rng = mulberry32(hashInts(terrain.seed, 403, ix, iz));
   const g: GroundSample = newSample();
   for (let n = 0; n < 90; n++) {
@@ -83,6 +123,7 @@ function* undergrowth(terrain: Terrain, ix: number, iz: number, props: Prop[]): 
     if (!kind) continue;
     terrain.sample(x, z, g);
     const gap = g.d - g.halfWidth;
+    if (country === 'canyon' && (terrain.canyon.barren(x, z, g.s, g.d) || (tint > 0.3 && terrain.lands.look(g.s).canyon === 'red'))) continue;
     if (gap < (kind === 'log' ? 6 : kind === 'juniper' ? 3.4 : 2.2) || g.water > g.y - 0.25 || terrain.land.plotAt(g) !== 'wild' || terrain.deeds?.taken(x, z, g.s, g.d)) continue;
     const scale = lerp(0.75, 1.3, size);
     props.push({ x, y: g.y, z, turn, tint, broken: false, kind, scale, radius: 0.5 * scale, height: 0.7 * scale, type: 'soft' });
@@ -91,7 +132,7 @@ function* undergrowth(terrain: Terrain, ix: number, iz: number, props: Prop[]): 
 
 /** Red towers of rock that stand far from the road and can be seen from miles away. */
 function mesas(terrain: Terrain, ix: number, iz: number, s: number, props: Prop[]) {
-  if (terrain.lands.value(s, { forest: 0, steppe: 0, lakes: 0, taiga: 0, red: 1 }) < 0.7) return;
+  if (terrain.lands.value(s, ONLY_RED) < 0.7) return;
   const rng = mulberry32(hashInts(terrain.seed, 407, ix, iz));
   if (rng() > 0.42) return;
   const x = (ix + 0.2 + rng() * 0.6) * TILE;
@@ -111,6 +152,12 @@ export function* scatterTile(terrain: Terrain, ix: number, iz: number, props: Pr
   const s = terrain.routeAt((iz + 0.5) * TILE);
   const [woods, northern, stony, boulders] = [WOODS, NORTHERN, STONY, BOULDERS].map((table) => lands.value(s, table));
   if (lands.varied) mesas(terrain, ix, iz, s, props);
+  const mixed = lands.varied ? lands.mix(s, landMix()) : null;
+  // The first strangers stand where the last snow has gone.
+  const share = { desert: smoothstep(0.9, 1, mixed?.desert ?? 0), jungle: smoothstep(0.9, 1, mixed?.jungle ?? 0) };
+  const hot = share.desert + share.jungle > 0;
+  const look = lands.look(s);
+  const gorge = (mixed?.canyon ?? 0) > 0.6;
   for (let cz = 0; cz < TILE; cz += CELL) {
     yield;
     for (let cx = 0; cx < TILE; cx += CELL) {
@@ -121,13 +168,31 @@ export function* scatterTile(terrain: Terrain, ix: number, iz: number, props: Pr
       const turn = rng() * Math.PI * 2;
       const tint = rng();
       const other = own();
-      const forest = clamp(0.34 + 0.72 * terrain.noise(x / 230 + 90, z / 230), 0.04, 0.88) * Math.min(woods, 1.12);
+      let forest = clamp(0.34 + 0.72 * terrain.noise(x / 230 + 90, z / 230), 0.04, 0.88) * Math.min(woods, 1.12);
+      // Who grows here: ours or a stranger. Across the border both do.
+      const whose = (other * 7.9) % 1;
+      const country = !hot || whose > share.jungle + share.desert ? null : lands.hotAt(terrain.routeAt(z));
+      const oasis = country === 'desert' && terrain.land.oasis(x, z, s) > 0.12;
+      if (country === 'jungle') forest = Math.max(forest, look.jungle === 'deep' ? 0.72 : 0.42);
+      else if (oasis) forest = 0.5;
+      else if (country === 'desert') forest *= look.desert === 'cacti' ? 2.6 : 0.3;
       if (roll > forest * 0.84 + 0.26) continue;
       terrain.sample(x, z, g);
       if (g.water > g.y - 0.25) continue;
       const gap = g.d - g.halfWidth;
       if (terrain.deeds?.taken(x, z, g.d < ROAD_REACH ? g.s : s, g.d)) continue;
       const base = { x, y: g.y, z, turn, tint, broken: false };
+      if (gorge) {
+        // Stones lie at the foot of the walls; on their ledges only trees hold on. Above nobody would see anything.
+        const foot = !terrain.canyon.barren(x, z, g.s, g.d);
+        if (gap > 34 || terrain.canyon.inside(g.s) > 0 || (!foot && (look.canyon === 'red' || roll > 0.12 || Math.abs(terrain.height(x + 2, z) - g.y) + Math.abs(terrain.height(x, z + 2) - g.y) > 0.8))) continue;
+        if (foot && roll < 0.075 && gap > 6) {
+          const scale = lerp(0.6, 1.7, size);
+          props.push({ ...base, kind: 'boulder', scale, radius: 1.5 * scale, height: 1.6 * scale, type: 'solid' });
+          continue;
+        }
+        if (look.canyon === 'red' && roll > 0.16) continue;
+      }
       const plot = terrain.land.plotAt(g);
       if (plot !== 'wild') {
         if (plot === 'hay' && roll < 0.07 && gap > 9) {
@@ -140,6 +205,14 @@ export function* scatterTile(terrain: Terrain, ix: number, iz: number, props: Pr
       const treeChance = Math.min(0.8, forest * 0.84);
       if (roll < treeChance) {
         if (gap < 4.2) continue;
+        if (country) {
+          const kind = exotic(country, look, other, gap, oasis);
+          if (gap > 60 && (kind === 'banana' || kind === 'treefern')) continue;
+          const scale = lerp(0.75, 1.35, size);
+          const [radius, height, type] = THICK[kind]!;
+          props.push({ ...base, kind, scale, radius: radius * scale, height: height * scale, type });
+          continue;
+        }
         // Forests have character: spruce here, a birch grove there, old oaks on warm slopes.
         const zone = terrain.noise2(x / 300, z / 300 + 40) + (tint - 0.5) * 0.55 + northern;
         const pick = (size * 7.3 + tint * 3.1) % 1;
@@ -160,23 +233,26 @@ export function* scatterTile(terrain: Terrain, ix: number, iz: number, props: Pr
         const type = scale > 0.6 ? 'solid' : 'soft';
         props.push({ ...base, kind: 'rock', scale, radius: 0.8 * scale, height: 0.8 * scale, type });
       } else if (roll < treeChance + stony + 0.025) {
-        if (gap < 3 || forest < 0.3) continue;
+        if (gap < 3 || forest < 0.3 || country) continue;
         if (tint < 0.5) props.push({ ...base, kind: 'stump', scale: lerp(0.8, 1.3, size), radius: 0.35, height: 0.45, type: 'soft' });
         else props.push({ ...base, kind: 'mushroom', scale: lerp(0.8, 1.5, size), radius: 0.1, height: 0.2, type: 'soft' });
       } else {
-        if (gap < 1.8 || roll > treeChance + 0.2) continue;
+        if (gap < 1.8 || roll > treeChance + 0.2 || (country === 'desert' && !oasis)) continue;
         const scale = lerp(0.5, 1.1, size);
         props.push({ ...base, kind: 'bush', scale, radius: 0.6 * scale, height: 0.8 * scale, type: 'soft' });
       }
     }
   }
   yield* undergrowth(terrain, ix, iz, props);
+  if (hot) yield* hotGrowth(terrain, ix, iz, share, look, props);
 }
 
 export const POLE_STEP = 18;
 
 /** Side of the road that carries the power line at this point, 0 = none. Runs last about 800 m. */
 export function polesAt(terrain: Terrain, i: number): number {
+  // No line leads through the rock.
+  if (terrain.canyon.share(i * ROAD_STEP) > 0) return 0;
   const roll = mulberry32(hashInts(terrain.seed, 311, Math.floor(i / 396)))();
   return roll < 0.28 ? 1 : roll < 0.56 ? -1 : 0;
 }
@@ -235,6 +311,27 @@ const FIND_BODY: Record<FindKind, [number, number, number, number][]> = {
   chair: [[-1.6, 1.6, 0.4, 7], [1.6, 1.6, 0.4, 7], [-1.6, -1.6, 0.4, 7], [1.6, -1.6, 0.4, 7]],
 };
 
+/** Tunnels: a face of rock at both ends and rings of stones between them. One runs into pillars, not into the picture. */
+function tunnelProps(terrain: Terrain, first: number, props: Prop[]) {
+  const { road, canyon } = terrain;
+  const [a, b] = [first * ROAD_STEP, (first + STRETCH) * ROAD_STEP];
+  const put = (s: number, u: number, kind: PropKind, turn: number, radius: number, height: number, type: Prop['type'], tint: number) => {
+    if (s < a || s >= b) return;
+    const h = road.at(road.heading, s);
+    props.push({ x: road.at(road.x, s) + Math.cos(h) * u, y: road.at(road.y, s), z: road.at(road.z, s) - Math.sin(h) * u, kind, scale: 1, turn: h + turn, tint, radius, height, type, broken: false });
+  };
+  for (const t of canyon.near(a, b)) {
+    put(t.from, 0, 'mouth', Math.PI, 0.01, 1, 'soft', 0.4);
+    put(t.to, 0, 'mouth', 0, 0.01, 1, 'soft', 0.6);
+    // One ring more at both ends stands in the thickness of the face.
+    for (let s = t.from - RING / 2; s < t.to + RING; s += RING) {
+      // The further in, the darker the stones.
+      put(s, 0, 'ring', 0, 0.01, 1, 'soft', lerp(0.2, 0.8, smoothstep(13, 0, canyon.inside(s))));
+    }
+    for (let s = t.from - 4; s <= t.to + 4; s += 2) for (const side of [1, -1]) put(s, side * 7.3, 'leg', 0, 1.35, 7, 'solid', 0.5);
+  }
+}
+
 /** Everything that belongs to the events on this stretch: arches, boards, signs, tunnels, finds. */
 function deedProps(terrain: Terrain, first: number, props: Prop[]) {
   const { road } = terrain;
@@ -250,7 +347,11 @@ function deedProps(terrain: Terrain, first: number, props: Prop[]) {
   };
   const edge = (s: number) => road.at(road.halfWidth, s);
   /** A warning on the right, seen in time. */
-  const warn = (s: number) => put(s, -(edge(s) + 1.3), 'warn', Math.PI, 0.18, 2, 'breakable');
+  const warn = (s: number) => {
+    // Not in the dark of a tunnel but in front of it.
+    for (const t of terrain.canyon.near(s - 6, s + 6)) s = t.from - 14;
+    put(s, -(edge(s) + 1.3), 'warn', Math.PI, 0.18, 2, 'breakable');
+  };
   for (const d of deeds.between(first * ROAD_STEP - 100, (first + STRETCH) * ROAD_STEP + 100)) {
     const hw = edge(d.from);
     switch (d.kind) {
@@ -336,12 +437,14 @@ export function roadsideProps(terrain: Terrain, stretch: number, rally = false, 
     terrain.sample(x, z, g);
     // On the inside of a hairpin the other leg of the road may be right here.
     if (g.d < g.halfWidth + room || g.water > g.y - 0.2) return;
+    for (const _ of terrain.canyon.near(g.s - 5, g.s + 5)) return;
     // Fences, poles and houses make room for a railway or a find, but not the ones at the edge of the road.
     if (g.d > g.halfWidth + 3 && terrain.deeds?.taken(x, z, g.s, g.d, radius)) return;
     props.push({ x, y: g.y, z, kind, scale, turn, tint, radius: radius * scale, height: height * scale, type, broken: false });
   };
 
-  const fenced = rng() < 0.2;
+  const country = terrain.lands.at(first * ROAD_STEP);
+  const fenced = rng() < 0.2 && country !== 'desert' && country !== 'jungle' && country !== 'canyon';
   const fenceSide = rng() < 0.5 ? 1 : -1;
   const { land } = terrain;
   const plots = { left: land.plot(stretch, 1), right: land.plot(stretch, -1) };
@@ -381,6 +484,7 @@ export function roadsideProps(terrain: Terrain, stretch: number, rally = false, 
       add(i, u, kind, turn, radius, height, type, room, scale, tint);
     });
   }
+  if (terrain.lands.varied) tunnelProps(terrain, first, props);
   if (terrain.deeds) deedProps(terrain, first, props);
   if (crowd) {
     const { index, side } = crowd;

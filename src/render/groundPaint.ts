@@ -2,7 +2,7 @@ import { Color } from 'three';
 import { clamp, smoothstep } from '../core/rng';
 import { groundSnow, type RoadState, type SeasonMix } from '../world/climate';
 import { PLOT_FROM } from '../world/land';
-import type { LandMix, LandName } from '../world/lands';
+import { landMix, type LandLook, type LandMix, type LandName } from '../world/lands';
 import { ROAD_REACH, type GroundSample } from '../world/terrain';
 import type { World } from '../world/world';
 import type { Touch } from '../world/year';
@@ -34,17 +34,25 @@ const TRODDEN = hex(0xb79b72);
 /** Tone of the land in every country, and how much of it shows. */
 const COUNTRY: Partial<Record<LandName, [Color, number]>> = { steppe: [hex(0xb7b45a), 0.34], lakes: [hex(0x6fa04a), 0.22], taiga: [hex(0x55703a), 0.34] };
 
-const ONLY_RED: LandMix = { forest: 0, steppe: 0, lakes: 0, taiga: 0, red: 1 };
+/** Sand in the light and in the hollows, and the road through it. */
+const SAND = { dunes: [hex(0xf0cf90), hex(0xd9aa68), hex(0xb58a5c)], cacti: [hex(0xd3a26c), hex(0xb9814f), hex(0xa87650)] };
+const OASIS = hex(0x7ea83e);
+/** Walls of a canyon in the light and in the shade, its bottom, and its road. */
+const CANYON = { red: [hex(0xcf7645), hex(0xa8512f), hex(0xcb9160), hex(0xb0714a)], gorge: [hex(0xa3a8a2), hex(0x767d7e), hex(0x6f8150), hex(0x938c7c)] };
+const DARK = hex(0x120d0c);
+/** The floor of the jungle, light and dark, and the clay of its road. */
+const JUNGLE = { deep: [hex(0x3f7a2c), hex(0x275526), hex(0x8f4b2c)], bright: [hex(0x6fb03c), hex(0x4a9038), hex(0xb5683a)] };
 
 /** Colours of the land by place and season. Every method writes into `out` and returns it. */
 export class GroundPaint {
   private mix: SeasonMix = { summer: 1, autumn: 0, winter: 0, spring: 0 };
   /** Seasons change over hundreds of metres, so one answer serves a strip of eight. */
   private readonly strips = new Map<number, SeasonMix>();
-  private readonly extras = new Map<number, { touch: Touch; lands: LandMix }>();
-  private extra: { touch: Touch; lands: LandMix } = { touch: { bloom: 0, heat: 0, bare: 0, thaw: 0 }, lands: { forest: 1, steppe: 0, lakes: 0, taiga: 0, red: 0 } };
+  private readonly extras = new Map<number, { touch: Touch; lands: LandMix; look: LandLook }>();
+  private extra: { touch: Touch; lands: LandMix; look: LandLook } = { touch: { bloom: 0, heat: 0, bare: 0, thaw: 0 }, lands: landMix({ forest: 1 }), look: { desert: 'dunes', jungle: 'deep', canyon: 'red' } };
   private readonly state: RoadState = { dirt: 0, mud: 0, wet: 0, snow: 0, ice: 0, leaves: 0 };
   private readonly c2 = new Color();
+  private readonly c3 = new Color();
 
   constructor(private readonly world: World) {}
 
@@ -60,7 +68,7 @@ export class GroundPaint {
       mix = this.world.climate.mix(this.world.routeAt(strip * 8 + 4), { summer: 0, autumn: 0, winter: 0, spring: 0 });
       this.strips.set(strip, mix);
       const s = this.world.routeAt(strip * 8 + 4);
-      extra = { touch: this.world.climate.touch(s, { bloom: 0, heat: 0, bare: 0, thaw: 0 }), lands: this.world.terrain.lands.mix(s, { forest: 0, steppe: 0, lakes: 0, taiga: 0, red: 0 }) };
+      extra = { touch: this.world.climate.touch(s, { bloom: 0, heat: 0, bare: 0, thaw: 0 }), lands: this.world.terrain.lands.mix(s, landMix()), look: this.world.terrain.lands.look(s) };
       this.extras.set(strip, extra);
     }
     this.extra = extra;
@@ -82,27 +90,47 @@ export class GroundPaint {
       this.c2.copy(g0).lerp(g1, a).lerp(g2, b).multiplyScalar(w);
       out.add(this.c2);
     }
-    const { touch, lands } = this.extra;
+    const { touch, lands, look } = this.extra;
     for (const name of ['steppe', 'lakes', 'taiga'] as const) if (lands[name] > 0) out.lerp(COUNTRY[name]![0], COUNTRY[name]![1] * lands[name] * (1 - autumn * 0.6));
     if (touch.bloom > 0) out.lerp(DANDELION, touch.bloom * 0.26 * b);
     if (touch.heat > 0) out.lerp(BURNT, touch.heat * (0.55 + 0.25 * a));
     if (touch.bare > 0) out.lerp(FALLOW, touch.bare * 0.7);
     if (lands.red > 0) out.lerp(this.c2.copy(RED_EARTH[0]).lerp(RED_EARTH[1], b), lands.red * 0.88);
-    out.lerp(EARTH, smoothstep(0.42, 0.85, slope) * (1 - lands.red));
+    out.lerp(EARTH, smoothstep(0.42, 0.85, slope) * (1 - lands.red) * (1 - lands.desert));
+    if (lands.jungle > 0) {
+      const [light, dark, clay] = JUNGLE[look.jungle];
+      out.lerp(this.c2.copy(light).lerp(dark, clamp(a * 0.6 + b * 0.8, 0, 1)).lerp(clay, smoothstep(0.5, 0.9, slope) * 0.8), lands.jungle * 0.9);
+    }
+    if (lands.desert > 0) {
+      const [light, shade] = SAND[look.desert];
+      // The wind sorts the sand into fine stripes.
+      const stripes = 0.5 + 0.5 * Math.sin((x * 0.8 + z * 0.6) * 0.5 + t.noise(x / 40, z / 40) * 5);
+      this.c2.copy(light).lerp(shade, clamp(a * 0.45 + b * 0.35 + stripes * 0.16 + slope * 0.35, 0, 1));
+      const green = t.land.oasis(x, z, this.world.routeAt(z));
+      if (green > 0) this.c2.lerp(OASIS, green * 0.85);
+      out.lerp(this.c2, lands.desert * 0.97);
+    }
+    if (lands.canyon > 0) {
+      const [light, shade, floor] = CANYON[look.canyon];
+      const rock = smoothstep(0.35, 0.8, slope);
+      this.c2.copy(floor).multiplyScalar(0.9 + 0.2 * a).lerp(this.c3.copy(light).lerp(shade, clamp(b + a * 0.4, 0, 1)), look.canyon === 'red' ? 0.35 + 0.65 * rock : rock);
+      out.lerp(this.c2, lands.canyon * (0.8 + 0.2 * rock));
+    }
     const snow = groundSnow(mix.winter, t.noise2, x, z);
     if (snow > 0) out.lerp(this.c2.copy(SNOW[0]).lerp(SNOW[1], clamp(0.3 + b + slope * 0.8, 0, 1)), snow * (1 - 0.5 * smoothstep(0.7, 1.2, slope)));
     return out;
   }
 
   private readonly roadTouch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0 };
-  private readonly roadLook = { s: NaN, heat: 0, red: 0 };
+  private readonly roadLook: { s: number; heat: number; lands: LandMix; look: LandLook } = { s: NaN, heat: 0, lands: landMix(), look: { desert: 'dunes', jungle: 'deep', canyon: 'red' } };
 
   private roadExtra(s: number) {
     const look = this.roadLook;
     if (look.s === s) return look;
     look.s = s;
     look.heat = this.world.climate.touch(s, this.roadTouch).heat;
-    look.red = this.world.terrain.lands.value(s, ONLY_RED);
+    this.world.terrain.lands.mix(s, look.lands);
+    look.look = this.world.terrain.lands.look(s);
     return look;
   }
 
@@ -110,8 +138,8 @@ export class GroundPaint {
   road(s: number, u: number, out: Color): Color {
     const t = this.world.terrain;
     const st = this.world.roadState(s, this.state);
-    const { heat, red } = this.roadExtra(s);
-    out.copy(GRAVEL).lerp(DIRT, st.dirt).lerp(RED_ROAD, red * 0.6).lerp(PALE, heat * 0.35).multiplyScalar(1 - 0.22 * st.wet).lerp(MUD, st.mud * 0.9);
+    const { heat, lands, look } = this.roadExtra(s);
+    out.copy(GRAVEL).lerp(DIRT, st.dirt).lerp(RED_ROAD, lands.red * 0.6).lerp(SAND[look.desert][2], lands.desert * 0.85).lerp(JUNGLE[look.jungle][2], lands.jungle * 0.75).lerp(CANYON[look.canyon][3], lands.canyon * 0.7).lerp(PALE, heat * 0.35).multiplyScalar(1 - 0.22 * st.wet).lerp(MUD, st.mud * 0.9);
     const rut = clamp(1 - Math.abs(Math.abs(u) - 0.95) / 0.5, 0, 1);
     out.multiplyScalar(1 + 0.07 * t.noise2(s / 9, u / 2.5) - 0.17 * rut);
     if (st.leaves > 0) {
@@ -120,14 +148,22 @@ export class GroundPaint {
     }
     if (st.snow > 0) out.lerp(this.c2.copy(PACKED_SNOW).multiplyScalar(1 - 0.13 * rut + 0.04 * t.noise2(s / 6, u)), st.snow);
     if (st.ice > 0) out.lerp(ICE, st.ice * 0.85);
+    this.dim(s, out);
     // Ramps are laid with boards.
     if (t.deeds?.onRamp(s)) out.lerp(BOARDS, 0.8).multiplyScalar(Math.floor(s) % 2 ? 1.06 : 0.86);
     return out;
   }
 
+  /** Daylight reaches a few metres into a tunnel. */
+  private dim(s: number, out: Color) {
+    const deep = this.world.terrain.canyon.inside(s);
+    if (deep > 0) out.lerp(DARK, 0.8 * smoothstep(0, 13, deep));
+  }
+
   /** Ploughed and sown land has its own colour, strongest in its own season. */
   field(g: GroundSample, x: number, z: number, out: Color): Color {
     const { terrain } = this.world;
+    if (g.d < 14) this.dim(g.s, out);
     if (terrain.deeds && g.d < ROAD_REACH && g.d > g.halfWidth + 0.5) {
       const bare = terrain.deeds.trodden(x, z, g.s);
       if (bare > 0) out.lerp(this.c2.copy(TRODDEN).lerp(SNOW[1], this.mix.winter * 0.75), bare * 0.8);

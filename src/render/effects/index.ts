@@ -37,6 +37,8 @@ export class Effects {
   private readonly rain: Rain;
   /** Until when a sample of the rain falls, whatever the weather: somebody is choosing one in the settings. */
   private sampleUntil = 0;
+  /** Dust in a tunnel would hang between the walls and hide the car: there it is thinner. */
+  private clear = 1;
   private readonly due = [0, 0, 0, 0];
   private readonly g: GroundSample = newSample();
   private readonly state: RoadState = { dirt: 0, mud: 0, wet: 0, snow: 0, ice: 0, leaves: 0 };
@@ -66,11 +68,13 @@ export class Effects {
   }
 
   update(dt: number, car: Car, position: Vector3, camera: PerspectiveCamera, weather: Weather, season: SeasonMix, mood: Mood, light: Color, dot: number) {
+    const roof = this.world.terrain.canyon.roof(this.world.routeAt(position.z));
+    this.clear = 1 - 0.65 * roof;
     if (dt > 0) {
       this.wheels(dt, car);
       this.wind.set(weather.wind * 5, 0, weather.wind * 2);
-      this.sunLight.copy(mood.sun).multiplyScalar(mood.sunPower * 0.24);
-      this.fillLight.copy(mood.skyFill).multiplyScalar(mood.fill * 0.3);
+      this.sunLight.copy(mood.sun).multiplyScalar(mood.sunPower * 0.24 * (1 - roof));
+      this.fillLight.copy(mood.skyFill).multiplyScalar(mood.fill * 0.3 * (1 - 0.4 * roof));
       this.puffs.update(dt, position, this.wind, camera, mood.sunDir, this.sunLight, this.fillLight);
       this.hard.update(dt, position, this.wind);
       this.hot.update(dt, position, this.wind);
@@ -80,8 +84,9 @@ export class Effects {
     }
     const winter = this.world.climate.winter(this.world.routeAt(position.z));
     const sample = performance.now() < this.sampleUntil;
-    const wet = sample ? 1 : winter <= 0.5 && weather.dust <= 0.03 ? weather.fall : 0;
+    const wet = sample ? 1 : winter <= 0.5 && weather.dust <= 0.03 ? weather.fall * (1 - roof) : 0;
     this.fall.update(dt, camera, weather, winter, light, dot);
+    this.fall.group.visible = this.motes.points.visible = roof < 0.5;
     air.uRain.value = wet;
     this.rain.update(dt, camera, position, car, wet, light, dot * 190);
   }
@@ -103,8 +108,9 @@ export class Effects {
       const spinning = Math.abs(w.omega * car.config.wheelRadius) > 2 || speed > 1;
       const slide = spinning ? clamp((w.slip - 0.7) / 1.4, 0, 1) : 0;
       this.paint.at(g, x, z, this.color);
+      const sand = this.world.climate.nature(g.d < 60 ? g.s : this.world.routeAt(z)).dry > 0.5;
 
-      const mark = snow > 0.4 ? 0.5 : mud > 0.4 ? 0.55 : onRoad ? slide * 0.45 : 0.12 + slide * 0.4;
+      const mark = snow > 0.4 ? 0.5 : sand ? 0.4 : mud > 0.4 ? 0.55 : onRoad ? slide * 0.45 : 0.12 + slide * 0.4;
       this.c2.copy(this.color).multiplyScalar(snow > 0.4 ? 0.74 : 0.5);
       this.tracks.lay(i, w.contact, this.side, this.c2, st.ice > 0.4 && onRoad ? slide * 0.3 : mark);
 
@@ -115,12 +121,12 @@ export class Effects {
       this.due[i] = Math.min(this.due[i] + rate * dt, 6);
       while (this.due[i] >= 1) {
         this.due[i] -= 1;
-        this.throwUp(car, w.contact, onRoad, snow, mud, st, slide, speed);
+        this.throwUp(car, w.contact, onRoad, snow, mud, st, slide, speed, sand);
       }
     });
   }
 
-  private throwUp(car: Car, contact: Vector3, onRoad: boolean, snow: number, mud: number, st: RoadState, slide: number, speed: number) {
+  private throwUp(car: Car, contact: Vector3, onRoad: boolean, snow: number, mud: number, st: RoadState, slide: number, speed: number, sand: boolean) {
     const r = Math.random;
     this.at.copy(contact);
     this.at.x += (r() - 0.5) * 0.3;
@@ -150,13 +156,13 @@ export class Effects {
       this.v.y *= 1.7;
       if (r() < 0.6) this.puffs.spawn(this.at, this.v, c.copy(SPLASH), 0.16, 1.8, 0.5, 5, 0.8, 0.4);
       else this.hard.spawn(this.at, this.v, c.multiplyScalar(0.8), 0.07, 0, 0.7, 11, 0.2);
-    } else if (!onRoad) {
+    } else if (!onRoad && !sand) {
       this.v.y *= 1.6;
       this.hard.spawn(this.at, this.v, r() < 0.5 ? c.multiplyScalar(0.9) : GRASS_BIT, 0.08, 0, 0.7, 10, 0.3);
     } else {
       // Dry road: light dust that hangs in the air behind the car.
       c.lerp(DUST, 0.45);
-      this.puffs.spawn(this.at, this.v, c, 0.3 + r() * 0.2, lerp(3, 5, slide), 1.4 + r() * 1.5, -0.35, 1.4, lerp(0.5, 0.78, slide) * lerp(0.5, 1, clamp(speed / 9, 0, 1)));
+      this.puffs.spawn(this.at, this.v, c, 0.3 + r() * 0.2, lerp(3, 5, slide), 1.4 + r() * 1.5, -0.35, 1.4, lerp(0.5, 0.78, slide) * lerp(0.5, 1, clamp(speed / 9, 0, 1)) * this.clear);
       if (r() < 0.12) this.hard.spawn(this.at, this.v.multiplyScalar(1.8), c.multiplyScalar(0.7), 0.05, 0, 0.6, 10, 0.2);
     }
   }

@@ -1,10 +1,9 @@
 import { clamp, smoothstep } from '../core/rng';
 import { computeMood, newMood, raiseDust } from '../render/mood';
 import type { SeasonMix, Weather } from '../world/climate';
+import { landMix } from '../world/lands';
 import type { World } from '../world/world';
 import type { Touch } from '../world/year';
-
-const ONLY_RED = { forest: 0, steppe: 0, lakes: 0, taiga: 0, red: 1 };
 
 /** Game hours per real second: a day lasts about ten minutes, the night passes faster. */
 const DAY_PACE = 24 / 660;
@@ -22,6 +21,7 @@ export class Air {
   readonly weather: Weather = { fall: 0, fog: 0, cloud: 0, wind: 0, storm: 0, dust: 0 };
   readonly season: SeasonMix = { summer: 1, autumn: 0, winter: 0, spring: 0 };
   readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0 };
+  private readonly lands = landMix();
   private flash = 0;
   private nextFlash = 4;
 
@@ -51,7 +51,7 @@ export class Air {
       }
     }
     world.climate.touch(s, this.touch);
-    computeMood(this.hour, this.weather, this.season, this.flash, this.mood, this.touch, world.terrain.lands.value(s, ONLY_RED), world.climate.aurora(s));
+    computeMood(this.hour, this.weather, this.season, this.flash, this.mood, this.touch, world.terrain.lands.mix(s, this.lands), world.climate.aurora(s), world.terrain.lands.look(s));
     const { mood, weather } = this;
     const open = 1 - smoothstep(0.35, 0.8, weather.cloud);
     mood.meteors = world.climate.meteors(s) * open * smoothstep(0.7, 0.95, mood.stars) * (1 - mood.aurora);

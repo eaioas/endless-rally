@@ -4,6 +4,7 @@ import type { View } from '../render/camera';
 import type { DeedKind } from '../world/deeds';
 import type { ReliefName } from '../world/relief';
 import type { Season, WeatherKind } from '../world/climate';
+import type { LandName } from '../world/lands';
 import { PLACE, festive } from '../world/settlement';
 import { DT, type Game } from './game';
 
@@ -15,6 +16,8 @@ export interface Scene {
   hour?: number;
   /** Metres along the road. */
   s?: number;
+  /** The first piece of this country instead of `s`; switches `lively` on. */
+  land?: LandName;
   car?: string;
   livery?: number;
   view?: View;
@@ -48,13 +51,18 @@ export class Dev {
     if (o.assists) game.settings.assists = o.assists;
     game.takeCar();
     game.settings.time = 'day';
-    game.build({ seed: o.seed ?? 'test1', climate: { season: o.season ?? 'summer', weather: o.weather ?? 'clear', lively: o.lively, deeds: o.deeds }, start: 40, rally: o.rally, relief: o.relief });
+    game.build({ seed: o.seed ?? 'test1', climate: { season: o.season ?? 'summer', weather: o.weather ?? 'clear', lively: o.lively ?? o.land !== undefined, deeds: o.deeds }, start: 40, rally: o.rally, relief: o.relief });
     game.air.hour = o.hour ?? 10;
     game.chase.view = o.view ?? 'chase';
     game.enter('drive');
     game.autopilot = true;
-    game.session.world.terrain.road.ensureLength((o.s ?? 900) + 500);
-    game.putOnRoad(o.s ?? 900);
+    const { lands, road } = game.session.world.terrain;
+    let s = o.s ?? 900;
+    // A little way behind the border, where nothing of the neighbour is left.
+    if (o.land) for (s = 0; lands.at(s) !== o.land; ) s += 100;
+    if (o.land) s += 900 + (o.s ?? 0);
+    road.ensureLength(s + 500);
+    game.putOnRoad(s);
     this.run(o.drive ?? 2);
     return this.freeze();
   }

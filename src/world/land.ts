@@ -1,4 +1,4 @@
-import type { LandMix, LandName, Lands } from './lands';
+import { HOT, type LandMix, type LandName, type Lands } from './lands';
 import { clamp, hashInts, lerp, mulberry32, smoothstep } from '../core/rng';
 import { ROAD_STEP, type Road } from './road';
 
@@ -23,8 +23,8 @@ export interface Ford {
 }
 
 /** How likely lakes and fords are in every country. */
-const LAKES: LandMix = { forest: 0.62, steppe: 0.3, lakes: 0.98, taiga: 0.6, red: 0.1 };
-const FORDS: LandMix = { forest: 0.92, steppe: 0.6, lakes: 1, taiga: 0.95, red: 0.35 };
+const LAKES: LandMix = { forest: 0.62, steppe: 0.3, lakes: 0.98, taiga: 0.6, red: 0.1, desert: 0.3, jungle: 0.5, canyon: 0 };
+const FORDS: LandMix = { forest: 0.92, steppe: 0.6, lakes: 1, taiga: 0.95, red: 0.35, desert: 0, jungle: 1, canyon: 0.5 };
 
 export type Plot = 'wild' | 'meadow' | 'wheat' | 'sunflower' | 'pasture' | 'hay' | 'village';
 
@@ -64,6 +64,9 @@ const FIELDS: Partial<Record<LandName, [Plot, number][]>> = {
   lakes: [['meadow', 0.34], ['pasture', 0.1], ['hay', 0.05]],
   taiga: [['meadow', 0.12]],
   red: [],
+  desert: [],
+  jungle: [],
+  canyon: [],
 };
 
 /** Lakes, streams and fields. They follow from the finished road and never change its shape. */
@@ -107,6 +110,13 @@ export class Land {
     this.lastPart = k;
     this.last = part;
     return part;
+  }
+
+  /** How close a lake is, 0..1: in the desert everything green grows there. */
+  oasis(x: number, z: number, s: number): number {
+    let out = 0;
+    for (const l of this.around(s).lakes) out = Math.max(out, smoothstep(2.1, 1.25, lakeShare(l, x, z)));
+    return out;
   }
 
   /** 0 at a ford, 1 away from it: the road there is smooth, so in winter the ice has no steps. */
@@ -223,6 +233,11 @@ export class Land {
   }
 
   private roomy(twin: number): boolean {
+    // Half in the snow and half among palms nobody builds a town.
+    for (const k of [twin * 2, twin * 2 + 2]) {
+      const hot = this.lands.value(k * PLOT_LENGTH, HOT);
+      if ((hot > 0 && hot < 1) || this.lands.at(k * PLOT_LENGTH) === 'canyon') return false;
+    }
     return [twin * 2, twin * 2 + 1].every((k) => !this.fordAt(k) && ![1, -1].some((side) => this.lakeBeside((k + 0.5) * PLOT_LENGTH, side)));
   }
 

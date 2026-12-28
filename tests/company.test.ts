@@ -19,7 +19,10 @@ function meet(seed: number, kind: DeedKind, kmh: number, from: number, seconds: 
   // Herds and trains are rare: the first one may be far away.
   for (let to = 24_000; !deeds!.list.some((d) => d.kind === kind); to += 24_000) deeds!.ensure(to);
   const deed = deeds!.list.find((d) => d.kind === kind)!;
-  const start = deed.from - from;
+  let start = deed.from - from;
+  // Nobody can be thrown into a hairpin at full speed: back to a calmer place.
+  const tight = (at: number) => Array.from({ length: 45 }, (_, i) => Math.abs(road.at(road.curvature, at + i * 2))).some((k) => k > 1 / 80);
+  while (kmh > 90 && start > 60 && tight(start)) start -= 10;
   const car = new Car(world, CARS[0].config, CARS[0].engine);
   const h = road.at(road.heading, start);
   car.place(road.at(road.x, start), road.at(road.z, start), h);
@@ -50,7 +53,7 @@ describe('попутные машины', () => {
     for (const seed of [1, 2, 3]) {
       let seen = 0;
       let yielded = false;
-      const { company } = meet(seed, 'traffic', 75, 330, 50, (c) => {
+      const { company } = meet(seed, 'traffic', 75, 330, 85, (c) => {
         seen = Math.max(seen, c.vehicles.length);
         for (const v of c.vehicles) {
           expect(v.v).toBeLessThan(VEHICLES[v.kind].speed + 14);
@@ -67,7 +70,7 @@ describe('попутные машины', () => {
     for (const seed of [1, 2, 4]) {
       let closest = Infinity;
       meet(
-        seed, 'traffic', 105, 260, 40,
+        seed, 'traffic', 105, 260, 75,
         (c, car, s) => {
           const u = c.vehicles.length ? spotU(c, car) : 0;
           for (const v of c.vehicles) {

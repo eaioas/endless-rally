@@ -1,8 +1,9 @@
 import { hashInts, lerp, mulberry32, smoothstep, type Rng } from '../core/rng';
 import { Course, RAIL_CLEAR, between, layRail, padShape, pathDistance, railShape, type Pad, type Rail } from './earthworks';
+import type { Canyon } from './canyon';
 import { RARE } from './climate';
 import { PLOT_LENGTH, type Land } from './land';
-import type { LandMix, Lands } from './lands';
+import { landMix, type Lands } from './lands';
 import { ROAD_STEP, type Road } from './road';
 
 /** Things to do and to meet along a free drive. Nothing is lost by passing them. */
@@ -48,7 +49,7 @@ const CALM = 170;
 const RAMP = 12;
 const LIP = 1.05;
 const DROP = 2.6;
-const DUSTY: LandMix = { forest: 0, steppe: 1, lakes: 0, taiga: 0, red: 1 };
+const DUSTY = landMix({ steppe: 1, red: 1, desert: 1 });
 /** Length of the drive beside a railway, the longest that fits. */
 const RACES = [600, 480, 380];
 /** Events are looked up by pieces of road of this length. */
@@ -87,6 +88,7 @@ export class DeedPlan {
     private readonly road: Road,
     private readonly land: Land,
     private readonly lands: Lands,
+    private readonly canyon: Canyon,
     /** Height of the land before anything is built on it. */
     private readonly ground: (x: number, z: number) => number,
   ) {
@@ -329,9 +331,10 @@ export class DeedPlan {
     return Math.abs(y(s + 60) - y(s)) < 3 && y(s) - y(s - 30) < 2;
   }
 
-  /** No houses and no water on the road. */
+  /** No houses, no water and no tunnel on the road. */
   private free(a: number, b: number): boolean {
     const { land } = this;
+    for (const _ of this.canyon.near(a - 20, b + 20)) return false;
     for (let k = Math.floor(a / PLOT_LENGTH); k <= Math.floor(b / PLOT_LENGTH); k++) if (land.plot(k, 1) === 'village' || land.plot(k, -1) === 'village') return false;
     for (const f of land.fordsNear((a + b) / 2, (b - a) / 2 + 20)) if (f.s > a - 16 && f.s < b + 16) return false;
     return true;

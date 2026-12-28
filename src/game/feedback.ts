@@ -7,7 +7,7 @@ import type { CarModel } from '../render/carModel';
 import type { Effects } from '../render/effects';
 import type { Weather } from '../world/climate';
 
-const SOFT: SurfaceName[] = ['mud', 'grass', 'ford'];
+const SOFT: SurfaceName[] = ['mud', 'grass', 'ford', 'sand', 'deepSand'];
 
 /** Turns what the car does into sound, sparks, flames and vibration. */
 export class Feedback {
@@ -64,7 +64,7 @@ export class Feedback {
   }
 
   /** Continuous sounds, once per frame. */
-  hum(car: Car, input: CarInput, surface: SurfaceName, weather: Weather, winter: number, crowd: number) {
+  hum(car: Car, input: CarInput, surface: SurfaceName, weather: Weather, winter: number, crowd: number, canyon: number, tunnel: number) {
     let slip = 0;
     for (const w of car.wheels) if (w.grounded) slip = Math.max(slip, w.slip);
     this.sound.update({
@@ -80,6 +80,8 @@ export class Feedback {
       boost: car.drivetrain.boost,
       shaft: (Math.abs(car.speed) / car.config.wheelRadius / (2 * Math.PI)) * 4,
       crowd,
+      canyon,
+      tunnel,
     });
   }
 }

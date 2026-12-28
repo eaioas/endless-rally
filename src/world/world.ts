@@ -37,7 +37,7 @@ export class World implements Ground {
     relief?: ReliefName,
   ) {
     this.terrain = new Terrain(seed, relief, climate?.lively ?? false, (climate?.lively && climate.deeds) ?? false);
-    this.climate = new Climate(seed, climate);
+    this.climate = new Climate(seed, climate, climate?.lively ? this.terrain.lands : null);
   }
 
   height(x: number, z: number): number {
@@ -86,6 +86,9 @@ export class World implements Ground {
       out.wet = Math.max(out.wet, washed * (1 - cold));
       out.ice = Math.max(out.ice, washed * 0.55 * cold);
     }
+    // Nothing falls through the roof of a tunnel: no puddles, no snow, no leaves.
+    const roof = this.terrain.canyon.roof(s);
+    if (roof > 0) for (const k of ['wet', 'mud', 'snow', 'ice', 'leaves'] as const) out[k] *= 1 - roof;
     return out;
   }
 
@@ -102,6 +105,9 @@ export class World implements Ground {
     const st = this.roadState(g.s, this.state);
     const r = this.road1;
     mixSurface(SURFACES.gravel, SURFACES.dirt, st.dirt, r);
+    const { dry, wet } = this.climate.nature(g.s);
+    if (dry > 0) mixSurface(r, SURFACES.sand, dry * this.sandy(g.s), r);
+    if (wet > 0) mixSurface(r, SURFACES.clay, wet, r);
     r.mu *= (1 - 0.1 * st.wet) * (1 - 0.06 * st.leaves);
     mixSurface(r, SURFACES.mud, st.mud, r);
     mixSurface(r, SURFACES.snow, st.snow, r);
@@ -110,8 +116,17 @@ export class World implements Ground {
     return mixSurface(r, this.offRoad(x, z, this.wild), smoothstep(-0.3, 0.6, edge), out);
   }
 
+  /** How deep the wind has covered the road with sand, 0..1: firm stretches and drifts take turns. */
+  private sandy(s: number): number {
+    return lerp(0.6, 1, smoothstep(-0.2, 0.3, this.terrain.noise(s / 90, 83)));
+  }
+
   private offRoad(x: number, z: number, out: Surface): Surface {
-    return mixSurface(SURFACES.grass, SURFACES.deepSnow, this.snowAt(x, z), out);
+    mixSurface(SURFACES.grass, SURFACES.deepSnow, this.snowAt(x, z), out);
+    const s = this.routeAt(z);
+    const { dry } = this.climate.nature(s);
+    // Around an oasis there is grass again.
+    return dry > 0 ? mixSurface(out, SURFACES.deepSand, dry * (1 - this.terrain.land.oasis(x, z, s)), out) : out;
   }
 
   /** Friction on the centreline ahead: lets the autopilot and the par times respect ice and mud. */
@@ -119,6 +134,8 @@ export class World implements Ground {
     if (this.surfaceOverride) return SURFACES[this.surfaceOverride].mu;
     const st = this.roadState(s, this.state);
     let mu = lerp(SURFACES.gravel.mu, SURFACES.dirt.mu, st.dirt) * (1 - 0.1 * st.wet) * (1 - 0.06 * st.leaves);
+    const { dry, wet } = this.climate.nature(s);
+    mu = lerp(lerp(mu, SURFACES.sand.mu, dry * this.sandy(s)), SURFACES.clay.mu, wet);
     mu = lerp(mu, SURFACES.mud.mu, st.mud);
     mu = lerp(mu, SURFACES.snow.mu, st.snow);
     return lerp(mu, SURFACES.ice.mu, st.ice);
@@ -129,11 +146,15 @@ export class World implements Ground {
     if (this.surfaceOverride) return this.surfaceOverride;
     const g = this.terrain.sample(x, z, this.hit);
     if (g.water > g.y) return this.frozen(z) ? 'ice' : 'ford';
-    if (g.d > g.halfWidth) return this.snowAt(x, z) > 0.5 ? 'deepSnow' : 'grass';
+    const { dry, wet } = this.climate.nature(g.d < 60 ? g.s : this.routeAt(z));
+    const [sand, clay] = [dry > 0.5, wet > 0.5];
+    if (g.d > g.halfWidth) return this.snowAt(x, z) > 0.5 ? 'deepSnow' : sand ? 'deepSand' : 'grass';
     const st = this.roadState(g.s, this.state);
     if (st.ice > 0.4) return 'ice';
     if (st.snow > 0.5) return 'snow';
     if (st.mud > 0.45) return 'mud';
+    if (sand) return 'sand';
+    if (clay) return 'clay';
     return st.dirt > 0.5 ? 'dirt' : 'gravel';
   }
 

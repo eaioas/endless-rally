@@ -90,7 +90,8 @@ function throat(seconds: number, rate: number, pitch: (x: number) => number, for
 
 export type NatureVoice =
   | 'chiffchaff' | 'tit' | 'blackbird' | 'cuckoo' | 'woodpecker' | 'lark' | 'nightingale' | 'swallow' | 'crow' | 'owl' | 'cranes'
-  | 'cricket' | 'grasshopper' | 'frog' | 'rooster' | 'dog' | 'cow' | 'sheep' | 'bell' | 'cowbell' | 'chickadee';
+  | 'cricket' | 'grasshopper' | 'frog' | 'rooster' | 'dog' | 'cow' | 'sheep' | 'bell' | 'cowbell' | 'chickadee'
+  | 'parrot' | 'monkey' | 'cicada' | 'toucan' | 'camel' | 'elephant';
 
 const VOICES: Record<NatureVoice, (rate: number, rng: Rng) => Float32Array> = {
   // Two notes in an order that never settles.
@@ -308,6 +309,52 @@ const VOICES: Record<NatureVoice, (rate: number, rng: Rng) => Float32Array> = {
     const bleat = throat(0.85, rate, glide(330 * f, 360 * f, 310 * f), [[750, 5, 1], [1500, 6, 0.8], [2700, 6, 0.3]], (x) => Math.min(1, x * 12) * Math.min(1, (1 - x) * 5), 0.08, rng);
     for (let i = 0; i < bleat.length; i++) bleat[i] *= 0.62 + 0.38 * Math.sin(TAU * 8.5 * (i / rate));
     return bleat;
+  },
+  // Harsh and cheerful, two to five times.
+  parrot(rate, rng) {
+    const times = 2 + Math.floor(rng() * 4);
+    const size = 0.9 + rng() * 0.35;
+    const out = new Float32Array(Math.ceil(rate * (times * 0.34 + 0.25)));
+    let at = 0.02;
+    for (let i = 0; i < times; i++) {
+      const cry = throat(0.2 + rng() * 0.08, rate, glide(780 * size, 1350 * size, 1150 * size, 640 * size), [[1700 * size, 4, 1], [3100 * size, 5, 0.9], [4600, 6, 0.4]], (x) => Math.min(1, x * 14) * (1 - x) ** 0.8, 0.45, rng, 0.35);
+      const from = Math.floor(at * rate);
+      for (let k = 0; k < cry.length && from + k < out.length; k++) out[from + k] += cry[k];
+      at += 0.26 + rng() * 0.1;
+    }
+    return out;
+  },
+  // Hoots that climb and grow faster until they tumble over each other.
+  monkey(rate, rng) {
+    const notes: Note[] = [];
+    const base = 420 + rng() * 130;
+    const n = 8 + Math.floor(rng() * 5);
+    let at = 0.02;
+    for (let i = 0; i < n; i++) {
+      const f = base * (1 + (i / n) * 0.85);
+      notes.push({ at, length: 0.15, pitch: glide(f * 0.82, f * 1.25, f), level: 0.35 + 0.35 * (i / n), second: 0.35, third: 0.16, hoarse: 0.12, rise: 0.02, fall: 0.06 });
+      at += 0.36 - 0.2 * (i / n);
+    }
+    return sing(at + 0.2, rate, notes, rng);
+  },
+  // One long dry buzz that swells and dies away.
+  cicada(rate, rng) {
+    const f = 4300 + rng() * 900;
+    return sing(3.4, rate, [{ at: 0.02, length: 3.3, pitch: glide(f * 0.96, f, f, f * 0.95), level: 0.5, second: 0.3, beat: 0.85, beatRate: 74 + rng() * 26, shake: 90, rate: 140, rise: 1.1, fall: 1.2, hoarse: 0.05 }], rng);
+  },
+  // A wooden croak in even time.
+  toucan(rate, rng) {
+    const n = 5 + Math.floor(rng() * 5);
+    const f = 900 + rng() * 260;
+    return sing(0.1 + n * 0.3, rate, Array.from({ length: n }, (_, i): Note => ({ at: 0.02 + i * 0.3, length: 0.12, pitch: glide(f * 1.1, f * 1.2, f * 0.9), level: 0.5, second: 0.5, third: 0.3, beat: 0.6, beatRate: 60, hoarse: 0.14, rise: 0.01, fall: 0.05 })), rng);
+  },
+  camel(rate, rng) {
+    const f = 0.9 + rng() * 0.25;
+    return throat(1.7, rate, glide(150 * f, 175 * f, 130 * f, 165 * f, 105 * f), [[420, 4, 1], [950, 5, 0.7], [2100, 6, 0.2]], (x) => Math.min(1, x * 7) * Math.min(1, (1 - x) * 4) * (0.7 + 0.3 * Math.sin(x * 40)), 0.2, rng, 0.5);
+  },
+  elephant(rate, rng) {
+    const f = 0.9 + rng() * 0.2;
+    return throat(1.5, rate, glide(310 * f, 520 * f, 610 * f, 560 * f, 380 * f), [[900, 3, 1], [1700, 4, 0.9], [2900, 5, 0.5]], (x) => Math.min(1, x * 9) * Math.min(1, (1 - x) * 5), 0.28, rng, 0.25);
   },
   // The church beyond the hill.
   bell(rate) {

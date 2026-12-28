@@ -36,7 +36,7 @@ const CONVOYS: VehicleKind[][] = [['tractor'], ['bus', 'van'], ['truck', 'van'],
 
 /** One animal of a herd that crosses the road. */
 export interface Beast {
-  kind: 'cow' | 'sheep';
+  kind: 'cow' | 'sheep' | 'camel' | 'elephant';
   x: number;
   z: number;
   heading: number;
@@ -197,18 +197,24 @@ export class Company {
     const side = deed.side;
     const [cx, cz] = [road.at(road.x, at), road.at(road.z, at)];
     const hw = road.at(road.halfWidth, at);
-    const kind = rng() < 0.5 ? 'cow' : 'sheep';
+    const native = rng() < 0.5 ? 'cow' : 'sheep';
+    const land = this.world.terrain.lands.hotAt(at);
+    // A caravan in the desert, and in the jungle those for whom one waits gladly.
+    const kind: Beast['kind'] = land === 'desert' ? 'camel' : land === 'jungle' ? 'elephant' : native;
+    const big = kind !== 'sheep';
+    // Metres from one row to the next, and beside each other.
+    const [deep, wide] = kind === 'elephant' ? [5.2, 4.6] : kind === 'camel' ? [4.6, 3.4] : kind === 'cow' ? [3.3, 3.4] : [2, 2.1];
     const beasts: Beast[] = [];
     const place = (u: number, along: number) => ({ x: cx + Math.cos(h) * u + Math.sin(h) * along, z: cz - Math.sin(h) * u + Math.cos(h) * along });
     const heading = h - (side * Math.PI) / 2;
-    const n = kind === 'cow' ? 8 + Math.floor(rng() * 4) : 13 + Math.floor(rng() * 8);
-    const row = kind === 'cow' ? 3 : 4;
+    const n = kind === 'elephant' ? 4 + Math.floor(rng() * 3) : big ? 8 + Math.floor(rng() * 4) : 13 + Math.floor(rng() * 8);
+    const row = kind === 'elephant' || kind === 'camel' ? 2 : big ? 3 : 4;
     for (let i = 0; i < n; i++) {
-      const back = 4.5 + Math.floor(i / row) * (kind === 'cow' ? 3.3 : 2) + rng() * 1.2;
-      const along = ((i % row) - (row - 1) / 2) * (kind === 'cow' ? 3.4 : 2.1) + (rng() - 0.5) * 1.4;
+      const back = 4.5 + Math.floor(i / row) * deep + rng() * 1.2;
+      const along = ((i % row) - (row - 1) / 2) * wide + (rng() - 0.5) * 1.4;
       beasts.push({ kind, ...place(side * (hw + back), along), heading: heading + (rng() - 0.5), pace: 0, gait: rng() * 6, size: lerp(0.88, 1.12, rng()), mood: rng() * 10, left: hw * 2 + back + 7 + rng() * 9 });
     }
-    const last = 4.5 + Math.ceil(n / row) * (kind === 'cow' ? 3.3 : 2) + 2.5;
+    const last = 4.5 + Math.ceil(n / row) * deep + 2.5;
     return { deed, beasts, herder: { ...place(side * (hw + last), -1.5), heading, pace: 0 }, walking: false, ox: -Math.cos(h) * side, oz: Math.sin(h) * side };
   }
 

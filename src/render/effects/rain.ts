@@ -297,6 +297,7 @@ export class Rain {
       this.due -= 1;
       // Most of them on the road, where they are seen; the others beside it.
       const at = Math.max(4, s - 4 + Math.random() ** 1.5 * 26);
+      if (this.world.terrain.canyon.inside(at) > 0) continue;
       const hw = road.at(road.halfWidth, at);
       const u = Math.random() < 0.8 ? (Math.random() * 2 - 1) * hw : (Math.random() < 0.5 ? 1 : -1) * (hw + Math.random() * 4);
       const h = road.at(road.heading, at);

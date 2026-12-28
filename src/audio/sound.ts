@@ -3,6 +3,7 @@ import { Ambience, type Surroundings } from './ambience';
 import type { Clip } from '../modes/codriver';
 import type { VoiceName } from '../core/save';
 import { CoDriverVoice } from './coDriverVoice';
+import { Echo } from './echo';
 import { EngineSound } from './engineSound';
 import type { EngineSeat } from './engineVoice';
 import { Recordings } from './recordings';
@@ -23,6 +24,9 @@ export interface SoundFrame {
   shaft: number;
   /** Cheering spectators nearby, 0..1. */
   crowd: number;
+  /** How much rock stands around, 0..1: walls on both sides, and a roof as well. */
+  canyon: number;
+  tunnel: number;
 }
 
 interface Voice {
@@ -39,6 +43,7 @@ export class Sound {
   private noise!: AudioBuffer;
   private engine!: EngineSound;
   private nature!: Ambience;
+  private echo!: Echo;
   private recordings!: Recordings;
   private road!: Voice;
   private stones!: Voice;
@@ -130,6 +135,8 @@ export class Sound {
     // The world goes through `around`, the co-driver past it: only the world becomes quieter when he speaks.
     this.around = ctx.createGain();
     this.master.connect(this.around).connect(squash).connect(ctx.destination);
+    this.echo = new Echo(ctx, this.around);
+    this.master.connect(this.echo.in);
     this.coDriver = new CoDriverVoice(ctx, squash);
     this.coDriver.out.gain.value = this.volume ** 1.4 * 1.15;
     this.coDriver.onReady = (clips) => this.call(clips);
@@ -181,10 +188,13 @@ export class Sound {
     if (!f) {
       set(this.engine.out.gain, 0, 0.12);
       for (const v of [this.road, this.stones, this.skid, this.air, this.rain, this.crowd]) set(v.gain.gain, 0, 0.12);
+      this.echo.set(0, 0);
       return;
     }
     this.engine.set(f.rpm, f.throttle, f.boost, f.shaft);
     set(this.engine.out.gain, 0.62);
+    this.echo.set(f.canyon, f.tunnel);
+    const open = 1 - f.tunnel;
 
     const v = clamp(f.speed / 45, 0, 1);
     const touch = f.grounded ? 1 : 0;
@@ -193,9 +203,9 @@ export class Sound {
     set(this.stones.gain.gain, touch * v * 0.16 * (1 - f.soft * 0.85));
     set(this.skid.gain.gain, touch * f.slide * clamp(f.speed / 8, 0, 1) * lerp(0.3, 0.2, f.soft));
     set(this.skid.filter.frequency, lerp(950, 480, f.soft) + v * 300);
-    set(this.air.gain.gain, v * v * 0.22 + f.wind * 0.12, 0.2);
+    set(this.air.gain.gain, v * v * 0.22 + f.wind * 0.12 * open, 0.2);
     set(this.air.filter.frequency, 300 + v * 900 + f.wind * 200, 0.2);
-    set(this.rain.gain.gain, f.rain * 0.12, 0.3);
+    set(this.rain.gain.gain, f.rain * 0.12 * open, 0.3);
     // Voices rise and fall together.
     set(this.crowd.gain.gain, f.crowd * (0.2 + 0.08 * Math.sin(t * 5.3) + 0.05 * Math.sin(t * 13.1)), 0.1);
     set(this.crowd.filter.frequency, 850 + 220 * Math.sin(t * 2.1), 0.1);

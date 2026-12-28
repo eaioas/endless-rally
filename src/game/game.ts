@@ -26,7 +26,7 @@ import { Menu } from '../ui/menu';
 import { Meter } from '../ui/meter';
 import { TuningPanel, loadTuning } from '../ui/tuning';
 import { WEATHER_LABELS } from '../world/climate';
-import { LAND_LABELS, type LandName } from '../world/lands';
+import type { LandName } from '../world/lands';
 import { STRETCH } from '../world/props';
 import { ROAD_STEP, type Road } from '../world/road';
 import { festive, settlementAt } from '../world/settlement';
@@ -487,7 +487,7 @@ export class Game {
     if (village >= 0) this.village = village;
     const land = lands.at(this.s);
     if (land === this.land) return;
-    if (this.land && lands.varied && this.state === 'drive') this.hud.toast(LAND_LABELS[land], 3);
+    if (this.land && lands.varied && this.state === 'drive') this.hud.toast(lands.label(this.s), 3);
     this.land = land;
   }
 
@@ -516,7 +516,8 @@ export class Game {
     const clockRuns = settings.time === 'cycle' && !this.session.timed && driving;
     if (air.update(dt, this.session.world, this.s, clockRuns) && driving) this.sound.thunder(0.5 + Math.random() * 1.8);
     stage.apply(air.mood, this.clock, dt, air.weather.wind, this.shown.position);
-    this.model.setLights(clamp((air.mood.dark - 0.3) * 2.2, 0, 1));
+    const inside = this.session.world.terrain.canyon.roof(this.s);
+    this.model.setLights(Math.max(clamp((air.mood.dark - 0.3) * 2.2, 0, 1), inside * 0.6));
   }
 
   /** The menu looks at the car from the side; the garage comes close and walks around it. */
@@ -565,7 +566,8 @@ export class Game {
       this.hud.update(car, metres, timed !== null, this.place, this.surface);
       this.callNotes(world.terrain.road, notes);
       const input = this.autopilot ? this.pilot.input : this.controls.state;
-      this.feedback.hum(car, input, this.surface, weather, world.climate.winter(this.s), life.cheer);
+      const { canyon } = world.terrain;
+      this.feedback.hum(car, input, this.surface, weather, world.climate.winter(this.s), life.cheer, canyon.share(this.s), canyon.roof(this.s));
     } else this.sound.update(null);
     this.sound.sit(this.chase.view === 'hood' && this.state === 'drive' ? 'cabin' : 'behind');
     this.listened += dt;

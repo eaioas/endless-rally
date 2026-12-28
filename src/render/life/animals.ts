@@ -24,12 +24,12 @@ export interface Animal {
 }
 
 const LIMIT = 48;
-const KINDS: SpeciesName[] = ['deer', 'fox', 'hare', 'cow', 'sheep'];
+const KINDS: SpeciesName[] = ['deer', 'fox', 'hare', 'cow', 'sheep', 'camel', 'elephant', 'monkey', 'goat'];
 
 /** Herds graze, wild animals run from the car, always away from the road. */
 export class Animals extends Troupe {
   readonly list: Animal[] = [];
-  private readonly count: Record<SpeciesName, number> = { deer: 0, fox: 0, hare: 0, cow: 0, sheep: 0 };
+  private readonly count: Record<SpeciesName, number> = { deer: 0, fox: 0, hare: 0, cow: 0, sheep: 0, camel: 0, elephant: 0, monkey: 0, goat: 0 };
   private readonly species = makeSpecies();
   private readonly meshes: Record<SpeciesName, { body: InstancedMesh; legs: InstancedMesh }>;
 

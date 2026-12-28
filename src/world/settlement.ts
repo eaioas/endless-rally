@@ -6,13 +6,19 @@ import { ROAD_STEP } from './road';
 import type { Terrain } from './terrain';
 
 /** Kinds of places people live in. Every kind has its own plan, not just other houses. */
-export type Plan = 'street' | 'dachas' | 'fair' | 'farm' | 'harbour' | 'lumber' | 'resort' | 'mine';
+export type Plan = 'street' | 'dachas' | 'fair' | 'farm' | 'harbour' | 'lumber' | 'resort' | 'mine' | 'kasbah' | 'huts';
+/** In the land of cacti people live like in an old film, between the dunes in a town of clay. */
+const CACTI: Plan[] = ['mine'];
 const PLANS: Record<LandName, Plan[]> = {
   forest: ['street', 'dachas', 'fair', 'farm'],
   steppe: ['farm', 'fair', 'street'],
   lakes: ['harbour', 'harbour', 'dachas'],
   taiga: ['lumber', 'resort'],
   red: ['mine'],
+  desert: ['kasbah'],
+  jungle: ['huts'],
+  // Nobody lives at the bottom.
+  canyon: ['street'],
 };
 
 /** The one thing every place is proud of, and the name it got from it. */
@@ -60,7 +66,8 @@ export function settlementAt(terrain: Terrain, stretch: number, points: number):
   const s = middle * ROAD_STEP;
   // Fishermen live by the water, or not at all.
   const shore = [...terrain.land.lakesNear(s, 420)].some((l) => Math.hypot(l.x - terrain.road.at(terrain.road.x, s), l.z - terrain.road.at(terrain.road.z, s)) < l.radius + 210);
-  const plans = PLANS[terrain.lands.at(s)].filter((p) => p !== 'harbour' || shore);
+  const land = terrain.lands.at(s);
+  const plans = (land === 'desert' && terrain.lands.look(s).desert === 'cacti' ? CACTI : PLANS[land]).filter((p) => p !== 'harbour' || shore);
   const first = mulberry32(hashInts(terrain.seed, 320))() * PRIDES.length;
   return { plan: plans[Math.floor(dice() * plans.length)], pride: PRIDES[Math.floor(first + orderOf(terrain, twin) * 5) % PRIDES.length], middle };
 }
@@ -72,7 +79,7 @@ const BODY: Partial<Record<PropKind, [radius: number, height: number, type?: Pro
   izba: [4.2, 7], house: [4.2, 7], cottage: [4.4, 9], dacha: [2.7, 5], shop: [4.4, 5], farmhouse: [5.6, 9], stilt: [3.4, 7], chalet: [4.6, 8], barrack: [4.6, 5], saloon: [4.2, 6],
   barn: [4.6, 7], church: [5.6, 14], mill: [2.6, 7], shed: [2, 2.6], sawmill: [5, 5], silo: [1.8, 9], windpump: [0.9, 9], tower: [1.9, 9], headframe: [2.6, 11], lighthouse: [2, 13],
   greenhouse: [1.7, 2], stall: [1.3, 2.4], logstack: [1.8, 2], tractor: [1.5, 2], haystack: [1.5, 2.4], bale: [0.8, 1.4], boat: [1.2, 1], well: [0.8, 2.2], woodpile: [0.9, 1.2], apple: [0.25, 3],
-  lamp: [0.18, 4.6], pylon: [0.4, 9], xmasTree: [1.2, 9], snowFort: [2.6, 2], cart: [0.9, 1.2],
+  lamp: [0.18, 4.6], pylon: [0.4, 9], adobe: [4.2, 6], domed: [3.4, 5], windTower: [1.6, 9], hut: [2.6, 6], longhouse: [4.8, 6], totem: [0.6, 5], palm: [0.28, 6], xmasTree: [1.2, 9], snowFort: [2.6, 2], cart: [0.9, 1.2],
   mail: [1.1, 2.6], picket: [0.9, 0.9, 'breakable'], fence: [0.9, 1, 'breakable'], barrel: [0.4, 1, 'breakable'], beehive: [0.35, 1, 'breakable'], parasol: [0.4, 2.2, 'breakable'],
   samovar: [2.2, 8], goose: [1.8, 7], rocket: [1.8, 13], busHouse: [2.6, 3], ship: [4.2, 6], saucer: [3, 2.5], dolls: [2.2, 6], boot: [2.4, 6], bigPumpkin: [2.6, 4], dino: [2.4, 6], toadstool: [2.4, 6], bigCat: [2.6, 6],
 };
@@ -183,7 +190,7 @@ export function settle(terrain: Terrain, place: Settlement, season: Season, put:
 
   const s1 = rng() < 0.5 ? 1 : -1;
   // The pride of the place stands where nobody can miss it.
-  const prideAt: Record<Plan, [number, number]> = { street: [-46, 12], dachas: [-70, 11], fair: [26, 13], farm: [-60, 13], harbour: [60, 13], lumber: [-52, 13], resort: [44, 13], mine: [-62, 13] };
+  const prideAt: Record<Plan, [number, number]> = { street: [-46, 12], dachas: [-70, 11], fair: [26, 13], farm: [-60, 13], harbour: [60, 13], lumber: [-52, 13], resort: [44, 13], mine: [-62, 13], kasbah: [-58, 13], huts: [-54, 13] };
   const [pd, pu] = prideAt[place.plan];
   at(pd, -s1 * pu, place.pride.kind, 0, 1);
   const mail = terrain.deeds && mailAt(terrain, middle >> 7);
@@ -301,6 +308,40 @@ export function settle(terrain: Terrain, place: Settlement, season: Season, put:
       row(-30, 30, 4, s1 * 5.6, 'fence', 0);
       at(-40, -s1 * 15, 'shop');
       lamps(-70, 70, 20);
+      break;
+    }
+    case 'kasbah': {
+      // Clay cubes shoulder to shoulder, towers that catch the wind, and a market in the middle.
+      for (const side of [1, -1]) {
+        for (let d = -92; d <= 92; d += 13.5) {
+          if (!free(d, side) || (side === s1 && Math.abs(d) < 17)) continue;
+          at(d, side * (10.5 + jitter(1)), some('adobe', 'adobe', 'domed'), jitter(0.12));
+          if (rng() < 0.7) at(d + jitter(3), side * (22 + jitter(2)), some('adobe', 'domed', 'domed'), jitter(0.5));
+          if (rng() < 0.45) at(d + 6.6, side * 7, some('barrel', 'cart', 'laundry'), jitter(1));
+        }
+      }
+      for (const [d, u] of [[-28, 31], [34, 33]]) at(d, s1 * u, 'windTower', jitter(0.3));
+      for (const d of [-11, -5.5, 5.5, 11]) at(d, s1 * (8 + jitter(0.6)), 'stall', jitter(0.15));
+      at(0, s1 * 12, 'well');
+      for (const [d, u] of [[-7, 15], [7, 15.5], [0, 18], [-14, 14], [14, 13.5]]) at(d, s1 * u, 'palm', rng() * 6, lerp(0.8, 1.15, rng()));
+      lamps(-75, 75, 30);
+      break;
+    }
+    case 'huts': {
+      // Round huts among the trees, a long house for everybody, and carved faces that greet from both ends.
+      for (const [d, side] of [[-88, s1], [-84, -s1], [88, s1], [84, -s1]]) at(d, side * 4.6, 'totem', jitter(0.2));
+      at(0, s1 * 17, 'longhouse');
+      for (let k = 0; k < 14; k++) {
+        const d = -78 + k * 12;
+        const side = k % 2 ? s1 : -s1;
+        if (!free(d, side) || (side === s1 && Math.abs(d) < 15)) continue;
+        at(d, side * [11, 18, 26][k % 3], 'hut', jitter(0.6), lerp(0.85, 1.15, rng()));
+        at(d + 6.5, side * 8, some('garden', 'laundry', 'woodpile', 'barrel'), jitter(1));
+        if (rng() < 0.6) at(d - 5, side * (14 + jitter(3)), 'palm', rng() * 6, lerp(0.8, 1.2, rng()));
+      }
+      for (const d of [-9, 9]) at(d, s1 * 9, 'stall', jitter(0.2));
+      heart(12, -s1 * 10);
+      lamps(-60, 60, 30);
       break;
     }
     case 'mine': {

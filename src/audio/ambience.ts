@@ -18,6 +18,9 @@ export interface Surroundings {
   water: number;
   stream: number;
   village: number;
+  /** How much of a desert or a jungle this is: other creatures live there. */
+  desert: number;
+  jungle: number;
   pasture: number;
   /** Speed of the car, m/s: sounds slide past, and the wind in the ears hides the quiet ones. */
   speed: number;
@@ -34,6 +37,8 @@ interface Caller {
   from: number;
   to: number;
   level: number;
+  /** Lives in hot countries too. All others stay at home. */
+  anywhere?: boolean;
 }
 
 const day = (p: Surroundings) => (1 - p.dark) * (1 - p.rain * 0.85);
@@ -56,14 +61,20 @@ const CALLERS: Caller[] = [
   { voice: 'chickadee', often: (p) => 7 * day(p) * p.forest * (p.season.winter + p.season.autumn * 0.7), from: 20, to: 90, level: 0.42 },
   { voice: 'cranes', real: ['cranes'], often: (p) => 1.6 * day(p) * p.season.autumn * (1 - p.forest * 0.5), from: 150, to: 300, level: 0.8 },
   { real: ['goose', 'goose2'], often: (p) => 5 * day(p) * (p.season.autumn * 0.7 + p.water * (p.season.spring + p.season.autumn)), from: 70, to: 240, level: 0.65 },
-  { voice: 'cricket', often: (p) => 34 * p.dark * (1 - p.rain) * (p.season.summer + p.season.autumn * 0.25), from: 6, to: 35, level: 0.2 },
+  { anywhere: true, voice: 'cricket', often: (p) => 34 * p.dark * (1 - p.rain) * (p.season.summer + p.season.autumn * 0.25), from: 6, to: 35, level: 0.2 },
   { voice: 'grasshopper', often: (p) => 30 * day(p) * p.season.summer * (0.3 + p.field), from: 5, to: 25, level: 0.16 },
-  { voice: 'frog', often: (p) => 40 * p.water * (0.25 + 0.75 * p.dark) * warm(p), from: 40, to: 160, level: 0.4 },
-  { voice: 'rooster', often: (p) => 5 * p.village * (1 - p.dark * 0.8), from: 100, to: 320, level: 0.6 },
-  { voice: 'dog', often: (p) => 7 * p.village, from: 80, to: 360, level: 0.6 },
+  { anywhere: true, voice: 'frog', often: (p) => 40 * p.water * (0.25 + 0.75 * p.dark) * warm(p), from: 40, to: 160, level: 0.4 },
+  { anywhere: true, voice: 'rooster', often: (p) => 5 * p.village * (1 - p.dark * 0.8), from: 100, to: 320, level: 0.6 },
+  { anywhere: true, voice: 'dog', often: (p) => 7 * p.village, from: 80, to: 360, level: 0.6 },
   { voice: 'cow', often: (p) => 5 * p.pasture * (1 - p.dark) * (1 - p.season.winter), from: 60, to: 240, level: 0.7 },
   { voice: 'cowbell', often: (p) => 14 * p.pasture * (1 - p.dark) * (1 - p.season.winter), from: 50, to: 180, level: 0.3 },
   { voice: 'sheep', often: (p) => 6 * p.pasture * (1 - p.dark) * (1 - p.season.winter), from: 50, to: 200, level: 0.5 },
+  { anywhere: true, voice: 'parrot', often: (p) => 11 * day(p) * p.jungle, from: 20, to: 150, level: 0.5 },
+  { anywhere: true, voice: 'toucan', often: (p) => 6 * day(p) * p.jungle, from: 50, to: 220, level: 0.5 },
+  { anywhere: true, voice: 'monkey', often: (p) => 4.5 * (1 - p.dark * 0.7) * (1 - p.rain * 0.7) * p.jungle, from: 70, to: 320, level: 0.75 },
+  { anywhere: true, voice: 'elephant', often: (p) => 1 * p.jungle, from: 150, to: 420, level: 0.85 },
+  { anywhere: true, voice: 'cicada', often: (p) => (1 - p.rain) * (22 * p.jungle + 7 * p.desert * (1 - p.dark)), from: 8, to: 45, level: 0.17 },
+  { anywhere: true, voice: 'camel', often: (p) => 1.8 * p.desert * (1 - p.dark), from: 60, to: 260, level: 0.7 },
   { voice: 'bell', often: (p) => 1.6 * p.village * day(p), from: 300, to: 600, level: 0.9 },
 ];
 /** Different individuals of each kind. */
@@ -215,13 +226,15 @@ export class Ambience {
   /** dt = seconds since the last call. A few times a second is enough. */
   update(dt: number, p: Surroundings) {
     this.time += dt;
+    const home = 1 - Math.min(1, p.desert + p.jungle);
     const t = this.ctx.currentTime;
     const set = (param: AudioParam, v: number, time = 0.5) => param.setTargetAtTime(v, t, time);
     const s = this.time;
     // Gusts: slow waves that never line up.
     const gust = clamp(0.5 + 0.3 * Math.sin(s * 0.43) + 0.24 * Math.sin(s * 0.97 + 1.7) + 0.16 * Math.sin(s * 2.3 + 0.4), 0, 1.2);
     const other = clamp(0.5 + 0.3 * Math.sin(s * 0.39 + 2) + 0.24 * Math.sin(s * 1.13) + 0.16 * Math.sin(s * 2.1 + 3), 0, 1.2);
-    const w = 0.18 + p.wind * 0.82;
+    // Nothing stops the wind between the dunes.
+    const w = Math.min(1, 0.18 + p.wind * 0.82 + 0.22 * p.desert);
     const green = p.season.summer + p.season.spring * 0.6 + p.season.autumn * 0.8;
     const b = this.beds;
     set(b.low.gain.gain, 0.16 * w * (0.5 + 0.5 * gust));
@@ -242,7 +255,7 @@ export class Ambience {
     const flow = p.stream * (1 - p.season.winter);
     const drawnBrook = this.circle('brook', 0.2 * flow) ? 0 : flow;
     // The chorus starts before the sun is up and thins out by noon.
-    this.circle('dawn', warm(p) * (1 - p.rain * 0.85) * (0.35 + 0.65 * p.forest) * Math.max(0.28 * (1 - p.dark), 0.95 * p.early));
+    this.circle('dawn', home * warm(p) * (1 - p.rain * 0.85) * (0.35 + 0.65 * p.forest) * Math.max(0.28 * (1 - p.dark), 0.95 * p.early));
     this.taped = this.circle('crickets', 0.42 * p.dark * (1 - p.rain) * (p.season.summer + p.season.autumn * 0.25));
     set(b.brook.gain.gain, 0.09 * drawnBrook, 0.8);
     set(b.ripple.gain.gain, 0.13 * drawnBrook * (0.55 + 0.45 * Math.sin(s * 7.1) * Math.sin(s * 3.3)), 0.06);
@@ -252,7 +265,7 @@ export class Ambience {
 
     for (const c of CALLERS) {
       if (c.voice === 'cricket' && this.taped) continue;
-      const rate = c.often(p) / 60;
+      const rate = (c.often(p) * (c.anywhere ? 1 : home)) / 60;
       const due = this.next.get(c);
       if (rate <= 0.002) this.next.delete(c);
       else if (due === undefined) this.next.set(c, s + this.rng() / rate);

@@ -1,6 +1,8 @@
 import { BufferAttribute, ConeGeometry, CylinderGeometry, DodecahedronGeometry, type BufferGeometry } from 'three';
 import type { PropKind } from '../world/props';
+import { canyonParts } from './canyonShapes';
 import { deedParts } from './deedShapes';
+import { hotParts } from './hotShapes';
 import { beads, blob, box, branch, crown, merge, paint, pole, soften } from './shapes';
 import { villageParts } from './villageShapes';
 
@@ -262,6 +264,8 @@ export function propParts(): Part[] {
       geometry: merge([pole(0.17, 0.11, 7.4, 0x74604c, 6), box(1.7, 0.13, 0.13, 0, 6.7, 0, 0x74604c), ...[-0.72, 0.72, 0].map((x) => box(0.1, 0.2, 0.1, x, x === 0 ? 7.45 : 6.86, 0, 0xdfe8ea))]),
     },
     ...newPlants(),
+    ...hotParts(),
+    ...canyonParts(),
     ...villageParts(),
     ...deedParts(),
   ];

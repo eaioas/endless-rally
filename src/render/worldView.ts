@@ -91,10 +91,21 @@ export class WorldView {
    */
   private readonly land = weave(new MeshLambertMaterial({ vertexColors: true, flatShading: true }), {
     key: 'land',
-    vertexHead: 'attribute vec2 plain; attribute vec3 plainColor;',
+    vertexHead: 'attribute vec2 plain; attribute vec3 plainColor; attribute vec2 rock; varying vec3 vRock;',
+    fragmentHead: 'varying vec3 vRock;',
+    // Layers of old seabeds in the walls of a canyon: every one has its own thickness and tone.
+    fragmentColor: `if (vRock.x > 0.02) {
+        float level = vRock.y * 0.42 + 0.5 * sin(vRock.z * 0.0981748) + 0.3 * sin(vRock.z * 0.2945243 + 1.0);
+        float layer = floor(level);
+        float tone = airHash(vec2(layer, 3.0));
+        float seam = smoothstep(0.0, 0.14, fract(level)) * smoothstep(1.0, 0.9, fract(level));
+        diffuseColor.rgb *= mix(1.0, (0.74 + 0.52 * tone) * mix(0.72, 1.0, seam), vRock.x);
+      }`,
     vertexBody: `float settle = smoothstep(plain.y * 0.66, plain.y, distance((modelMatrix * vec4(position, 1.0)).xz, uCar.xz));
       transformed.y = mix(transformed.y, plain.x, settle);
-      vColor.rgb = mix(vColor.rgb, plainColor, settle);`,
+      vColor.rgb = mix(vColor.rgb, plainColor, settle);
+      vec3 stone = (modelMatrix * vec4(transformed, 1.0)).xyz;
+      vRock = vec3(mix(rock.x, rock.y, settle), stone.y, stone.x + stone.z);`,
   });
   private readonly builder = new Builder();
   /** Where the plan of work was made last, and whether anything of it is left. */
@@ -345,6 +356,8 @@ export class WorldView {
     const col = new Float32Array(count * 3);
     const plain = new Float32Array(count * 2);
     const plainCol = new Float32Array(count * 3);
+    // As here, and as in the coarser version.
+    const rock = new Float32Array(count * 2);
     const far = next === level ? 1e6 : lod.within - CORNER;
     for (let r = 0; r < side; r++) {
       for (let c = 0; c < side; c++) {
@@ -366,6 +379,8 @@ export class WorldView {
           u + v <= 1
             ? values[a * k + o] + (values[b * k + o] - values[a * k + o]) * u + (values[d * k + o] - values[a * k + o]) * v
             : values[e * k + o] + (values[d * k + o] - values[e * k + o]) * (1 - u) + (values[b * k + o] - values[e * k + o]) * (1 - v);
+        rock[i * 2] = fine.rock[from];
+        rock[i * 2 + 1] = mix(coarse.rock, 1, 0);
         plain[i * 2] = mix(coarse.y, 1, 0) - skirt;
         plain[i * 2 + 1] = far;
         for (let o = 0; o < 3; o++) {
@@ -378,6 +393,10 @@ export class WorldView {
     const mesh = this.groundMesh(this.land, pos, col, this.tileIndex[level], ox, oz);
     mesh.geometry.setAttribute('plain', new BufferAttribute(plain, 2));
     mesh.geometry.setAttribute('plainColor', new BufferAttribute(plainCol, 3));
+    // Without rock there is no such attribute, and the shader reads 0.
+    if (rock.some((r) => r > 0)) mesh.geometry.setAttribute('rock', new BufferAttribute(rock, 2));
+    // Only walls like these are high enough to throw a shadow on the road.
+    mesh.castShadow = level === 0 && rock.some((r) => r > 0.5);
     const key = tileKey(ix, iz);
     const old = this.tiles.get(key);
     if (old) {
@@ -389,13 +408,15 @@ export class WorldView {
   }
 
   /** Heights and colours of one tile at one level of detail, without the skirt. */
-  private *landGrid(ox: number, oz: number, level: number): Generator<void, { y: Float32Array; color: Float32Array }> {
+  private *landGrid(ox: number, oz: number, level: number): Generator<void, { y: Float32Array; color: Float32Array; rock: Float32Array }> {
     const lod = LODS[level];
     const { terrain } = this.world;
     const cell = TILE / lod.cells;
     const side = lod.cells + 1;
     const y = new Float32Array(side * side);
     const color = new Float32Array(side * side * 3);
+    const rock = new Float32Array(side * side);
+    const gorge = terrain.canyon.share(this.world.routeAt(oz + TILE / 2));
     // What the colours need to know about the road, so that nothing is looked up twice.
     const near = new Float64Array(side * side * 4);
     const g = this.g;
@@ -410,14 +431,17 @@ export class WorldView {
       const [c, r] = [i % side, Math.floor(i / side)];
       const dx = y[c < side - 1 ? i + 1 : i] - y[c < side - 1 ? i : i - 1];
       const dz = y[r < side - 1 ? i + side : i] - y[r < side - 1 ? i : i - side];
-      this.paint.wild(ox + c * cell, oz + r * cell, Math.hypot(dx, dz) / cell, this.color);
+      // Differences reach over two cells, except at the edge of the tile.
+      const slope = Math.hypot(dx, dz) / cell;
+      if (gorge > 0) rock[i] = gorge * clamp((slope - 0.8) / 0.8, 0, 1);
+      this.paint.wild(ox + c * cell, oz + r * cell, slope, this.color);
       if (near[i * 4] < Infinity) {
         [g.d, g.u, g.s, g.halfWidth] = near.subarray(i * 4, i * 4 + 4);
         this.paint.field(g, ox + c * cell, oz + r * cell, this.color);
       }
       this.color.toArray(color, i * 3);
     }
-    return { y, color };
+    return { y, color, rock };
   }
 
   private groundMesh(material: MeshLambertMaterial, pos: Float32Array, col: Float32Array, index: BufferAttribute, x: number, z: number): Mesh {

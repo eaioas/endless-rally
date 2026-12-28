@@ -2,6 +2,7 @@ import { Color, Vector3 } from 'three';
 import { clamp, lerp, smoothstep } from '../core/rng';
 import { hex } from './color';
 import { SEASONS, type SeasonMix, type Weather } from '../world/climate';
+import type { LandLook, LandMix } from '../world/lands';
 import type { Touch } from '../world/year';
 
 /** Everything about light, air and colour at one moment. */
@@ -91,12 +92,21 @@ const GLARE = hex(0xf4e2b4);
 const DAMP = hex(0xd9d6cd);
 const DUSTY = hex(0xf3cfa6);
 const RED_PEAKS = hex(0xa8644c);
+const SAND_AIR = { dunes: hex(0xf6dcaa), cacti: hex(0xf2cfa0) };
+const SAND_PEAKS = { dunes: hex(0xcf9f63), cacti: hex(0xa56a4c) };
+const GREEN_AIR = { deep: hex(0xa9cdb0), bright: hex(0xc9eef0) };
+const GREEN_PEAKS = { deep: hex(0x3c7060), bright: hex(0x3f9080) };
+const NOWHERE: Partial<LandMix> = {};
+const FIRST: LandLook = { desert: 'dunes', jungle: 'deep', canyon: 'red' };
+const CANYON_AIR = { red: hex(0xf3cfa4), gorge: hex(0xb9c8cc) };
+const CANYON_PEAKS = { red: hex(0xa8603f), gorge: hex(0x56656c) };
 const NO_TOUCH: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0 };
 const WHITE = hex(0xffffff);
 const c = new Color();
 const c2 = new Color();
 
-export function computeMood(hour: number, weather: Weather, season: SeasonMix, flash: number, out: Mood, touch: Touch = NO_TOUCH, red = 0, aurora = 0): Mood {
+export function computeMood(hour: number, weather: Weather, season: SeasonMix, flash: number, out: Mood, touch: Touch = NO_TOUCH, lands: Partial<LandMix> = NOWHERE, aurora = 0, look: LandLook = FIRST): Mood {
+  const { red = 0, desert = 0, jungle = 0, canyon = 0 } = lands;
   const height = Math.sin(((hour - 6) / 12) * Math.PI);
   const day = smoothstep(-0.08, 0.38, height);
   const dusk = Math.exp(-(((height - 0.08) / 0.2) ** 2)) * 0.92;
@@ -109,26 +119,39 @@ export function computeMood(hour: number, weather: Weather, season: SeasonMix, f
   for (const k of SEASONS) {
     const w = season[k];
     if (w <= 0) continue;
-    const look = LOOK[k];
-    c.add(c2.copy(look.low).multiplyScalar(w));
-    out.mountain.add(c2.copy(look.mountain).multiplyScalar(w));
-    out.shadowTint.x += look.shadow[0] * w;
-    out.shadowTint.y += look.shadow[1] * w;
-    out.shadowTint.z += look.shadow[2] * w;
-    out.lightTint.x += look.light[0] * w;
-    out.lightTint.y += look.light[1] * w;
-    out.lightTint.z += look.light[2] * w;
-    out.peaks += look.peaks * w;
-    out.saturation += look.saturation * w;
-    out.contrast += look.contrast * w;
+    const own = LOOK[k];
+    c.add(c2.copy(own.low).multiplyScalar(w));
+    out.mountain.add(c2.copy(own.mountain).multiplyScalar(w));
+    out.shadowTint.x += own.shadow[0] * w;
+    out.shadowTint.y += own.shadow[1] * w;
+    out.shadowTint.z += own.shadow[2] * w;
+    out.lightTint.x += own.light[0] * w;
+    out.lightTint.y += own.light[1] * w;
+    out.lightTint.z += own.light[2] * w;
+    out.peaks += own.peaks * w;
+    out.saturation += own.saturation * w;
+    out.contrast += own.contrast * w;
   }
   // Periods of the year and the country give the air a tone of their own.
   c.lerp(GLARE, touch.heat * 0.5).lerp(DAMP, touch.bare * 0.4).lerp(DUSTY, red * 0.4);
   out.mountain.lerp(RED_PEAKS, red * 0.75);
-  out.peaks *= 1 - red * 0.9;
+  if (desert > 0) {
+    c.lerp(SAND_AIR[look.desert], desert * 0.8);
+    out.mountain.lerp(SAND_PEAKS[look.desert], desert * 0.9);
+  }
+  if (jungle > 0) {
+    c.lerp(GREEN_AIR[look.jungle], jungle * 0.8);
+    out.mountain.lerp(GREEN_PEAKS[look.jungle], jungle * 0.85);
+  }
+  if (canyon > 0) {
+    c.lerp(CANYON_AIR[look.canyon], canyon * 0.6);
+    out.mountain.lerp(CANYON_PEAKS[look.canyon], canyon * 0.8);
+  }
+  out.peaks *= (1 - red * 0.9) * (1 - desert) * (1 - jungle);
   out.saturation += touch.bloom * 0.06 - touch.bare * 0.16 - touch.heat * 0.04;
-  out.lightTint.x += touch.heat * 0.03 + red * 0.02;
-  out.lightTint.z -= touch.heat * 0.03;
+  out.saturation += jungle * 0.05;
+  out.lightTint.x += touch.heat * 0.03 + red * 0.02 + desert * 0.03;
+  out.lightTint.z -= touch.heat * 0.03 + desert * 0.025;
   out.high.copy(NIGHT.high).lerp(DAY.high, day).lerp(DUSK.high, dusk);
   out.low.copy(NIGHT.low).lerp(c, day).lerp(DUSK.low, dusk);
   out.skyFill.copy(NIGHT.sky).lerp(DAY.sky, day).lerp(DUSK.sky, dusk);
@@ -178,6 +201,18 @@ export function computeMood(hour: number, weather: Weather, season: SeasonMix, f
   // Mist gathers in the valleys at dawn, dusk, in autumn and after rain.
   const early = Math.exp(-(((hour - 7) / 2.2) ** 2));
   out.valley = clamp(0.22 + early * 0.45 + dusk * 0.2 + season.autumn * 0.18 + weather.fog * 0.4, 0, 0.85);
+  if (jungle > 0 && look.jungle === 'deep') {
+    // Steam between the trees: one never sees far.
+    out.fogFar = lerp(out.fogFar, Math.min(out.fogFar, 250), jungle);
+    out.fogNear = lerp(out.fogNear, Math.min(out.fogNear, 14), jungle);
+    out.valley = clamp(out.valley + 0.3 * jungle, 0, 0.9);
+  }
+  if (canyon > 0) {
+    // Air between the walls: the next bend is already pale.
+    out.fogFar = lerp(out.fogFar, Math.min(out.fogFar, look.canyon === 'gorge' ? 300 : 400), canyon);
+    out.fogNear = lerp(out.fogNear, Math.min(out.fogNear, look.canyon === 'gorge' ? 20 : 45), canyon);
+    out.rays += 0.15 * canyon;
+  }
   out.hazeSun.copy(out.low).lerp(out.sun, 0.55 * (1 - grim) * smoothstep(-0.05, 0.1, height) + 0.02);
   out.hazeSun.multiplyScalar(1 + 0.22 * (1 - grim) * day);
   out.through.copy(out.sun).multiplyScalar(0.42 * day * (1 - grim));

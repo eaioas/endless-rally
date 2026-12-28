@@ -2,13 +2,14 @@ import { Color, Group, Vector3 } from 'three';
 import { clamp, hashInts, lerp, mulberry32 } from '../../core/rng';
 import type { Company } from '../../modes/company';
 import type { Car } from '../../physics/car';
+import { HOT } from '../../world/lands';
 import { STRETCH, crowdSpot } from '../../world/props';
 import { PLACE, festive } from '../../world/settlement';
 import { newSample } from '../../world/terrain';
 import type { World } from '../../world/world';
 import { Animals, type Animal } from './animals';
 import { Balloons } from './balloons';
-import { Birds } from './birds';
+import { Birds, PARROTS } from './birds';
 import { Crowd, SHIRTS, type Person } from './crowd';
 import { Fireworks } from './fireworks';
 import { Railway } from './railway';
@@ -131,7 +132,56 @@ export class Life {
     const x = road.x[i] + Math.cos(h) * u;
     const z = road.z[i] - Math.sin(h) * u;
     const g = this.world.locate(x, z, this.g);
-    return { x, z, ok: g.water < g.y && g.d > g.halfWidth + room && !this.world.terrain.deeds?.taken(x, z, g.s, g.d) };
+    return { x, z, ok: g.water < g.y && g.d > g.halfWidth + room && !this.world.terrain.canyon.barren(x, z, g.s, g.d) && !this.world.terrain.deeds?.taken(x, z, g.s, g.d) };
+  }
+
+  /** The hot countries: camels at rest, elephants and monkeys at the edge of the woods, parrots that rise in a cloud of colours. */
+  private settleHot(country: 'desert' | 'jungle', k: number, add: (kind: SpeciesName, i: number, side: number, u: number, tame: boolean) => void) {
+    const { road } = this.world.terrain;
+    const first = k * STRETCH;
+    const rng = mulberry32(hashInts(this.world.seed, 811, k));
+    const spot = () => first + 8 + Math.floor(rng() * (STRETCH - 16));
+    for (const side of [1, -1]) {
+      const [roll, i] = [rng(), spot()];
+      if (country === 'desert') {
+        if (roll < 0.2) for (let n = 3 + Math.floor(rng() * 4); n > 0; n--) add('camel', i + Math.floor(rng() * 9), side, 13 + rng() * 16, true);
+        else if (roll < 0.42) add('hare', i, side, 5 + rng() * 9, false);
+        continue;
+      }
+      if (roll < 0.13) for (let n = 2 + Math.floor(rng() * 2); n > 0; n--) add('elephant', i + n * 3, side, 7.5 + rng() * 4, true);
+      else if (roll < 0.45) for (let n = 2 + Math.floor(rng() * 4); n > 0; n--) add('monkey', i + Math.floor(rng() * 5), side, 3.1 + rng() * 3, false);
+      if (rng() > 0.42) continue;
+      const at = spot();
+      const hue = Math.floor(rng() * PARROTS.length);
+      for (let n = 6 + Math.floor(rng() * 8); n > 0; n--) {
+        const place = this.place(at, side * (road.halfWidth[at] + 6 + rng() * 6));
+        // They sit in the bushes, not on the ground.
+        if (place.ok) this.birds.list.push({ x: place.x + rng() * 4, z: place.z + rng() * 4, y: 1.2 + rng() * 2.4, vx: 0, vy: 0, vz: 0, up: 0, stretch: k, hue });
+      }
+    }
+  }
+
+  /** Goats stand on the first ledge of a canyon and look down at the road. */
+  private settleLedges(k: number) {
+    const { road, canyon } = this.world.terrain;
+    const first = k * STRETCH;
+    const rng = mulberry32(hashInts(this.world.seed, 813, k));
+    for (const side of [1, -1]) {
+      const [roll, at] = [rng(), first + 6 + Math.floor(rng() * (STRETCH - 18))];
+      if (roll > 0.42) continue;
+      for (let n = 1 + Math.floor(rng() * 4); n > 0; n--) {
+        const i = at + Math.floor(rng() * 9);
+        const [size, mood, turn] = [lerp(0.9, 1.15, rng()), rng() * 10, rng() * 1.6 - 0.8];
+        const h = road.heading[i];
+        const y = (u: number) => this.world.height(road.x[i] + Math.cos(h) * side * u, road.z[i] - Math.sin(h) * side * u);
+        for (let u = 21; u < 40; u++) {
+          const here = y(u);
+          if (here - road.y[i] < 12 || Math.abs(y(u + 1) - here) > 0.5 || Math.abs(y(u - 1) - here) > 0.7 || canyon.near(i * 2 - 30, i * 2 + 30).next().value) continue;
+          this.animals.list.push({ kind: 'goat', x: road.x[i] + Math.cos(h) * side * u, z: road.z[i] - Math.sin(h) * side * u, y: here, heading: h - (side * Math.PI) / 2 + turn, out: h + (side * Math.PI) / 2, fear: 0, gait: mood, pace: 0, size, mood, stretch: k, tame: false });
+          break;
+        }
+      }
+    }
   }
 
   /** Who lives along one stretch of road. The same stretch always gets the same company. */
@@ -160,6 +210,10 @@ export class Life {
         tame,
       });
     };
+    const country = terrain.lands.hotAt((first + STRETCH / 2) * 2);
+    const strange = terrain.lands.value((first + STRETCH / 2) * 2, HOT) > 0.5;
+    if (country && k > 1) this.settleHot(country, k, add);
+    if (terrain.canyon.share((first + STRETCH / 2) * 2) === 1) this.settleLedges(k);
     for (const side of [1, -1]) {
       const plot = land.plot(k, side);
       if (plot === 'pasture') {
@@ -175,7 +229,8 @@ export class Life {
           if (at.ok) this.birds.list.push({ x: at.x + rng() * 5, z: at.z + rng() * 5, y: 0, vx: 0, vy: 0, vz: 0, up: 0, stretch: k });
         }
       }
-      if ((plot === 'wild' || plot === 'meadow') && k > 1 && rng() < 0.34) {
+      // Deer and foxes stay out of the hot countries.
+      if ((plot === 'wild' || plot === 'meadow') && k > 1 && !strange && rng() < 0.34) {
         const roll = rng();
         const kind: SpeciesName = roll < 0.45 ? 'deer' : roll < 0.68 ? 'fox' : 'hare';
         const n = kind === 'fox' ? 1 : 1 + Math.floor(rng() * 3);
@@ -183,7 +238,7 @@ export class Life {
         for (let a = 0; a < n; a++) add(kind, i + a * 2, side, 5 + rng() * 8, false);
       }
     }
-    for (const b of this.birds.list) if (b.stretch === k) b.y = this.world.height(b.x, b.z);
+    for (const b of this.birds.list) if (b.stretch === k) b.y += this.world.height(b.x, b.z);
 
     const spots: { index: number; side: number; people: number; close?: boolean }[] = [];
     const spot = crowdSpot(terrain, k, rally);

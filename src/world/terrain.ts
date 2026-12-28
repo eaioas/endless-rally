@@ -1,14 +1,16 @@
 import { createNoise2D } from 'simplex-noise';
 import { hashInts, lerp, mulberry32, smoothstep } from '../core/rng';
+import { Canyon, DEPTH } from './canyon';
 import { DeedPlan } from './deeds';
 import { Land } from './land';
-import { Lands } from './lands';
+import { Lands, landMix, type LandLook } from './lands';
 import { RELIEFS, RoadRelief, type ReliefName } from './relief';
 import { ROAD_STEP, Road, type RoadHit } from './road';
 
 /** How far from the centreline the ground is shaped by the road. */
 export const ROAD_REACH = 62;
 const SCAN = 4;
+const SANDY = landMix({ desert: 1 });
 
 export interface GroundSample extends RoadHit {
   y: number;
@@ -26,6 +28,7 @@ export class Terrain {
   readonly road: Road;
   readonly land: Land;
   readonly lands: Lands;
+  readonly canyon: Canyon;
   readonly deeds: DeedPlan | null;
   readonly relief: RoadRelief;
   private readonly wet = { level: -Infinity };
@@ -47,7 +50,8 @@ export class Terrain {
     this.noise2 = createNoise2D(mulberry32(hashInts(seed, 8)));
     this.road = new Road(seed, (x, z) => this.hills(x, z));
     this.land = new Land(seed, this.road, this.lands);
-    this.deeds = eventful ? new DeedPlan(seed, this.road, this.land, this.lands, (x, z) => this.natural(x, z)) : null;
+    this.canyon = new Canyon(seed, this.road, this.land, this.lands, this.noise, this.noise2);
+    this.deeds = eventful ? new DeedPlan(seed, this.road, this.land, this.lands, this.canyon, (x, z) => this.natural(x, z)) : null;
     this.relief = new RoadRelief(seed, this.noise, this.noise2, RELIEFS[relief]);
   }
 
@@ -60,7 +64,21 @@ export class Terrain {
   }
 
   private wild(x: number, z: number): number {
-    return this.hills(x, z) + 0.5 * this.noise2(x / 17, z / 17);
+    const y = this.hills(x, z) + 0.5 * this.noise2(x / 17, z / 17);
+    if (!this.lands.varied) return y;
+    const s = this.road.indexAtZ(z) * ROAD_STEP;
+    const sand = this.lands.value(s, SANDY);
+    return sand > 0 ? y + this.dunes(x, z, this.lands.look(s).desert) * sand : y;
+  }
+
+  /** Waves of sand with sharp crests, gentle on one side and steep on the other. */
+  private dunes(x: number, z: number, look: LandLook['desert']): number {
+    const bend = this.noise(x / 170 + 60, z / 170) * 34;
+    const wave = ((x * 0.8 + z * 0.6 + bend) / 92) % 1;
+    const t = wave < 0 ? wave + 1 : wave;
+    const crest = t < 0.72 ? (t / 0.72) ** 1.7 : (1 - t) / 0.28;
+    const high = 0.55 + 0.45 * this.noise2(x / 130 + 9, z / 210);
+    return crest * high * (look === 'dunes' ? 15 : 3);
   }
 
   /** Distance along the road judged by Z alone, to ask in which country a place lies. */
@@ -97,6 +115,7 @@ export class Terrain {
     out.u = Infinity;
     out.s = 0;
     out.halfWidth = 3.5;
+    const gorge = this.lands.varied ? this.canyon.share(road.indexAtZ(z) * ROAD_STEP) : 0;
 
     // Scan nearby points coarsely: find the closest, and a smooth average height of all of them.
     const from = road.indexAtZ(z - ROAD_REACH);
@@ -120,13 +139,13 @@ export class Terrain {
     }
     if (bestIndex < 0 || best > (ROAD_REACH + 8) ** 2) {
       if (bestIndex >= 0) out.d = Math.sqrt(best);
-      out.y = this.wild(x, z);
+      out.y = this.wild(x, z) + gorge * DEPTH;
       return out;
     }
 
     road.project(x, z, bestIndex, out);
     if (out.d >= ROAD_REACH) {
-      out.y = this.wild(x, z);
+      out.y = this.wild(x, z) + gorge * DEPTH;
       return out;
     }
     const i = Math.min(Math.floor(out.s / ROAD_STEP), road.x.length - 2);
@@ -148,6 +167,7 @@ export class Terrain {
 
     // On the road itself the wild hills do not matter.
     out.y = out.d <= hw + 2.5 ? y : lerp(y, this.wild(x, z), smoothstep(hw + 2.5, ROAD_REACH, out.d));
+    if (gorge > 0 && out.d > 6) out.y += gorge * this.canyon.wall(x, z, out.s, out.d);
     return out;
   }
 }

@@ -15,7 +15,7 @@ export interface Surface {
   rough: number;
 }
 
-export type SurfaceName = 'gravel' | 'dirt' | 'mud' | 'grass' | 'snow' | 'ice' | 'deepSnow' | 'ford';
+export type SurfaceName = 'gravel' | 'dirt' | 'mud' | 'grass' | 'snow' | 'ice' | 'deepSnow' | 'ford' | 'sand' | 'deepSand' | 'clay';
 
 export const SURFACES: Record<SurfaceName, Surface> = {
   gravel: { mu: 1.04, peakLat: 0.19, peakLong: 0.16, slide: 0.9, drag: 0.018, rough: 0.016 },
@@ -25,6 +25,11 @@ export const SURFACES: Record<SurfaceName, Surface> = {
   snow: { mu: 0.62, peakLat: 0.23, peakLong: 0.2, slide: 0.9, drag: 0.032, rough: 0.012 },
   deepSnow: { mu: 0.58, peakLat: 0.26, peakLong: 0.24, slide: 0.92, drag: 0.085, rough: 0.026 },
   ford: { mu: 0.78, peakLat: 0.23, peakLong: 0.2, slide: 0.88, drag: 0.09, rough: 0.03 },
+  // Sand lets the wheels dig in: grip comes late and stays in a slide, so slides are long and wide, but it holds the car back.
+  sand: { mu: 0.86, peakLat: 0.27, peakLong: 0.25, slide: 0.95, drag: 0.042, rough: 0.01 },
+  deepSand: { mu: 0.68, peakLat: 0.3, peakLong: 0.28, slide: 0.95, drag: 0.092, rough: 0.02 },
+  // Damp red earth: firm until it lets go.
+  clay: { mu: 0.97, peakLat: 0.2, peakLong: 0.17, slide: 0.82, drag: 0.026, rough: 0.013 },
   ice: { mu: 0.32, peakLat: 0.13, peakLong: 0.1, slide: 0.78, drag: 0.008, rough: 0.003 },
 };
 
@@ -37,6 +42,9 @@ export const SURFACE_LABELS: Record<SurfaceName, string> = {
   ice: 'Лёд',
   deepSnow: 'Глубокий снег',
   ford: 'Брод',
+  sand: 'Песок',
+  deepSand: 'Глубокий песок',
+  clay: 'Красная глина',
 };
 
 export function mixSurface(a: Surface, b: Surface, t: number, out: Surface): Surface {

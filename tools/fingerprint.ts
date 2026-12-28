@@ -42,7 +42,8 @@ function hashScene(root: Object3D): string {
   root.updateMatrixWorld(true);
   root.traverse((o) => {
     const mesh = o as Mesh & Partial<InstancedMesh>;
-    if (!mesh.geometry) return;
+    // A kind of thing that does not stand here is no part of the picture: new kinds change nothing.
+    if (!mesh.geometry || (mesh.isInstancedMesh && mesh.count === 0)) return;
     const h = new Hash();
     h.all([o.matrixWorld.elements[12], o.matrixWorld.elements[13], o.matrixWorld.elements[14]]);
     const instanced = mesh.isInstancedMesh ? mesh.count! : -1;

@@ -61,7 +61,8 @@ describe('события в дороге', () => {
       // All ten finds come before the first one repeats.
       expect(new Set(a.finds.slice(0, FINDS.length).map((f) => f.kind)).size).toBe(FINDS.length);
       for (let i = 1; i < a.list.length; i++) {
-        expect(a.list[i].from - a.list[i - 1].to).toBeGreaterThan(320);
+        // A herd is announced 45 m before the place that was drawn for it.
+        expect(a.list[i].from - a.list[i - 1].to).toBeGreaterThan(280);
         expect(a.list[i].kind).not.toBe(a.list[i - 1].kind);
       }
     }

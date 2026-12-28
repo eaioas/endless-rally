@@ -1,7 +1,7 @@
 import { BoxGeometry, ConeGeometry, IcosahedronGeometry, type BufferGeometry } from 'three';
-import { merge, paint, taper } from '../shapes';
+import { bar, merge, paint, taper } from '../shapes';
 
-export type SpeciesName = 'deer' | 'fox' | 'hare' | 'cow' | 'sheep';
+export type SpeciesName = 'deer' | 'fox' | 'hare' | 'cow' | 'sheep' | 'camel' | 'elephant' | 'monkey' | 'goat';
 
 export interface Species {
   body: BufferGeometry;
@@ -23,6 +23,9 @@ const leg = (w: number, h: number, c: number, hoof: number) => merge([box(w, h, 
 export function makeSpecies(): Record<SpeciesName, Species> {
   const deer = 0xa9703f;
   const fox = 0xd9702b;
+  const camel = 0xc99a5e;
+  const grey = 0x8b8983;
+  const fur = 0x7a5236;
   return {
     deer: {
       body: merge([
@@ -102,6 +105,80 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 5,
       shy: 9,
       leap: 0.1,
+    },
+    camel: {
+      body: merge([
+        taper(1.25, 1.95, [0.36, 0.95, -0.95], [0.26, 0.85, -0.85], camel),
+        ...[0.42, -0.38].map((z) => paint(new IcosahedronGeometry(0.36, 0).scale(0.7, 1.15, 0.85).translate(0, 2.05, z), 0xb98a50)),
+        // A long neck in a bow: down, forwards and up again.
+        bar([0, 1.65, 0.85], [0, 1.45, 1.35], 0.17, camel),
+        bar([0, 1.45, 1.35], [0, 2.35, 1.75], 0.13, camel),
+        box(0.24, 0.26, 0.5, 0, 2.45, 1.92, camel),
+        box(0.18, 0.16, 0.16, 0, 2.38, 2.2, 0xe0bd88),
+        ...[1, -1].map((s) => box(0.06, 0.13, 0.05, s * 0.12, 2.64, 1.76, 0xb98a50)),
+        // A striped blanket between the humps.
+        box(0.6, 0.5, 0.36, 0, 1.76, 0.02, 0xc23f3a),
+        box(0.62, 0.1, 0.38, 0, 1.7, 0.02, 0xf2c23c),
+        box(0.05, 0.6, 0.05, 0, 1.45, -0.98, 0xa67a44),
+      ]),
+      leg: leg(0.15, 1.28, 0xb98a50, 0x6d5133),
+      hips: legs(0.24, 1.3, 0.68),
+      run: 5,
+      shy: 8,
+      leap: 0.05,
+    },
+    elephant: {
+      body: merge([
+        taper(1.25, 2.75, [0.72, 1.3, -1.35], [0.52, 1.05, -1.15], grey),
+        taper(1.9, 2.95, [0.42, 2.05, 1.2], [0.36, 1.9, 1.15], grey),
+        // The trunk hangs down and curls at its end.
+        bar([0, 2.2, 2.0], [0, 1.2, 2.35], 0.19, grey),
+        bar([0, 1.25, 2.33], [0, 0.55, 2.3], 0.14, 0x7d7b75),
+        bar([0, 0.58, 2.3], [0, 0.45, 2.55], 0.11, 0x7d7b75),
+        ...[1, -1].flatMap((s) => [
+          paint(new BoxGeometry(0.1, 1.05, 0.85).rotateY(s * 0.55).translate(s * 0.72, 2.3, 1.3), 0x979590),
+          bar([s * 0.28, 1.95, 1.95], [s * 0.34, 1.45, 2.6], 0.06, 0xf3ead2),
+          box(0.04, 0.07, 0.07, s * 0.39, 2.5, 1.82, 0x24211e),
+        ]),
+        box(0.07, 0.95, 0.07, 0, 1.85, -1.38, 0x7d7b75),
+      ]),
+      leg: leg(0.42, 1.3, 0x82807a, 0x9d9a90),
+      hips: legs(0.42, 1.32, 0.88),
+      run: 5.5,
+      shy: 17,
+      leap: 0.02,
+    },
+    monkey: {
+      body: merge([
+        taper(0.3, 0.72, [0.14, 0.16, -0.2], [0.12, 0.24, -0.06], fur),
+        paint(new IcosahedronGeometry(0.17, 0).translate(0, 0.86, 0.14), fur),
+        box(0.2, 0.18, 0.08, 0, 0.84, 0.29, 0xe2b48c),
+        ...[1, -1].map((s) => box(0.05, 0.1, 0.06, s * 0.19, 0.88, 0.13, 0xe2b48c)),
+        bar([0, 0.36, -0.2], [0, 0.55, -0.55], 0.03, fur),
+        bar([0, 0.55, -0.55], [0, 0.95, -0.5], 0.03, fur),
+      ]),
+      leg: leg(0.07, 0.36, 0x6a452c, 0xe2b48c),
+      hips: legs(0.12, 0.38, 0.15),
+      run: 7.5,
+      shy: 24,
+      leap: 0.3,
+    },
+    goat: {
+      body: merge([
+        taper(0.5, 0.98, [0.22, 0.48, -0.5], [0.17, 0.42, -0.46], 0xe9e2d2),
+        box(0.26, 0.26, 0.5, 0, 0.5, 0.05, 0xd8cdb6),
+        taper(0.82, 1.2, [0.11, 0.6, 0.32], [0.09, 0.66, 0.46], 0xe9e2d2),
+        box(0.17, 0.2, 0.36, 0, 1.2, 0.68, 0xe9e2d2),
+        box(0.08, 0.2, 0.06, 0, 1.02, 0.78, 0xcbbd9f),
+        box(0.1, 0.12, 0.1, 0, 0.98, -0.52, 0xd8cdb6),
+        // Horns in a bow over the back.
+        ...[1, -1].flatMap((s) => [bar([s * 0.06, 1.3, 0.6], [s * 0.12, 1.6, 0.44], 0.035, 0x5b4a3a), bar([s * 0.12, 1.6, 0.44], [s * 0.17, 1.58, 0.16], 0.026, 0x5b4a3a), box(0.1, 0.05, 0.05, s * 0.13, 1.24, 0.56, 0xd8cdb6)]),
+      ]),
+      leg: leg(0.08, 0.52, 0xcfc4ac, 0x2f2a26),
+      hips: legs(0.13, 0.54, 0.34),
+      run: 7,
+      shy: 10,
+      leap: 0.3,
     },
   };
 }

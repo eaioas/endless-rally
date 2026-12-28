@@ -4,7 +4,7 @@ import { STRETCH } from '../world/props';
 import type { World } from '../world/world';
 import type { Air } from './air';
 
-const around: Surroundings = { season: { summer: 0, autumn: 0, winter: 0, spring: 0 }, dark: 0, early: 0, rain: 0, wind: 0, forest: 0, field: 0, water: 0, stream: 0, village: 0, pasture: 0, speed: 0 };
+const around: Surroundings = { season: { summer: 0, autumn: 0, winter: 0, spring: 0 }, dark: 0, early: 0, rain: 0, wind: 0, forest: 0, field: 0, water: 0, stream: 0, village: 0, desert: 0, jungle: 0, pasture: 0, speed: 0 };
 
 /** What can be heard from where the car is: the wood, the fields, the nearest water and houses. */
 export function surroundings(world: World, air: Air, x: number, z: number, s: number, speed: number): Surroundings {
@@ -18,6 +18,16 @@ export function surroundings(world: World, air: Air, x: number, z: number, s: nu
   around.wind = air.weather.wind;
   around.forest = clamp(0.3 + 0.9 * terrain.noise(x / 230 + 90, z / 230), 0, 1);
   around.speed = speed;
+  const { dry, wet } = climate.nature(s);
+  around.desert = dry;
+  around.jungle = wet;
+  // No leaves rustle over the sand, in the jungle they do everywhere.
+  around.forest = Math.max(around.forest, wet) * (1 - dry);
+  // In a tunnel the country falls silent.
+  const open = 1 - terrain.canyon.roof(s);
+  around.forest *= open * (1 - 0.6 * terrain.canyon.share(s));
+  around.wind *= open;
+  around.rain *= open;
   let [field, village, pasture] = [0, 0, 0];
   // Slowly fades in: houses and herds are heard before one reaches them.
   const here = Math.floor(s / 2 / STRETCH);
