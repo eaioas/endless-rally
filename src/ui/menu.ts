@@ -108,14 +108,14 @@ const NOTE_OPTIONS: [Settings['notes'], string][] = [
   ['off', 'Выключены'],
 ];
 const RAIN_OPTIONS: [Settings['rain'], string][] = [
-  ['drawn', 'Рисованный'],
+  ['toward', 'Навстречу'],
   ['heavy', 'Ливень'],
   ['fine', 'Мелкий'],
   ['splashes', 'Только брызги'],
 ];
 const RAIN_ABOUT: Record<Settings['rain'], string> = {
-  drawn: 'Крупные голубоватые штрихи по всему экрану.',
-  heavy: 'Густые длинные струи с наклоном.',
+  toward: 'На ходу капли летят навстречу и уходят к краям, дорога впереди остаётся чистой.',
+  heavy: 'Густые длинные струи.',
   fine: 'Тонкие частые капли.',
   splashes: 'Струй нет: дождь виден по брызгам и кругам на лужах.',
 };
@@ -170,6 +170,8 @@ export class Menu {
         this.refresh('', '');
       }
       else if (t.name === 'events') this.settings.events = t.checked;
+      else if (t.name === 'fps') this.settings.fps = t.checked;
+      else if (t.name === 'load') this.settings.load = t.checked;
       else if (t.name === 'sensitivity') this.settings.sensitivity = Number(t.value) / 100;
       else if (t.name === 'opacity') this.settings.opacity = Number(t.value) / 100;
       else if (t.name === 'vibrate') this.settings.vibrate = t.checked;
@@ -500,6 +502,9 @@ export class Menu {
     return `<h2>Настройки</h2>
       ${this.choice('pixels', 'Пиксели', PIXEL_OPTIONS, s.pixels)}
       ${this.choice('quality', 'Детализация', QUALITY_OPTIONS, s.quality)}
+      <label class="check"><input type="checkbox" name="fps" ${s.fps ? 'checked' : ''} /> Показывать FPS во время езды</label>
+      <label class="check"><input type="checkbox" name="load" ${s.load ? 'checked' : ''} /> Подробно: график, процессор, видеокарта, память</label>
+      <p class="hint">Проценты показывают, какую часть времени на кадр занимает игра. До 100% она успевает. Без спешки видеокарта сама работает медленнее, поэтому её проценты могут быть высокими и без рывков.</p>
       ${this.choice('drift', 'Занос', DRIFT_OPTIONS, s.drift)}
       <p class="hint">${DRIFT_ABOUT[s.drift]}</p>
       ${this.choice('rain', 'Дождь', RAIN_OPTIONS, s.rain)}

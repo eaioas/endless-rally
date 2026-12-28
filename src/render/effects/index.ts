@@ -83,7 +83,7 @@ export class Effects {
     const wet = sample ? 1 : winter <= 0.5 && weather.dust <= 0.03 ? weather.fall : 0;
     this.fall.update(dt, camera, weather, winter, light, dot);
     air.uRain.value = wet;
-    this.rain.update(dt, camera, position, car, wet, weather.wind, light, dot * 190);
+    this.rain.update(dt, camera, position, car, wet, light, dot * 190);
   }
 
   private wheels(dt: number, car: Car) {
@@ -109,7 +109,9 @@ export class Effects {
       this.tracks.lay(i, w.contact, this.side, this.c2, st.ice > 0.4 && onRoad ? slide * 0.3 : mark);
 
       const roll = clamp((speed - 4) / 26, 0, 1);
-      const rate = (roll * (w.front ? 0.2 : 0.62) + slide * 1.15) * 52;
+      // Behind a car that hardly moves the billows stay where they are and pile up: a few are enough for the same cloud.
+      const spread = lerp(0.15, 1, clamp(speed / 9, 0, 1));
+      const rate = (roll * (w.front ? 0.2 : 0.62) + slide * 1.15 * spread) * 52;
       this.due[i] = Math.min(this.due[i] + rate * dt, 6);
       while (this.due[i] >= 1) {
         this.due[i] -= 1;
@@ -154,7 +156,7 @@ export class Effects {
     } else {
       // Dry road: light dust that hangs in the air behind the car.
       c.lerp(DUST, 0.45);
-      this.puffs.spawn(this.at, this.v, c, 0.3 + r() * 0.2, lerp(3, 5, slide), 1.4 + r() * 1.5, -0.35, 1.4, lerp(0.5, 0.78, slide));
+      this.puffs.spawn(this.at, this.v, c, 0.3 + r() * 0.2, lerp(3, 5, slide), 1.4 + r() * 1.5, -0.35, 1.4, lerp(0.5, 0.78, slide) * lerp(0.5, 1, clamp(speed / 9, 0, 1)));
       if (r() < 0.12) this.hard.spawn(this.at, this.v.multiplyScalar(1.8), c.multiplyScalar(0.7), 0.05, 0, 0.6, 10, 0.2);
     }
   }

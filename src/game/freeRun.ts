@@ -140,7 +140,7 @@ export class FreeRun {
 
   private panel(s: number): DeedPanel | null {
     const { slide, points, parcel, race } = this.run;
-    if (slide) return { name: 'Участок заноса', value: this.unit('drift', points), note: this.slideBest > 0 ? `рекорд здесь ${this.unit('drift', this.slideBest)}` : 'больше угол, больше очков', record: this.slideBest > 0 && points > this.slideBest };
+    if (slide) return { name: `Занос, ещё ${metres(slide.to - s)}`, value: this.unit('drift', points), note: this.slideBest > 0 ? `рекорд здесь ${this.unit('drift', this.slideBest)}` : 'больше угол, больше очков', record: this.slideBest > 0 && points > this.slideBest };
     if (race) return { name: 'Наперегонки с поездом', value: `${race.lead < 0 ? '−' : '+'}${metresExact(Math.abs(race.lead))}`, note: race.lead < 0 ? 'поезд впереди' : 'вы впереди', record: false };
     if (this.hold > 0) return this.result;
     if (parcel) return { name: `Посылка: ${parcel.to.name}`, value: metres(parcel.to.s - s), note: `целая на ${Math.round(parcel.care * 100)}%`, record: false };

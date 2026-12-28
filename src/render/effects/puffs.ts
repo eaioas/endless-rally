@@ -1,9 +1,47 @@
-import { BufferAttribute, Color, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, Points, BufferGeometry, ShaderMaterial, Vector3, type PerspectiveCamera } from 'three';
-import { clamp } from '../../core/rng';
+import { BufferAttribute, Color, DataTexture, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, LinearFilter, Mesh, Points, BufferGeometry, RedFormat, RepeatWrapping, ShaderMaterial, Vector3, type PerspectiveCamera } from 'three';
+import { clamp, lerp, mulberry32 } from '../../core/rng';
 import type { SeasonMix } from '../../world/climate';
 import { hex } from '../color';
 
-/** Soft billows of dust, snow and spray: camera-facing quads with ragged edges, lit from the sun's side. */
+/** Cells of the coarse lumps along one side of the picture; it repeats without a seam. */
+const CELLS = 8;
+
+/**
+ * The lumps of every billow, drawn once. Dozens of billows lie over one another, so each of their pixels has to be cheap:
+ * worked out in the shader, the same noise took more time than the whole world behind it.
+ */
+function lumps(): DataTexture {
+  const side = 64;
+  const rng = mulberry32(5);
+  const layer = (cells: number) => {
+    const at = Float32Array.from({ length: cells * cells }, () => rng());
+    return (x: number, y: number) => {
+      const [fx, fy] = [(x / side) * cells, (y / side) * cells];
+      const [ix, iy] = [Math.floor(fx), Math.floor(fy)];
+      const [u, v] = [fx - ix, fy - iy].map((f) => f * f * (3 - 2 * f));
+      const c = (dx: number, dy: number) => at[((iy + dy) % cells) * cells + ((ix + dx) % cells)];
+      return lerp(lerp(c(0, 0), c(1, 0), u), lerp(c(0, 1), c(1, 1), u), v);
+    };
+  };
+  const [coarse, fine] = [layer(CELLS), layer(CELLS * 2)];
+  const data = Uint8Array.from({ length: side * side }, (_, i) => (coarse(i % side, Math.floor(i / side)) * 0.65 + fine(i % side, Math.floor(i / side)) * 0.35) * 255);
+  const texture = new DataTexture(data, side, side, RedFormat);
+  texture.wrapS = texture.wrapT = RepeatWrapping;
+  texture.minFilter = texture.magFilter = LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** An octagon around the visible part: a square would have a quarter more empty pixels to look at. */
+function octagon(): BufferAttribute {
+  const r = 0.96 / Math.cos(Math.PI / 8);
+  return new BufferAttribute(Float32Array.from({ length: 24 }, (_, i) => [Math.cos((Math.floor(i / 3) + 0.5) * (Math.PI / 4)) * r, Math.sin((Math.floor(i / 3) + 0.5) * (Math.PI / 4)) * r, 0][i % 3]), 3);
+}
+
+/** Fainter than this a billow is gone: at the end of their lives they are the largest and can hardly be seen. */
+const FAINT = 0.03;
+
+/** Soft billows of dust, snow and spray: they face the camera, have ragged edges and are lit from the sun's side. */
 export class Puffs {
   readonly mesh: Mesh<InstancedBufferGeometry, ShaderMaterial>;
   private readonly count = 520;
@@ -22,8 +60,8 @@ export class Puffs {
 
   constructor() {
     const g = new InstancedBufferGeometry();
-    g.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
-    g.setIndex([0, 1, 2, 0, 2, 3]);
+    g.setAttribute('position', octagon());
+    g.setIndex([1, 2, 3, 4, 5, 6].flatMap((i) => [0, i, i + 1]));
     this.aPlace = new InstancedBufferAttribute(new Float32Array(this.count * 4), 4).setUsage(DynamicDrawUsage) as InstancedBufferAttribute;
     this.aColor = new InstancedBufferAttribute(new Float32Array(this.count * 4), 4).setUsage(DynamicDrawUsage) as InstancedBufferAttribute;
     g.setAttribute('aPlace', this.aPlace);
@@ -33,12 +71,14 @@ export class Puffs {
       new ShaderMaterial({
         transparent: true,
         depthWrite: false,
-        uniforms: { fill: { value: new Color() }, sun: { value: new Color() }, sunView: { value: new Vector3() } },
+        uniforms: { fill: { value: new Color() }, sun: { value: new Color() }, sunView: { value: new Vector3() }, tLumps: { value: lumps() } },
         vertexShader: /* glsl */ `
           attribute vec4 aPlace; attribute vec4 aColor;
-          varying vec2 vQ; varying vec4 vC; varying float vSeed;
+          varying vec2 vQ; varying vec4 vC; varying vec2 vLumps;
           void main() {
-            vQ = position.xy; vC = aColor; vSeed = float(gl_InstanceID) * 1.37;
+            vQ = position.xy; vC = aColor;
+            // Every billow shows another piece of the picture.
+            vLumps = position.xy * ${(2.3 / CELLS).toFixed(4)} + fract(float(gl_InstanceID) * vec2(0.6180, 0.7549));
             vec4 v = modelViewMatrix * vec4(aPlace.xyz, 1.0);
             v.xy += position.xy * aPlace.w;
             // Fade puffs that would fill the whole screen.
@@ -46,21 +86,19 @@ export class Puffs {
             gl_Position = projectionMatrix * v;
           }`,
         fragmentShader: /* glsl */ `
-          uniform vec3 fill; uniform vec3 sun; uniform vec3 sunView;
-          varying vec2 vQ; varying vec4 vC; varying float vSeed;
-          float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-          float n(vec2 p) { vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
-            return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+          uniform vec3 fill; uniform vec3 sun; uniform vec3 sunView; uniform sampler2D tLumps;
+          varying vec2 vQ; varying vec4 vC; varying vec2 vLumps;
           void main() {
             float d = length(vQ);
-            float lumps = n(vQ * 2.3 + vSeed * 7.0) * 0.65 + n(vQ * 5.0 - vSeed * 3.0) * 0.35;
+            float lumps = texture2D(tLumps, vLumps).r;
             float body = smoothstep(1.0, 0.35, d + lumps * 0.55);
             float a = body * vC.a;
             if (a < 0.01) discard;
             vec3 normal = vec3(vQ, sqrt(max(0.0, 1.0 - d * d)));
             float lit = clamp(dot(normal, sunView) * 0.5 + 0.5 + (lumps - 0.5) * 0.5, 0.0, 1.0);
             // Looking through dust towards the sun makes it glow.
-            float through = pow(max(-sunView.z, 0.0), 2.0) * (1.0 - body) * 1.2;
+            float against = max(-sunView.z, 0.0);
+            float through = against * against * (1.0 - body) * 1.2;
             gl_FragColor = vec4(vC.rgb * (fill + sun * (lit * lit + through)), a);
             #include <colorspace_fragment>
           }`,
@@ -93,10 +131,11 @@ export class Puffs {
     const { pos, vel } = this;
     for (let i = 0; i < this.count; i++) {
       const t = (this.age[i] += dt) / this.life[i];
-      if (t >= 1) {
+      const seen = t < 1 ? this.alpha[i] * Math.min(1, t * 9) * (1 - t) ** 1.3 - FAINT : 0;
+      if (seen <= 0) {
         this.aPlace.setW(i, 0);
         this.aColor.setW(i, 0);
-        continue;
+        if (t > 0.5) continue;
       }
       const k = i * 3;
       const slow = Math.exp(-this.drag[i] * dt);
@@ -106,8 +145,9 @@ export class Puffs {
       pos[k] += vel[k] * dt;
       pos[k + 1] += vel[k + 1] * dt;
       pos[k + 2] += vel[k + 2] * dt;
+      if (seen <= 0) continue;
       this.aPlace.setXYZW(i, pos[k] - base.x, pos[k + 1] - base.y, pos[k + 2] - base.z, this.size[i] * (1 + this.grow[i] * Math.sqrt(t)));
-      this.aColor.setW(i, this.alpha[i] * Math.min(1, t * 9) * (1 - t) ** 1.3);
+      this.aColor.setW(i, seen);
     }
     this.aPlace.needsUpdate = true;
     this.aColor.needsUpdate = true;
@@ -115,6 +155,7 @@ export class Puffs {
 
   dispose() {
     this.mesh.geometry.dispose();
+    (this.mesh.material.uniforms.tLumps.value as DataTexture).dispose();
     this.mesh.material.dispose();
   }
 }

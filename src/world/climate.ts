@@ -17,6 +17,9 @@ export const WEATHER_LABELS: Record<WeatherKind, string> = {
   blizzard: 'метель',
 };
 
+/** So many times rarer than the first idea of it is everything that goes into the album: a find has to stay a find. */
+export const RARE = 5;
+
 export const SEASON_LENGTH = 5000;
 const SEASON_BLEND = 900;
 const WEATHER_LENGTH = 1700;
@@ -93,7 +96,7 @@ export class Climate {
     if (!this.year) return 0;
     const p = Math.max(0, s) / 2600;
     const i = Math.floor(p);
-    const lit = (k: number) => (mulberry32(hashInts(this.seed, 431, k))() < 0.55 ? 1 : 0);
+    const lit = (k: number) => (mulberry32(hashInts(this.seed, 431, k))() < 0.55 / RARE ? 1 : 0);
     return lit(i) + (lit(i + 1) - lit(i)) * smoothstep(0.75, 1, p - i);
   }
 
@@ -102,13 +105,15 @@ export class Climate {
     if (!this.year) return 0;
     const p = Math.max(0, s) / 3100;
     const i = Math.floor(p);
-    const lit = (k: number) => (mulberry32(hashInts(this.seed, 433, k))() < 0.5 ? 1 : 0);
+    const lit = (k: number) => (mulberry32(hashInts(this.seed, 433, k))() < 0.5 / RARE ? 1 : 0);
     return lit(i) + (lit(i + 1) - lit(i)) * smoothstep(0.8, 1, p - i);
   }
 
-  /** Just after a shower: it still rained a little way back, here it does not. */
+  /** Just after a shower, but not after every one: it still rained a little way back, here it does not. */
   rainbow(s: number): number {
     if (!this.year || this.winter(s) > 0.3) return 0;
+    // One draw for every change of the weather, from its beginning until long after the shower.
+    if (mulberry32(hashInts(this.seed, 435, Math.floor((s + WEATHER_BLEND) / WEATHER_LENGTH)))() > 1 / RARE) return 0;
     this.weather(s, earlier);
     const here = (1 - smoothstep(0.08, 0.4, earlier.fall)) * (1 - 0.75 * smoothstep(0.5, 0.95, earlier.cloud));
     if (here <= 0) return 0;

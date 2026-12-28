@@ -21,6 +21,7 @@ export type PropKind =
   | 'xmasTree' | 'rink' | 'snowFort'
   | FindKind | 'findSign' | 'slab' | 'warn' | 'cone' | 'fallen' | 'busStop' | 'tunnel' | 'festoon'
   | 'archStart' | 'archEnd' | 'leg' | 'radar' | 'flag' | 'mark10' | 'mark20' | 'mark30' | 'mark40' | 'mark50' | 'mark60' | 'mail'
+  | 'long400' | 'long500' | 'long600' | 'long700' | 'long800' | 'long900' | 'long1000'
   | 'samovar' | 'goose' | 'rocket' | 'busHouse' | 'ship' | 'saucer' | 'dolls' | 'boot' | 'bigPumpkin' | 'dino' | 'toadstool' | 'bigCat';
 
 export interface Prop extends Obstacle {
@@ -258,6 +259,7 @@ function deedProps(terrain: Terrain, first: number, props: Prop[]) {
           put(s, 0, kind, 0);
           for (const side of [ARCH, -ARCH]) put(s, side, 'leg', 0, 0.35, 5, 'solid');
         }
+        put(d.from, 0, `long${Math.round(d.to - d.from)}` as PropKind, Math.PI);
         break;
       case 'radar':
         put(d.from, -(hw + RADAR_OUT), 'radar', Math.PI, 0.2, 3, 'breakable');

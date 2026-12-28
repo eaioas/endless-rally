@@ -92,15 +92,13 @@ export interface Mail {
   s: number;
   side: number;
   name: string;
-  /** Hands out parcels; the others only receive them. */
-  gives: boolean;
 }
 
 function mailAt(terrain: Terrain, twin: number): Mail | null {
   const side = twin % 2 ? 1 : -1;
   if (terrain.land.plot(twin * 2, side) !== 'village') return null;
   const { pride } = settlementAt(terrain, twin * 2, POINTS);
-  return { id: twin, s: twin * PLACE + MAIL_AT, side, name: pride.name, gives: orderOf(terrain, twin) % 2 === 0 };
+  return { id: twin, s: twin * PLACE + MAIL_AT, side, name: pride.name };
 }
 
 /** Is there a holiday in this settlement? Never in timed runs. */
@@ -110,7 +108,7 @@ export function festive(terrain: Terrain, id: number): boolean {
 
 /** The first post office after the settlement with this number, or null when there is none for a long way. */
 export function mailAfter(terrain: Terrain, id: number): Mail | null {
-  for (let twin = Math.max(0, id + 1); twin < id + 50; twin++) {
+  for (let twin = Math.max(0, id + 1); twin < id + 130; twin++) {
     const mail = mailAt(terrain, twin);
     if (mail) return mail;
   }

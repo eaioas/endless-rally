@@ -28,6 +28,11 @@ const FORDS: LandMix = { forest: 0.92, steppe: 0.6, lakes: 1, taiga: 0.95, red: 
 
 export type Plot = 'wild' | 'meadow' | 'wheat' | 'sunflower' | 'pasture' | 'hay' | 'village';
 
+/** In a free drive every so many pairs of plots there is one settlement: on average one in ten kilometres. */
+const REGION = 40;
+/** The nearest it comes to the end of its region, so that two of them never stand side by side. */
+const APART = 6;
+
 const LAKE_BLOCK = 900;
 const FORD_BLOCK = 1300;
 export const PLOT_LENGTH = 128;
@@ -205,14 +210,38 @@ export class Land {
     return this.plot(Math.floor(g.s / PLOT_LENGTH), g.u > 0 ? 1 : -1);
   }
 
+  /**
+   * Does the settlement of this region stand on this pair of plots? It is the first one without water from a drawn place on.
+   * Only what lies behind that place is looked at: to ask further ahead would lay kilometres of road at once.
+   */
+  private settled(twin: number): boolean {
+    const region = Math.floor(twin / REGION);
+    const first = region * REGION + APART + Math.floor(mulberry32(hashInts(this.seed, 605, region))() * (REGION - APART * 2));
+    if (twin < first || twin >= first + APART) return false;
+    for (let t = first; t < twin; t++) if (this.roomy(t)) return false;
+    return this.roomy(twin);
+  }
+
+  private roomy(twin: number): boolean {
+    return [twin * 2, twin * 2 + 1].every((k) => !this.fordAt(k) && ![1, -1].some((side) => this.lakeBeside((k + 0.5) * PLOT_LENGTH, side)));
+  }
+
+  private fordAt(index: number): boolean {
+    const s = (index + 0.5) * PLOT_LENGTH;
+    for (const f of this.fordsNear(s)) if (Math.abs(f.s - s) < PLOT_LENGTH / 2 + 30) return true;
+    return false;
+  }
+
   private choosePlot(index: number, side: number): Plot {
     if (index < 2) return 'wild';
-    // Villages span two stretches and both sides of the road.
-    const twin = mulberry32(hashInts(this.seed, 603, index >> 1))();
     const s = (index + 0.5) * PLOT_LENGTH;
-    for (const f of this.fordsNear(s)) if (Math.abs(f.s - s) < PLOT_LENGTH / 2 + 30) return 'wild';
+    if (this.fordAt(index)) return 'wild';
     const country = this.lands.at(s);
-    if (twin < (this.lands.varied ? 0.14 : 0.085)) return this.lakeBeside(s, side) ? 'meadow' : 'village';
+    // Villages span two stretches and both sides of the road.
+    const twin = index >> 1;
+    if (this.lands.varied) {
+      if (this.settled(twin)) return 'village';
+    } else if (mulberry32(hashInts(this.seed, 603, twin))() < 0.085) return this.lakeBeside(s, side) ? 'meadow' : 'village';
     const roll = mulberry32(hashInts(this.seed, 604, index, side))();
     const table = FIELDS[country];
     let left = roll;

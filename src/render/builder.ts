@@ -7,19 +7,26 @@ export interface Job {
   start(): Task;
 }
 
+/** Pieces are asked for with a rank of about 0.9. Below this one the building has fallen behind. */
+const LATE = 0.8;
+
 /** Works through the pieces of the world that are still missing, a little in every frame. */
 export class Builder {
   private queue: Job[] = [];
   private active: Task | null = null;
+  private late = false;
 
   /** Forgets the plan but finishes the piece in hand. */
   replan() {
     this.queue.length = 0;
   }
 
-  /** milliseconds = time allowed now; Infinity finishes everything. `plan` lists what is missing. */
+  /**
+   * milliseconds = most time allowed now; Infinity finishes everything. `plan` lists what is missing.
+   * As long as the building is in time it takes only half, so that all frames are about equally long.
+   */
   run(milliseconds: number, plan: () => Job[]) {
-    const end = performance.now() + milliseconds;
+    const start = performance.now();
     let asked = false;
     for (;;) {
       if (!this.active) {
@@ -29,10 +36,12 @@ export class Builder {
           asked = true;
           if (!this.queue.length) return;
         }
-        this.active = this.queue.pop()!.start();
+        const job = this.queue.pop()!;
+        this.late = job.rank < LATE;
+        this.active = job.start();
       }
       if (this.active.next().done) this.active = null;
-      if (performance.now() >= end) return;
+      if (performance.now() - start >= milliseconds * (this.late ? 1 : 0.5)) return;
     }
   }
 }

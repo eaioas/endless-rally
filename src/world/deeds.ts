@@ -1,5 +1,6 @@
 import { hashInts, lerp, mulberry32, smoothstep, type Rng } from '../core/rng';
 import { Course, RAIL_CLEAR, between, layRail, padShape, pathDistance, railShape, type Pad, type Rail } from './earthworks';
+import { RARE } from './climate';
 import { PLOT_LENGTH, type Land } from './land';
 import type { LandMix, Lands } from './lands';
 import { ROAD_STEP, type Road } from './road';
@@ -35,6 +36,14 @@ export interface Find {
 
 /** One round of events; what is listed twice comes twice as often. */
 const ROUND: DeedKind[] = ['drift', 'radar', 'jump', 'traffic', 'herd', 'tree', 'drift', 'train', 'wash', 'jump', 'traffic', 'dust'];
+/** These go into the album, so only every RARE-th of them takes place. Where another one would have been the road is just a road. */
+const SCARCE: DeedKind[] = ['herd', 'train', 'dust'];
+/** Metres between two finds, on average as rare as everything in the album. */
+const FIND_GAP: [number, number] = [1000 * RARE, 2100 * RARE];
+/** Lengths of a stretch for slides, in steps of a hundred metres: the number stands on its arch. */
+const SLIDE: [number, number] = [400, 1000];
+/** Metres without a bend that a slide can be carried over. */
+const CALM = 170;
 /** Length and height of a jump's earth ramp, and how quickly it falls behind the lip. */
 const RAMP = 12;
 const LIP = 1.05;
@@ -62,7 +71,10 @@ export class DeedPlan {
   private readonly findOrder: FindKind[];
   /** Everything before this is decided. */
   private upTo = 520;
-  private findsUpTo = 700;
+  /** From here on the next find is looked for. */
+  private findFrom: number;
+  /** How many of the scarce kinds would have taken place so far. */
+  private readonly met = new Map<DeedKind, number>();
   private bag: DeedKind[] = [];
   private last: DeedKind | null = null;
   /** Planning asks for the height of the ground, and the ground asks the plan: the second question must not start it again. */
@@ -71,7 +83,7 @@ export class DeedPlan {
   private task: Generator<void, void> | null = null;
 
   constructor(
-    seed: number,
+    private readonly seed: number,
     private readonly road: Road,
     private readonly land: Land,
     private readonly lands: Lands,
@@ -81,6 +93,8 @@ export class DeedPlan {
     this.rng = mulberry32(hashInts(seed, 1401));
     this.findRng = mulberry32(hashInts(seed, 1402));
     this.findOrder = shuffle([...FINDS], this.findRng);
+    // The first one comes sooner than the others, so that a new player learns that they exist.
+    this.findFrom = lerp(1500, 6000, this.findRng());
   }
 
   /** Makes sure that everything up to s is decided. */
@@ -88,13 +102,13 @@ export class DeedPlan {
     if (this.busy) return;
     this.busy = true;
     while (this.upTo < s) this.finish();
-    while (this.findsUpTo < s) this.nextFind();
+    while (this.findFrom < s) this.nextFind();
     this.busy = false;
   }
 
   /** The same far ahead of time and in small steps, a millisecond per frame, so that nobody has to wait for ensure(). */
   prepare(s: number, milliseconds = 0.8) {
-    if (this.busy || (this.upTo >= s + 1700 && this.findsUpTo >= s)) return;
+    if (this.busy || (this.upTo >= s + 1700 && this.findFrom >= s)) return;
     this.busy = true;
     const end = performance.now() + milliseconds;
     if (this.upTo < s + 1700) {
@@ -156,13 +170,14 @@ export class DeedPlan {
       const place = yield* this.find(kind, from, side);
       if (!place) continue;
       this.bag.splice(this.bag.indexOf(kind), 1);
+      this.upTo = place.to;
+      if (this.spared(kind)) return;
       const deed: Deed = { id: this.list.length, kind, side, ...place };
       this.list.push(deed);
       if (kind === 'jump') this.mark(deed.from - RAMP, deed.from + DROP, { lip: deed.from });
       if (kind === 'wash') this.mark(deed.from - 8, deed.to + 8, { wash: deed });
       if (deed.rail) this.mark(deed.from - 80, deed.to + 80, { rail: deed.rail });
       this.last = kind;
-      this.upTo = deed.to;
       return;
     }
     // Nothing of the rest is possible in this country: a new round.
@@ -170,20 +185,48 @@ export class DeedPlan {
     this.upTo = from + 200;
   }
 
+  /** Is this one of the many that do not take place? The first one is not always equally far away. */
+  private spared(kind: DeedKind): boolean {
+    const i = SCARCE.indexOf(kind);
+    if (i < 0) return false;
+    const n = this.met.get(kind) ?? 0;
+    this.met.set(kind, n + 1);
+    return n % RARE !== hashInts(this.seed, 1403, i) % RARE;
+  }
+
+  /** Bend after bend, so that one slide runs into the next. As long as was drawn, or a little shorter where that does not fit. */
+  private *slide(from: number): Generator<void, { from: number; to: number } | null> {
+    const [least, most] = SLIDE;
+    const drawn = least + Math.floor(mulberry32(hashInts(this.seed, 1404, Math.round(from)))() * ((most - least) / 100 + 1)) * 100;
+    for (let long = drawn; long >= least; long -= 100) {
+      yield;
+      for (let s = from; s < from + 1000; s += 8) {
+        // It begins with a bend.
+        if (Math.abs(this.bend(s)) < 1 / 110 || Math.abs(this.bend(s - 12)) > 1 / 110) continue;
+        if (this.winding(s, s + long - 40) && this.free(s - 18, s - 18 + long)) return { from: s - 18, to: s - 18 + long };
+      }
+    }
+    return null;
+  }
+
+  private winding(a: number, b: number): boolean {
+    let turn = 0;
+    let calm = 0;
+    for (let s = a; s < b; s += ROAD_STEP) {
+      const k = Math.abs(this.bend(s));
+      turn += k * ROAD_STEP;
+      calm = k > 1 / 160 ? 0 : calm + ROAD_STEP;
+      if (calm > CALM) return false;
+    }
+    return turn > (b - a) * 0.0045;
+  }
+
   private *find(kind: DeedKind, from: number, side: number): Generator<void, Omit<Deed, 'id' | 'kind' | 'side'> | null> {
+    if (kind === 'drift') return yield* this.slide(from);
     let course: Course | null = null;
     for (let s = from; s < from + 700; s += 8) {
       if ((s - from) % 80 === 0) yield;
       switch (kind) {
-        case 'drift': {
-          // From the first bend until the road calms down again.
-          if (Math.abs(this.bend(s)) < 1 / 110 || Math.abs(this.bend(s - 12)) > 1 / 110) break;
-          let turn = 0;
-          let to = s;
-          while (to < s + 260 && (to < s + 130 || Math.abs(this.bend(to)) > 1 / 160)) turn += Math.abs(this.bend((to += ROAD_STEP))) * ROAD_STEP;
-          if (turn > 1.0 && this.free(s - 18, to + 8)) return { from: s - 18, to: to + 8 };
-          break;
-        }
         case 'radar':
           if (this.straight(s - 100, s + 16, 1 / 200) && this.free(s - 20, s + 10)) return { from: s, to: s + 10 };
           break;
@@ -226,14 +269,13 @@ export class DeedPlan {
 
   private nextFind() {
     const { findRng: rng, road } = this;
-    const from = this.findsUpTo + lerp(900, 2100, rng());
+    const from = this.findFrom;
     const first = rng() < 0.5 ? 1 : -1;
     const out = lerp(23, 31, rng());
-    this.findsUpTo = from;
     while (this.upTo < from + 900) this.finish();
     road.ensureLength(from + 1200);
     for (let s = from; s < from + 700; s += 14) {
-      this.findsUpTo = s;
+      this.findFrom = s;
       if (!this.free(s - 30, s + 30) || Math.abs(this.bend(s)) > 1 / 60) continue;
       if (this.list.some((d) => d.rail && s > d.from - 60 && s < d.to + 60)) continue;
       const i = Math.round(s / ROAD_STEP);
@@ -253,6 +295,7 @@ export class DeedPlan {
         const n = this.finds.length;
         this.finds.push({ id: n, kind: this.findOrder[n % this.findOrder.length], s, side, pad });
         this.mark(s - 50, s + 50, { pad });
+        this.findFrom = s + lerp(...FIND_GAP, rng());
         return;
       }
     }

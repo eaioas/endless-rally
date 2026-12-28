@@ -70,7 +70,6 @@ uniform sampler2D tDepth;
 uniform sampler2D tGlow;
 uniform sampler2D tRays;
 uniform ivec2 size;
-uniform float scale;
 uniform float near;
 uniform float far;
 uniform float levels;
@@ -96,7 +95,7 @@ float bayer(ivec2 p) {
 }
 
 void main() {
-  ivec2 p = min(ivec2(gl_FragCoord.xy / scale), size - 1);
+  ivec2 p = min(ivec2(gl_FragCoord.xy), size - 1);
   vec2 uv = (vec2(p) + 0.5) / vec2(size);
   vec3 c = max(texelFetch(tColor, p, 0).rgb, 0.0);
 
@@ -175,7 +174,6 @@ export class Painter {
       tGlow: this.a.texture,
       tRays: this.rays.texture,
       size: [4, 4],
-      scale: 1,
       near: 0.1,
       far: 1000,
       levels: 26,
@@ -191,6 +189,12 @@ export class Painter {
     this.quad = new Mesh(new PlaneGeometry(2, 2), this.final);
     this.quad.frustumCulled = false;
     this.scene.add(this.quad);
+  }
+
+  /** Bytes of all pictures on the way to the screen: colour, its depth, the small ones for the glow, and the canvas. */
+  get weight(): number {
+    const { color, a } = this;
+    return color.width * color.height * (12 * Math.max(1, color.samples) + (color.samples ? 12 : 0) + 8) + a.width * a.height * 8 * 3;
   }
 
   /** Prepares every graphics program now, so none is built in the middle of a drive, where it would be felt as a jerk. */
@@ -212,11 +216,9 @@ export class Painter {
   }
 
   render(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, mood: Mood) {
+    // With chunky pixels the canvas itself is that small, see Stage.resize.
     renderer.getDrawingBufferSize(this.full);
-    // Whole-number scale only, otherwise some pixels come out fatter than others.
-    const scale = this.lines > 0 ? Math.max(1, Math.round(this.full.y / this.lines)) : 1;
-    const w = Math.ceil(this.full.x / scale);
-    const h = Math.ceil(this.full.y / scale);
+    const { x: w, y: h } = this.full;
     const samples = this.lines === 0 && this.quality !== 'low' ? 4 : 0;
     if (this.color.width !== w || this.color.height !== h || this.color.samples !== samples) {
       this.color.samples = samples;
@@ -232,7 +234,7 @@ export class Painter {
     const u = this.final.uniforms;
     let beams = 0;
     if (fine) {
-      this.sun.copy(mood.sunDir).multiplyScalar(100).applyMatrix4(camera.matrixWorldInverse.clone().setPosition(0, 0, 0));
+      this.sun.copy(mood.sunDir).transformDirection(camera.matrixWorldInverse).multiplyScalar(100);
       const ahead = this.sun.z < -5;
       this.sun.applyMatrix4(camera.projectionMatrix);
       const at = [this.sun.x * 0.5 + 0.5, this.sun.y * 0.5 + 0.5] as const;
@@ -252,7 +254,6 @@ export class Painter {
       }
     }
     u.size.value = [w, h];
-    u.scale.value = scale;
     u.near.value = camera.near;
     u.far.value = camera.far;
     u.levels.value = this.lines > 0 ? 26 : 0;

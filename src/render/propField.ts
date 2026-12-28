@@ -67,6 +67,7 @@ const REACH: Partial<Record<PropKind, number>> = {
   house: 610, barn: 610, mill: 610, izba: 610, cottage: 610, church: 610, shop: 610, farmhouse: 610, stilt: 610, chalet: 610, barrack: 610, saloon: 610, dacha: 520,
   silo: 610, windpump: 520, tower: 610, headframe: 610, lighthouse: 610, sawmill: 520, pylon: 420, xmasTree: 420, bale: 320, greenhouse: 300, logstack: 320, stall: 300,
   archStart: 610, archEnd: 610, radar: 420, flag: 420, mark10: 320, mark20: 320, mark30: 320, mark40: 320, mark50: 320, mark60: 320, mail: 420,
+  long400: 420, long500: 420, long600: 420, long700: 420, long800: 420, long900: 420, long1000: 420,
   oldBus: 520, stones: 520, beacon: 610, biplane: 520, treeHouse: 610, piano: 320, giant: 520, door: 420, oldTrain: 520, chair: 610, findSign: 360, slab: 260, warn: 360, fallen: 520, busStop: 420, tunnel: 610, festoon: 520,
   samovar: 520, goose: 520, rocket: 610, busHouse: 420, ship: 610, saucer: 520, dolls: 520, boot: 520, bigPumpkin: 520, dino: 520, toadstool: 520, bigCat: 520, shed: 420, apple: 360, lamp: 320, tractor: 320, pole: 480, haystack: 420, tent: 420, banner: 320,
 };

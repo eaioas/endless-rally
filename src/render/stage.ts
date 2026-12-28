@@ -12,6 +12,7 @@ import {
   SphereGeometry,
   Vector3,
   WebGLRenderer,
+  type InstancedMesh,
   type PerspectiveCamera,
 } from 'three';
 import { approach } from '../core/rng';
@@ -20,6 +21,13 @@ import { air } from './atmosphere';
 import { Clouds } from './clouds';
 import { newMood, type Mood } from './mood';
 import { Painter } from './post';
+
+/**
+ * Most pixels of the picture per point of the page. Without the pixel filter the edges are smoothed on top of it, so more is hardly seen.
+ * With it this only matters on small screens, where a chunky pixel is not larger than one of the screen.
+ */
+const SHARP: Record<Quality, number> = { high: 1.5, medium: 1.25, low: 1 };
+const SHARP_CHUNKY: Record<Quality, number> = { high: 2, medium: 1.5, low: 1.25 };
 
 const SKY = /* glsl */ `
 uniform vec3 low;
@@ -147,6 +155,7 @@ export class Stage {
   /** How far the haze lets one see, and where it is heading after a change of detail. */
   sight = 608;
   private goal = 608;
+  private quality: Quality = 'high';
   private readonly fog = new Fog(0xffffff, 100, 400);
   private readonly fill = new HemisphereLight(0xffffff, 0x888888, 1.5);
   private readonly sun = new DirectionalLight(0xffffff, 2.7);
@@ -155,7 +164,6 @@ export class Stage {
 
   constructor(container: HTMLElement) {
     this.renderer = new WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
     container.appendChild(this.renderer.domElement);
@@ -209,9 +217,9 @@ export class Stage {
     this.root.add(this.sky, this.clouds.mesh);
   }
 
-  /** Shadow sharpness and sight distance for a level of detail. smoothly = somebody is looking: the haze moves slowly. */
+  /** Shadow sharpness and sight distance for a level of detail; resize() has to follow. smoothly = somebody is looking: the haze moves slowly. */
   setQuality(quality: Quality, land: number, smoothly = false) {
-    this.painter.quality = quality;
+    this.painter.quality = this.quality = quality;
     this.goal = land - 12;
     if (!smoothly) this.sight = this.goal;
     const size = quality === 'high' ? 2048 : quality === 'medium' ? 1536 : 1024;
@@ -221,9 +229,6 @@ export class Stage {
       shadow.map?.dispose();
       shadow.map = null;
     }
-    // With the pixel filter on, a sharper picture than this only heats the phone: the eye sees no difference.
-    const sharp = this.painter.lines > 0 ? { high: 2, medium: 1.5, low: 1.25 } : { high: 2, medium: 2, low: 1.5 };
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, sharp[quality]));
   }
 
   /** Call when a new world is in place, before anybody drives. */
@@ -234,9 +239,46 @@ export class Stage {
   resize(camera: PerspectiveCamera) {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    this.renderer.setSize(w, h);
+    const { lines } = this.painter;
+    const ratio = window.devicePixelRatio;
+    const { style } = this.renderer.domElement;
+    const scale = lines > 0 ? Math.max(1, Math.round((h * ratio) / lines)) : 1;
+    if (scale > 1) {
+      // The canvas is as small as the picture, and the browser enlarges it for free: to fill a sharp screen
+      // ourselves took half of the time of the graphics card. Whole-number scale only, otherwise some pixels come out fatter than others.
+      const [pw, ph] = [Math.ceil((w * ratio) / scale), Math.ceil((h * ratio) / scale)];
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(pw, ph, false);
+      style.width = `${(pw * scale) / ratio}px`;
+      style.height = `${(ph * scale) / ratio}px`;
+      style.imageRendering = 'pixelated';
+    } else {
+      this.renderer.setPixelRatio(Math.min(ratio, (lines > 0 ? SHARP_CHUNKY : SHARP)[this.quality]));
+      this.renderer.setSize(w, h);
+      style.imageRendering = '';
+    }
     camera.aspect = w / Math.max(1, h);
     camera.updateProjectionMatrix();
+  }
+
+  /** Roughly how much lies in the memory of the graphics card: shapes, pictures being drawn, shadows. Bytes. */
+  weight(): number {
+    const seen = new Set<unknown>();
+    let sum = this.painter.weight + this.sun.shadow.mapSize.x ** 2 * 4;
+    const count = (a: { array?: ArrayBufferView } | null | undefined) => {
+      if (!a?.array || seen.has(a)) return;
+      seen.add(a);
+      sum += a.array.byteLength;
+    };
+    this.scene.traverse((o) => {
+      const mesh = o as Mesh & Partial<InstancedMesh>;
+      if (!mesh.geometry) return;
+      count(mesh.geometry.index);
+      for (const a of Object.values(mesh.geometry.attributes)) count(a as { array?: ArrayBufferView });
+      count(mesh.instanceMatrix);
+      count(mesh.instanceColor);
+    });
+    return sum;
   }
 
   apply(mood: Mood, time: number, dt: number, wind: number, around: Vector3) {

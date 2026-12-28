@@ -16,7 +16,8 @@ const spot = newSample();
 function meet(seed: number, kind: DeedKind, kmh: number, from: number, seconds: number, each: (company: Company, car: Car, s: number) => void, aim?: (company: Company, s: number) => number | null) {
   const world = new World(seed, { season: 'summer', weather: 'clear', lively: true, deeds: true });
   const { deeds, road } = world.terrain;
-  deeds!.ensure(24_000);
+  // Herds and trains are rare: the first one may be far away.
+  for (let to = 24_000; !deeds!.list.some((d) => d.kind === kind); to += 24_000) deeds!.ensure(to);
   const deed = deeds!.list.find((d) => d.kind === kind)!;
   const start = deed.from - from;
   const car = new Car(world, CARS[0].config, CARS[0].engine);

@@ -66,7 +66,8 @@ export class Dev {
     this.scene({ ...scene, s: 900 });
     const { terrain } = game.session.world;
     const deeds = terrain.deeds!;
-    deeds.ensure(40_000);
+    // Some are rare: the road is looked through until there are enough of them.
+    for (let to = 40_000; (kind === 'find' ? deeds.finds.length : deeds.list.filter((d) => d.kind === kind).length) <= n && kind !== 'feast'; to += 40_000) deeds.ensure(to);
     let at = 0;
     if (kind === 'find') at = deeds.finds[n].s;
     else if (kind === 'feast') {

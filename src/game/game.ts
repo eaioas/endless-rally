@@ -16,12 +16,14 @@ import type { CarConfig } from '../physics/carConfig';
 import { carById, type CarSpec } from '../physics/cars';
 import type { SurfaceName } from '../physics/surfaces';
 import { ChaseCamera } from '../render/camera';
+import { GpuTimer } from '../render/gpuTimer';
 import { CarModel } from '../render/carModel';
 import { LIVERIES } from '../render/carPaint';
 import { Stage } from '../render/stage';
 import { REACHES } from '../render/worldView';
 import { Hud } from '../ui/hud';
 import { Menu } from '../ui/menu';
+import { Meter } from '../ui/meter';
 import { TuningPanel, loadTuning } from '../ui/tuning';
 import { WEATHER_LABELS } from '../world/climate';
 import { LAND_LABELS, type LandName } from '../world/lands';
@@ -78,6 +80,8 @@ export class Game {
   private readonly fingers = isTouchDevice();
   private quality: Quality = 'high';
   private readonly pacer = new Pacer();
+  private readonly timer: GpuTimer;
+  readonly meter: Meter;
   private readonly before = { position: new Vector3(), rotation: new Quaternion() };
   private readonly shown = { position: new Vector3(), rotation: new Quaternion() };
   private readonly focus = new Vector3();
@@ -115,6 +119,8 @@ export class Game {
   constructor(container: HTMLElement) {
     this.stage = new Stage(container);
     this.stage.root.add(this.chase.camera, this.photographer.camera);
+    this.timer = new GpuTimer(this.stage.renderer.getContext() as WebGL2RenderingContext);
+    this.meter = new Meter(() => this.stage.weight());
     this.takeCar();
     this.controls = new Controls((a) => this.act(a));
     this.touch = new TouchControls(this.settings);
@@ -294,6 +300,7 @@ export class Game {
     if (state === 'drive') {
       this.touch.centreTilt();
       this.pacer.restart();
+      this.meter.gauge.clear();
     }
     document.body.dataset.state = state;
     this.hud.show(state === 'drive');
@@ -361,6 +368,7 @@ export class Game {
     (this.session as Session | undefined)?.effects.setRain(this.settings.rain);
     this.controls.sensitivity = this.settings.sensitivity;
     this.touch.apply();
+    this.meter.set(this.settings.load ? 'full' : this.settings.fps ? 'fps' : 'off');
     const { quality, found } = this.settings;
     const known = QUALITIES.includes(found as Quality) ? (found as Quality) : this.fingers ? 'medium' : 'high';
     this.setQuality(quality === 'auto' ? known : quality);
@@ -525,7 +533,7 @@ export class Game {
   /** budget = milliseconds of world building allowed in this frame. */
   draw(dt: number, budget: number) {
     const { car, world, view, water, effects, life, notes, timed } = this.session;
-    const { shown, model, air, settings } = this;
+    const { shown, model, air } = this;
     // Physics runs in fixed steps; the picture shows the moment between the last two.
     const t = clamp(this.backlog / DT, 0, 1);
     shown.position.lerpVectors(this.before.position, car.position, t);
@@ -542,7 +550,7 @@ export class Game {
     water.update(shown.position.z, mood);
     this.tint.copy(mood.low).lerp(mood.skyFill, 0.5);
     // Point sizes are in picture pixels, so they follow the height of the picture.
-    const dot = (settings.pixels > 0 ? settings.pixels : window.innerHeight * Math.min(window.devicePixelRatio, 2)) / 190;
+    const dot = this.stage.renderer.domElement.height / 190;
     effects.update(dt, car, shown.position, this.chase.camera, weather, season, mood, this.tint, dot);
     model.setDirt(effects.dirt, effects.dirtColor);
     if (dt > 0) {
@@ -631,9 +639,11 @@ export class Game {
 
   private frame(now: number) {
     requestAnimationFrame((t) => this.frame(t));
+    const start = performance.now();
+    const gap = now - this.last;
     // After a pause or a slow frame, slow down for a moment instead of jumping ahead.
-    const dt = clamp((now - this.last) / 1000, 0, 0.08);
-    this.watchSpeed((now - this.last) / 1000);
+    const dt = clamp(gap / 1000, 0, 0.08);
+    this.watchSpeed(gap / 1000);
     this.last = now;
     this.controls.update(dt, Math.abs(this.session.car.speed));
     if (this.touch.visible && this.state === 'drive') {
@@ -649,6 +659,9 @@ export class Game {
         this.backlog -= DT;
       }
     }
+    if (this.meter.full) this.timer.begin();
     this.draw(running ? dt : 0, 4);
+    if (this.meter.full) this.timer.end();
+    if (this.state === 'drive') this.meter.frame(now, gap, performance.now() - start, this.timer.last);
   }
 }

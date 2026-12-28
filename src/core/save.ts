@@ -7,7 +7,7 @@ import { DEFAULT_LAYOUT, cleanLayout, copyLayout, type Layout, type TouchScheme 
 export type TimeOption = 'cycle' | 'day' | 'sunset' | 'night';
 
 /** Looks of the rain; the first one falls until another is chosen. */
-export const RAINS = ['drawn', 'heavy', 'fine', 'splashes'] as const;
+export const RAINS = ['toward', 'heavy', 'fine', 'splashes'] as const;
 export type RainName = (typeof RAINS)[number];
 
 /** Voices of the co-driver; the first one speaks until another is chosen. */
@@ -44,6 +44,9 @@ export interface Settings {
   relief: ReliefName;
   /** Slides, radars, long jumps and parcels in a free drive. */
   events: boolean;
+  /** Frames per second on the screen, and everything about the load of the device. */
+  fps: boolean;
+  load: boolean;
   vibrate: boolean;
   livery: number;
   season: Season | 'cycle';
@@ -72,7 +75,7 @@ export interface Stats {
   trains: number;
 }
 
-const DEFAULTS: Settings = { pixels: 540, volume: 0.7, notes: 'road', codriver: true, voice: 'commander', rain: 'drawn', car: 'spark', quality: 'auto', found: '', scheme: 'wheel', layout: DEFAULT_LAYOUT, sensitivity: 0.5, opacity: 0.55, assists: 'normal', drift: 'obedient', relief: 'country', events: true, vibrate: true, livery: 0, season: 'cycle', time: 'cycle', road: '' };
+const DEFAULTS: Settings = { pixels: 540, volume: 0.7, notes: 'road', codriver: true, voice: 'commander', rain: 'toward', car: 'spark', quality: 'auto', found: '', scheme: 'wheel', layout: DEFAULT_LAYOUT, sensitivity: 0.5, opacity: 0.55, assists: 'normal', drift: 'obedient', relief: 'country', events: true, fps: false, load: false, vibrate: true, livery: 0, season: 'cycle', time: 'cycle', road: '' };
 const NO_STATS: Stats = { distance: 0, longest: 0, topSpeed: 0, jump: 0, slide: 0, radar: 0, leap: 0, parcels: 0, trains: 0 };
 
 function read<T extends object>(key: string, fallback: T): T {

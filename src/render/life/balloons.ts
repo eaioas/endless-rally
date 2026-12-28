@@ -1,6 +1,7 @@
 import type { InstancedMesh, Vector3 } from 'three';
 import { MeshLambertMaterial } from 'three';
 import { clamp, hashInts, lerp, mulberry32, smoothstep } from '../../core/rng';
+import { RARE } from '../../world/climate';
 import { ROAD_STEP } from '../../world/road';
 import type { World } from '../../world/world';
 import { weave } from '../atmosphere';
@@ -45,7 +46,7 @@ export class Balloons extends Troupe {
     list = [];
     this.fields.set(k, list);
     const rng = mulberry32(hashInts(this.world.seed, 1471, k));
-    if (k < 0 || rng() > 0.6) return list;
+    if (k < 0 || rng() > 0.6 / RARE) return list;
     const { road } = this.world.terrain;
     const n = 3 + Math.floor(rng() * (FLEET - 2));
     for (let i = 0; i < n; i++) {

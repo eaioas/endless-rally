@@ -6,18 +6,21 @@ import {
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   Mesh,
+  Quaternion,
   ShaderMaterial,
   Vector2,
   Vector3,
   type PerspectiveCamera,
 } from 'three';
-import { clamp } from '../../core/rng';
+import { clamp, lerp, smoothstep } from '../../core/rng';
 import type { RainName } from '../../core/save';
 import type { Car } from '../../physics/car';
 import type { World } from '../../world/world';
 
+const wrap = (value: number, size: number) => ((value % size) + size) % size;
+
 interface Look {
-  /** Strokes in a downpour. They fill the picture from the car to the horizon. */
+  /** Strokes in a downpour, all around the camera; about a quarter of them is in the picture. */
   strokes: number;
   /** Width of a stroke in metres, and the least one in lines of a picture that is LINES high: distant strokes stay visible. */
   width: number;
@@ -27,16 +30,16 @@ interface Look {
   alpha: number;
   /** Metres per second. Slower than real rain: the eye should be able to follow a stroke. */
   fall: number;
-  /** Lean without any wind. It never depends on the speed of the car. */
-  slant: number;
+  /** How much of the car's speed the drops come towards the camera with: 1 = as in reality, 0 = they always fall straight. */
+  rush: number;
   splashes: number;
   tint: Color;
 }
 const LOOKS: Record<RainName, Look> = {
-  drawn: { strokes: 4400, width: 0.036, least: 2.8, long: 1.15, alpha: 0.88, fall: 17, slant: 0.18, splashes: 1.1, tint: new Color(0x9fd6f6) },
-  heavy: { strokes: 7000, width: 0.024, least: 1.9, long: 2, alpha: 0.78, fall: 25, slant: 0.4, splashes: 1.8, tint: new Color(0xd2ebf8) },
-  fine: { strokes: 5600, width: 0.012, least: 1.15, long: 0.75, alpha: 0.62, fall: 13, slant: 0.1, splashes: 0.8, tint: new Color(0xd2ebf8) },
-  splashes: { strokes: 0, width: 0.01, least: 1, long: 1, alpha: 0, fall: 15, slant: 0, splashes: 1.9, tint: new Color(0xd2ebf8) },
+  toward: { strokes: 9000, width: 0.03, least: 2.3, long: 1.05, alpha: 0.8, fall: 15, rush: 1, splashes: 1.1, tint: new Color(0x9fd6f6) },
+  heavy: { strokes: 15000, width: 0.024, least: 1.8, long: 1.7, alpha: 0.72, fall: 22, rush: 0.8, splashes: 1.8, tint: new Color(0xd2ebf8) },
+  fine: { strokes: 11000, width: 0.012, least: 1.15, long: 0.75, alpha: 0.62, fall: 12, rush: 0.8, splashes: 0.8, tint: new Color(0xd2ebf8) },
+  splashes: { strokes: 0, width: 0.01, least: 1, long: 1, alpha: 0, fall: 15, rush: 0, splashes: 1.9, tint: new Color(0xd2ebf8) },
 };
 const STROKES = Math.max(...Object.values(LOOKS).map((l) => l.strokes));
 /** Strokes look the same with every pixel setting: their width is counted in a picture of this height. */
@@ -45,21 +48,33 @@ const SPLASHES = 320;
 const ON_CAR = 36;
 /** Seconds a splash lives. */
 const LIFE = 0.3;
+/** The drops fill three boxes around the camera, one inside the other: many close by and still some at the horizon. Width and height in metres. */
+const BOXES: [number, number][] = [[24, 15], [56, 34], [130, 76]];
+/** The boxes reach further forwards and upwards, where the camera looks. Shares of their size. */
+const FORWARD = 0.38;
+const UPWARD = 0.2;
+/** From this speed on, m/s, the view ahead is kept as clear as it gets. */
+const FAST = 22;
 
 /**
- * Drawn rain. The strokes belong to the picture and not to the world: however fast the car goes and wherever it
- * turns, they always fall the same way. Still every stroke has a distance, so hills and trees stand in front of it.
+ * Drawn rain. The drops hang in the world and wrap around the camera, so a moving car meets them by itself: they come
+ * out of the distance and fly past at the edges. A standing car sees them fall straight down. Over the road ahead and
+ * over the car they fade away, the faster the more.
  */
 export class Rain {
   readonly root = new Group();
-  look: RainName = 'drawn';
+  look: RainName = 'toward';
   private readonly shared = { color: { value: new Color() }, time: { value: 0 } };
   private readonly strokes: Mesh<InstancedBufferGeometry, ShaderMaterial>;
   private readonly ground: Mesh<InstancedBufferGeometry, ShaderMaterial>;
   private readonly body: Mesh<InstancedBufferGeometry, ShaderMaterial>;
   private readonly point = new Vector3();
-  /** Where the camera looks. */
-  private yaw = 0;
+  private readonly turned = new Quaternion();
+  /** How far all drops have moved past the camera. */
+  private readonly moved = new Vector3();
+  private readonly before = new Vector3(NaN);
+  /** Velocity of the camera without its shaking. */
+  private readonly pace = new Vector3();
   private next = 0;
   private nextOnCar = 0;
   private due = 0;
@@ -77,51 +92,74 @@ export class Rain {
     const g = new InstancedBufferGeometry();
     g.setAttribute('position', new BufferAttribute(new Float32Array([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0]), 3));
     g.setIndex([0, 1, 2, 0, 2, 3]);
-    const seed = new Float32Array(STROKES * 4);
-    for (let i = 0; i < STROKES; i++) {
-      // Three depths in turn, so that a light rain has some of each.
-      const near = i % 5;
-      const [from, to] = near < 2 ? [3.4, 11] : near < 4 ? [11, 30] : [30, 95];
-      seed.set([Math.random(), Math.random(), from + (to - from) * Math.random(), Math.random()], i * 4);
-    }
-    g.setAttribute('seed', new InstancedBufferAttribute(seed, 4));
+    // The boxes in turn, so that a light rain has some of each.
+    g.setAttribute('seed', new InstancedBufferAttribute(Float32Array.from({ length: STROKES * 4 }, () => Math.random()), 4));
+    g.setAttribute('ring', new InstancedBufferAttribute(Float32Array.from({ length: STROKES }, (_, i) => i % BOXES.length), 1));
     const mesh = new Mesh(
       g,
       new ShaderMaterial({
         transparent: true,
         depthWrite: false,
         side: DoubleSide,
-        uniforms: { ...this.shared, pan: { value: 0 }, fallen: { value: 0 }, stretch: { value: 1 }, width: { value: 0.02 }, slant: { value: 0.2 }, open: { value: new Vector2(1, 1) }, pixel: { value: 0.002 }, alpha: { value: 0.7 }, focus: { value: new Vector2() } },
+        uniforms: {
+          ...this.shared,
+          box: { value: BOXES.map(([w, h]) => new Vector3(w, h, w)) },
+          shift: { value: BOXES.map(() => new Vector3()) },
+          middle: { value: BOXES.map(() => new Vector3()) },
+          way: { value: new Vector3(0, -1, 0) },
+          stretch: { value: 1 },
+          width: { value: 0.02 },
+          open: { value: new Vector2(1, 1) },
+          pixel: { value: 0.002 },
+          alpha: { value: 0.7 },
+          clear: { value: 0 },
+          ahead: { value: new Vector2() },
+          car: { value: new Vector2() },
+        },
         vertexShader: /* glsl */ `
-          uniform float fallen; uniform float pan; uniform float stretch; uniform float width; uniform float slant; uniform vec2 open; uniform float pixel; uniform vec2 focus;
-          attribute vec4 seed;
+          uniform vec3 box[3]; uniform vec3 shift[3]; uniform vec3 middle[3];
+          uniform vec3 way; uniform float stretch; uniform float width; uniform vec2 open; uniform float pixel; uniform float clear; uniform vec2 ahead; uniform vec2 car;
+          attribute vec4 seed; attribute float ring;
           varying vec2 vQ; varying float vA;
           void main() {
-            float far = seed.z;
-            // Sideways a stroke has a direction and not a place: when the car turns, it pans with the hills behind it.
-            float wide = open.x * 1.25 + 0.35;
-            float side = (fract(seed.x + pan) - 0.5) * 2.0 * wide;
-            // Tall enough for the widest lens. It must not follow the lens, or all strokes would jump with it.
-            float tall = 2.05 * far + 4.0;
-            float y = tall * (0.5 - fract(seed.y + fallen * (0.9 + 0.2 * seed.w) / tall));
-            float reach = (0.34 + far * 0.021) * (0.75 + 0.5 * seed.w) * stretch;
-            // Upright world, turned with the camera: x to the right, z towards the viewer.
-            vec3 at = vec3(side * far + slant * y, y, -far);
-            vec3 along = normalize(vec3(slant, 1.0, 0.0));
-            float w = max(width, pixel * far * mix(1.0, 0.68, smoothstep(12.0, 70.0, far))) * 0.5;
-            at += along * position.y * reach + vec3(along.y, -along.x, 0.0) * position.x * w * (1.0 - 0.5 * position.y);
-            vec4 v = modelViewMatrix * vec4(at, 1.0);
-            gl_Position = projectionMatrix * v;
+            int k = int(ring + 0.5);
+            vec3 size = box[k];
+            vec3 q = mod(seed.xyz * size + shift[k], size) - size * 0.5;
+            vec4 head = modelViewMatrix * vec4(q + middle[k], 1.0);
+            float far = -head.z;
             vQ = position.xy;
-            vA = mix(1.0, 0.55, smoothstep(12.0, 80.0, far)) * smoothstep(3.0, 5.5, far);
-            // Close strokes give way to the road ahead, those behind them stay: there is no hole in the rain.
-            vec2 off = (gl_Position.xy / gl_Position.w - focus) * vec2(open.x / open.y, 1.0);
-            vA *= mix(mix(0.22, 0.55, smoothstep(6.0, 24.0, far)), 1.0, smoothstep(0.12, 0.6, length(off * vec2(1.0, 0.8))));
+            // Drops leave their box unseen.
+            vec3 rim = 0.5 - abs(q) / size;
+            vA = smoothstep(0.0, 0.1, min(rim.x, min(rim.y, rim.z))) * smoothstep(1.6, 4.5, far) * mix(1.0, 0.6, smoothstep(15.0, 90.0, far));
+            float reach = (0.34 + far * 0.02) * (0.75 + 0.5 * seed.w) * stretch;
+            vec4 tail = modelViewMatrix * vec4(q + middle[k] - way * reach, 1.0);
+            if (vA <= 0.0 || tail.z > -0.5) {
+              gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+              return;
+            }
+            vec4 a = projectionMatrix * head;
+            vec4 b = projectionMatrix * tail;
+            // Measured in halves of the height of the picture.
+            vec2 square = vec2(open.x / open.y, 1.0);
+            vec2 at = a.xy / a.w;
+            vec2 along = (b.xy / b.w - at) * square;
+            float seen = length(along);
+            along = seen > 0.0001 ? along / seen : vec2(0.0, 1.0);
+            float half_ = max(width * 0.5 / (far * open.y), pixel * mix(1.0, 0.66, smoothstep(10.0, 60.0, far)));
+            vec4 v = mix(a, b, position.y);
+            v.xy += vec2(along.y, -along.x) / square * position.x * half_ * (1.0 - 0.5 * position.y) * v.w;
+            gl_Position = v;
+            // The road ahead, the car and what lies between them stay free. Close drops give way first.
+            vec2 line = (car - ahead) * square;
+            vec2 off = (at - ahead) * square;
+            float gap = length(off - line * clamp(dot(off, line) / max(dot(line, line), 0.0001), 0.0, 1.0));
+            float least = mix(mix(0.3, 0.02, clear), mix(0.6, 0.3, clear), smoothstep(8.0, 45.0, far));
+            vA *= mix(least, 1.0, smoothstep(0.1, mix(0.5, 0.8, clear), gap));
           }`,
         fragmentShader: /* glsl */ `
           uniform vec3 color; uniform float alpha; varying vec2 vQ; varying float vA;
           void main() {
-            // Thick at the lower end, thin above, like a stroke of a brush.
+            // Thick at the front end, thin behind, like a stroke of a brush.
             float o = vA * alpha * smoothstep(1.0, 0.45, vQ.y);
             if (o < 0.01) discard;
             gl_FragColor = vec4(color, o);
@@ -189,44 +227,63 @@ export class Rain {
   }
 
   /**
-   * fall and wind 0..1. lines = height of the picture in pixels as it is really drawn.
+   * fall 0..1. lines = height of the picture in pixels as it is really drawn.
    * position and car belong together: where the car is shown in this frame.
    */
-  update(dt: number, camera: PerspectiveCamera, position: Vector3, car: Car, fall: number, wind: number, light: Color, lines: number) {
+  update(dt: number, camera: PerspectiveCamera, position: Vector3, car: Car, fall: number, light: Color, lines: number) {
     this.root.visible = fall > 0.02;
     if (!this.root.visible) return;
-    const { shared, strokes } = this;
+    const { shared, strokes, moved, pace, before, point } = this;
     const kind = LOOKS[this.look];
     shared.time.value = (shared.time.value + dt) % 3600;
-    shared.color.value.copy(light).lerp(kind.tint, 0.74);
+    // At night the drops must not glow like stars.
+    const day = clamp(Math.max(light.r, light.g, light.b) * 1.8, 0, 1);
+    shared.color.value.copy(light).lerp(kind.tint, lerp(0.24, 0.74, day));
 
-    const look = this.point.set(0, 0, -1).applyQuaternion(camera.quaternion);
-    const turn = Math.atan2(look.x, look.z) - this.yaw;
-    const step = Math.atan2(Math.sin(turn), Math.cos(turn));
-    this.yaw += step;
-    strokes.position.copy(camera.position);
-    // The frame of the strokes looks along -z.
-    strokes.rotation.y = this.yaw + Math.PI;
+    // What the camera really did since the last frame. Being put somewhere else is not driving.
+    point.subVectors(camera.position, before);
+    before.copy(camera.position);
+    const went = point.length() < 9;
+    if (went) moved.addScaledVector(point, -kind.rush);
+    moved.y -= kind.fall * dt;
+    if (went && dt > 0) pace.lerp(point.divideScalar(dt), 1 - Math.exp(-9 * dt));
+    const speed = pace.length();
+    const clear = smoothstep(2, FAST, speed);
+
     const u = strokes.material.uniforms;
-    u.slant.value = kind.slant + wind * 0.26;
-    u.fallen.value = (u.fallen.value + dt * kind.fall) % 60000;
-    u.stretch.value = kind.long;
+    strokes.position.copy(camera.position);
+    const look = point.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    const flat = Math.hypot(look.x, look.z) || 1;
+    BOXES.forEach(([w, h], i) => {
+      const middle = (u.middle.value as Vector3[])[i].set((look.x / flat) * w * FORWARD, h * UPWARD, (look.z / flat) * w * FORWARD);
+      // The box moves on, the drops in it stay where they are.
+      (u.shift.value as Vector3[])[i].set(wrap(moved.x - middle.x, w), wrap(moved.y - middle.y, h), wrap(moved.z - middle.z, w));
+    });
+    const way = (u.way.value as Vector3).copy(pace).multiplyScalar(-kind.rush);
+    way.y -= kind.fall;
+    // Faster drops draw longer strokes.
+    u.stretch.value = kind.long * Math.min(2.4, way.length() / kind.fall);
+    way.normalize();
     u.width.value = kind.width;
-    u.alpha.value = kind.alpha;
+    u.alpha.value = kind.alpha * lerp(0.62, 1, day);
+    u.clear.value = clear;
     const high = Math.tan((camera.fov * Math.PI) / 360);
     u.open.value.set(high * camera.aspect, high);
-    // Turning left moves everything to the right, by the same angle as the hills.
-    u.pan.value = (((u.pan.value + step / (high * camera.aspect * 2.5 + 0.7)) % 1) + 1) % 1;
     // With very coarse pixels a stroke is at least one of them wide.
-    u.pixel.value = 2 * high * Math.max(kind.least / LINES, 1 / lines);
+    u.pixel.value = Math.max(kind.least / LINES, 1 / lines);
     strokes.geometry.instanceCount = Math.floor(kind.strokes * clamp(0.3 + fall * 0.7, 0, 1));
     strokes.visible = kind.strokes > 0;
-    // Where the road goes, seen in the picture.
-    const p = this.point.copy(car.forwardAxis as Vector3).multiplyScalar(48).add(position).sub(camera.position);
-    p.applyQuaternion(camera.quaternion.clone().invert());
-    if (p.z < -1) u.focus.value.set((p.x / -p.z / high) / camera.aspect, p.y / -p.z / high).clampScalar(-0.7, 0.5);
+    this.turned.copy(camera.quaternion).invert();
+    this.project(point.copy(car.forwardAxis as Vector3).multiplyScalar(48).add(position), camera, high, u.ahead.value);
+    this.project(point.copy(position), camera, high, u.car.value);
 
     this.land(dt, position, car, fall * kind.splashes);
+  }
+
+  /** Where a point of the world is in the picture, from -1 to 1. Points behind the camera change nothing. */
+  private project(p: Vector3, camera: PerspectiveCamera, high: number, out: Vector2) {
+    p.sub(camera.position).applyQuaternion(this.turned);
+    if (p.z < -1) out.set(p.x / -p.z / high / camera.aspect, p.y / -p.z / high).clampScalar(-1, 0.6);
   }
 
   /** New splashes on the ground ahead and on the roof of the car. */

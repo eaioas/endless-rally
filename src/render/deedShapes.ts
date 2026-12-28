@@ -90,6 +90,28 @@ const mark = (metres: number): Part => ({
   geometry: merge([box(0.1, 1.6, 0.1, 0, 0.5, -0.02, WOOD), box(1.24, 0.86, 0.08, 0, 1.4, 0, metres % 20 ? WHITE : YELLOW), ...figures(String(metres), 1.4, 0.05, 0.56, INK)]),
 });
 
+/** Stands on the first arch and says how long the stretch is, to those who drive up to it. */
+function lengthPlate(metres: number): Part {
+  const text = String(metres);
+  const [y, z, size] = [6.34, 0.08, 0.86];
+  const wide = text.length * 0.585;
+  const m = wide / 2 + 0.12;
+  const [low, high] = [y - size / 2, y + size / 2 - 0.2];
+  return {
+    kind: `long${metres}` as PropKind,
+    role: 'plain',
+    geometry: merge([
+      box(wide + 1.3, 1.24, 0.1, 0, y, 0, INK),
+      box(wide + 1.12, 1.06, 0.12, 0, y, 0.01, YELLOW),
+      ...[-0.8, 0.8].map((x) => box(0.12, 0.3, 0.1, x, 5.68, 0, INK)),
+      ...figures(text, y, z, size, INK).map((g) => g.translate(-0.36, 0, 0)),
+      ...[0, 0.5].map((x) => box(0.11, high - low, 0.03, m - 0.24 + x, (low + high) / 2, z, INK)),
+      bar([m - 0.24, high - 0.05, z], [m + 0.01, low + 0.2, z], 0.05, INK),
+      bar([m + 0.26, high - 0.05, z], [m + 0.01, low + 0.2, z], 0.05, INK),
+    ]),
+  };
+}
+
 /** A blue booth with an envelope on the sign and boxes at its feet. Looks towards the road like every house. */
 function mail(): BufferGeometry {
   const BLUE = 0x2f6fb0;
@@ -182,4 +204,5 @@ export const deedParts = (): Part[] => [
   ...tunnelParts(),
   ...festoonParts(),
   ...[10, 20, 30, 40, 50, 60].map(mark),
+  ...[400, 500, 600, 700, 800, 900, 1000].map(lengthPlate),
 ];

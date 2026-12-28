@@ -176,8 +176,8 @@ export class DeedRun {
       }
     }
     const mail = parcel ? parcel.to : this.post;
-    // Every second place only receives, so parcels do not follow one another without a break.
-    if (!mail || (!parcel && (!mail.gives || mail.id === this.served))) return null;
+    // Where one was just delivered there is no other, so parcels do not follow one another without a break.
+    if (!mail || (!parcel && mail.id === this.served)) return null;
     const left = mail.s - s;
     if (parcel && left < -MAIL_ROOM * 2) {
       const to = mailAfter(this.terrain, mail.id);
@@ -199,8 +199,7 @@ export class DeedRun {
       this.served = mail.id;
       return { type: 'delivered', care: parcel.care };
     }
-    // Not to the very next houses: a trip should be worth the name.
-    const to = mailAfter(this.terrain, mail.id + 1);
+    const to = mailAfter(this.terrain, mail.id);
     if (!to) return null;
     this.parcel = { to, care: 1 };
     return { type: 'loaded', to };

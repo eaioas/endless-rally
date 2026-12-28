@@ -4,7 +4,9 @@ import { DeedRun, type DeedEvent } from '../src/modes/deedRun';
 import { Autopilot } from '../src/modes/autopilot';
 import { Car } from '../src/physics/car';
 import { CARS } from '../src/physics/cars';
+import { propParts } from '../src/render/propShapes';
 import { FINDS } from '../src/world/deeds';
+import { PLOT_LENGTH } from '../src/world/land';
 import { STRETCH, roadsideProps } from '../src/world/props';
 import { ROAD_STEP } from '../src/world/road';
 import { mailAfter } from '../src/world/settlement';
@@ -27,7 +29,7 @@ function drive(world: World, from: number, to: number, kmh: number): { events: D
   car.velocity.set(Math.sin(h), 0, Math.cos(h)).multiplyScalar(kmh / 3.6);
   for (const w of car.wheels) w.omega = kmh / 3.6 / 0.32;
   const events: DeedEvent[] = [];
-  for (let i = 0; i < 120 * 60; i++) {
+  for (let i = 0; i < 120 * 120; i++) {
     const s = world.progress(car.position.x, car.position.z);
     if (s > to) break;
     const input = pilot.update(car, world);
@@ -54,6 +56,8 @@ describe('события в дороге', () => {
       expect(kinds.size).toBeGreaterThan(6);
       for (const kind of kinds) all.add(kind);
       expect(b.finds).toEqual(a.finds);
+      a.ensure(130_000);
+      for (const d of a.list) all.add(d.kind);
       // All ten finds come before the first one repeats.
       expect(new Set(a.finds.slice(0, FINDS.length).map((f) => f.kind)).size).toBe(FINDS.length);
       for (let i = 1; i < a.list.length; i++) {
@@ -62,6 +66,55 @@ describe('события в дороге', () => {
       }
     }
     expect(all.size).toBe(9);
+  });
+
+  it('то, что попадает в альбом, встречается редко, остальное как раньше', () => {
+    const count = new Map<string, number>();
+    let finds = 0;
+    let villages = 0;
+    const seeds = [1, 2, 3, 4];
+    const long = 200_000;
+    for (const seed of seeds) {
+      const { deeds, land } = free(seed).terrain;
+      deeds!.ensure(long);
+      for (const d of deeds!.list) count.set(d.kind, (count.get(d.kind) ?? 0) + 1);
+      finds += deeds!.finds.length;
+      expect(deeds!.finds[0].s).toBeLessThan(8000);
+      for (let i = 1; i < deeds!.finds.length; i++) expect(deeds!.finds[i].s - deeds!.finds[i - 1].s).toBeGreaterThan(4900);
+      for (let twin = 1; twin < long / (PLOT_LENGTH * 2); twin++) if (land.plot(twin * 2, 1) === 'village') villages++;
+    }
+    /** Kilometres of road for one of them. */
+    const every = (n: number) => (long * seeds.length) / 1000 / n;
+    for (const kind of ['herd', 'train', 'dust']) expect(every(count.get(kind) ?? 0)).toBeGreaterThan(35);
+    for (const kind of ['traffic', 'jump', 'drift']) expect(every(count.get(kind)!)).toBeLessThan(9);
+    expect(every(finds)).toBeGreaterThan(6.5);
+    expect(every(finds)).toBeLessThan(10);
+    expect(every(villages)).toBeGreaterThan(8);
+    expect(every(villages)).toBeLessThan(13);
+  });
+
+  it('участок заноса длинный, каждый раз другой, и поворотов на нём хватает', () => {
+    const lengths = new Set<number>();
+    const shapes = new Set(propParts().map((p) => p.kind));
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const { terrain } = free(seed);
+      terrain.deeds!.ensure(60_000);
+      for (const d of terrain.deeds!.list.filter((x) => x.kind === 'drift')) {
+        const long = d.to - d.from;
+        lengths.add(Math.round(long));
+        expect(Math.round(long) % 100).toBe(0);
+        expect(long).toBeGreaterThan(399);
+        expect(long).toBeLessThan(1001);
+        let turn = 0;
+        for (let s = d.from; s < d.to; s += ROAD_STEP) turn += Math.abs(terrain.road.at(terrain.road.curvature, s)) * ROAD_STEP;
+        expect((turn * 180) / Math.PI).toBeGreaterThan(90);
+        // Its length stands on the first arch.
+        const plate = roadsideProps(terrain, Math.floor(d.from / ROAD_STEP / STRETCH)).find((p) => p.kind.startsWith('long'))!;
+        expect(plate.kind).toBe(`long${Math.round(long)}`);
+        expect(shapes.has(plate.kind)).toBe(true);
+      }
+    }
+    expect(lengths.size).toBeGreaterThan(4);
   });
 
   it('в заездах на время их нет, и дорога там прежняя', () => {
@@ -126,8 +179,7 @@ describe('события в дороге', () => {
 
 describe('посылка', () => {
   const w = free(10);
-  let mail = mailAfter(w.terrain, -1)!;
-  while (!mail.gives) mail = mailAfter(w.terrain, mail.id)!;
+  const mail = mailAfter(w.terrain, -1)!;
   const pass = (run: DeedRun, car: Car, from: number, to: number, kmh: number) => {
     car.velocity.set(0, 0, kmh / 3.6);
     const seen: DeedEvent[] = [];
