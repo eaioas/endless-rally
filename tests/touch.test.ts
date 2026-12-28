@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LAYOUT, MAX_SIZE, MIN_SIZE, SCHEME_CONTROLS, cleanLayout, copyLayout, rollFrom, thumbToSteer, tiltToSteer } from '../src/core/touch';
+import { DEFAULT_LAYOUT, Fingers, MAX_SIZE, MIN_SIZE, SCHEME_CONTROLS, cleanLayout, copyLayout, rollFrom, thumbToSteer, tiltToSteer } from '../src/core/touch';
 
 describe('сенсорное управление', () => {
   it('палец влево поворачивает влево, вправо — вправо, центр мёртвый', () => {
@@ -44,6 +44,41 @@ describe('сенсорное управление', () => {
     const copy = copyLayout(DEFAULT_LAYOUT);
     copy.gas.x = 1;
     expect(DEFAULT_LAYOUT.gas.x).not.toBe(1);
+  });
+
+  it('потерянный палец не держит кнопку', () => {
+    const f = new Fingers();
+    f.down(1, 'gas');
+    // The phone never said that finger 1 was lifted; the next touch lists only finger 2.
+    f.keep([2]);
+    f.down(2, 'gas');
+    expect(f.holds('gas')).toBe(true);
+    f.keep([]);
+    expect(f.holds('gas')).toBe(false);
+    // The same number may be given to a new finger on another button.
+    f.down(1, 'gas');
+    f.keep([1]);
+    f.down(1, 'brake');
+    expect(f.holds('gas')).toBe(false);
+    expect(f.holds('brake')).toBe(true);
+  });
+
+  it('пальцы не мешают друг другу', () => {
+    const f = new Fingers();
+    f.down(1, 'steer');
+    f.down(2, 'gas');
+    f.down(3, 'gas');
+    f.keep([1, 3]);
+    expect(f.holds('steer')).toBe(true);
+    expect(f.holds('gas')).toBe(true);
+    f.keep([1]);
+    expect(f.holds('gas')).toBe(false);
+    // With automatic gas the last touched side wins, and the first one returns when it is lifted.
+    f.down(4, 'left');
+    f.down(5, 'right');
+    expect(f.side()).toBe('right');
+    f.keep([4]);
+    expect(f.side()).toBe('left');
   });
 
   it('в каждой схеме можно тормозить и дёрнуть ручник', () => {

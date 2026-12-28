@@ -113,6 +113,53 @@ export interface TouchSettings {
   opacity: number;
 }
 
+/** Touches are numbered with whole numbers, so this never meets one of them. */
+const MOUSE = 0.5;
+
+/**
+ * Which finger holds which control. Phones sometimes lose the message that a finger was lifted, so
+ * the list is compared with the fingers really on the glass: a lost one cannot hold a button down.
+ */
+export class Fingers {
+  private readonly held = new Map<number, ControlId>();
+
+  down(finger: number, id: ControlId) {
+    // Taken out first, so the order is always the order of touching.
+    this.held.delete(finger);
+    this.held.set(finger, id);
+  }
+
+  up(finger: number) {
+    this.held.delete(finger);
+  }
+
+  clear() {
+    this.held.clear();
+  }
+
+  /** Forgets everybody who is not on the glass any more. True when somebody was let go. */
+  keep(onGlass: number[]): boolean {
+    const before = this.held.size;
+    for (const finger of this.held.keys()) if (!onGlass.includes(finger)) this.held.delete(finger);
+    return this.held.size < before;
+  }
+
+  at(finger: number): ControlId | undefined {
+    return this.held.get(finger);
+  }
+
+  holds(id: ControlId): boolean {
+    return [...this.held.values()].includes(id);
+  }
+
+  /** Of the two directions, the one touched last. */
+  side(): 'left' | 'right' | null {
+    let out: 'left' | 'right' | null = null;
+    for (const id of this.held.values()) if (id === 'left' || id === 'right') out = id;
+    return out;
+  }
+}
+
 /** On-screen controls. Every finger is tracked separately, so steering, gas and handbrake work together. */
 export class TouchControls {
   readonly state: CarInput = { throttle: 0, brake: 0, steer: 0, handbrake: 0 };
@@ -121,12 +168,14 @@ export class TouchControls {
   onArrange: (id: ControlId | null) => void = () => {};
   picked: ControlId | null = null;
   private readonly nodes = new Map<ControlId, HTMLElement>();
-  private readonly fingers = new Map<number, ControlId>();
+  private readonly fingers = new Fingers();
+  /** Follows from `fingers`, see refresh(). */
   private readonly pressed = new Set<ControlId>();
   private thumb = 0;
+  /** Steering with automatic gas: 1 left, -1 right. */
   private half = 0;
   private arranging = false;
-  private grab: { id: ControlId; pointer: number; dx: number; dy: number } | null = null;
+  private grab: { id: ControlId; finger: number; dx: number; dy: number } | null = null;
   private tiltZero: number | null = null;
   private roll = 0;
   private listening = false;
@@ -146,9 +195,8 @@ export class TouchControls {
       this.root.appendChild(el);
     }
     document.body.appendChild(this.root);
-    this.root.addEventListener('pointerdown', (e) => this.down(e));
-    this.root.addEventListener('pointermove', (e) => this.move(e));
-    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) this.root.addEventListener(type, (e) => this.up(e));
+    this.listenTouches();
+    this.listenMouse();
     // Long presses must not open menus or select anything mid-corner.
     this.root.addEventListener('contextmenu', (e) => e.preventDefault());
     this.apply();
@@ -166,12 +214,8 @@ export class TouchControls {
   /** Lets go of everything, for example when a menu opens under the fingers. */
   release() {
     this.fingers.clear();
-    this.pressed.clear();
-    this.half = 0;
-    this.thumb = 0;
-    this.nodes.forEach((n) => n.classList.remove('on'));
+    this.refresh();
     Object.assign(this.state, { throttle: 0, brake: 0, steer: 0, handbrake: 0 });
-    this.drawKnob();
   }
 
   /** Places and sizes the controls after a change of settings or screen. */
@@ -210,7 +254,7 @@ export class TouchControls {
     let steer = 0;
     if (settings.scheme === 'wheel') steer = thumbToSteer(this.thumb, settings.sensitivity);
     else if (settings.scheme === 'tilt') steer = this.tiltZero === null ? 0 : tiltToSteer(this.roll - this.tiltZero, settings.sensitivity);
-    else if (settings.scheme === 'auto') steer = -this.half;
+    else if (settings.scheme === 'auto') steer = this.half;
     else steer = (this.pressed.has('left') ? 1 : 0) - (this.pressed.has('right') ? 1 : 0);
     // Taps are eased like keys; a thumb or a tilt is already smooth.
     const digital = settings.scheme === 'buttons' || settings.scheme === 'auto';
@@ -224,77 +268,112 @@ export class TouchControls {
     return state;
   }
 
-  private down(e: PointerEvent) {
-    const el = (e.target as HTMLElement).closest<HTMLElement>('.pad');
+  /** Every touch message lists all fingers on the glass. That list decides what is pressed. */
+  private listenTouches() {
+    const compare = (e: TouchEvent) => {
+      const onGlass = Array.from(e.touches, (t) => t.identifier);
+      if (this.grab && !onGlass.includes(this.grab.finger)) this.grab = null;
+      if (this.fingers.keep(onGlass)) this.refresh();
+    };
+    // On the window and before anybody else: any other finger that touches or moves clears a lost one.
+    for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const) window.addEventListener(type, compare, { capture: true, passive: true });
+    this.root.addEventListener(
+      'touchstart',
+      (e) => {
+        // Otherwise a long press may select, magnify or swipe the page away and take the finger from the game.
+        e.preventDefault();
+        for (const t of e.changedTouches) if (this.root.contains(t.target as Node)) this.down(t.identifier, t.target as HTMLElement, t.clientX, t.clientY);
+      },
+      { passive: false },
+    );
+    this.root.addEventListener(
+      'touchmove',
+      (e) => {
+        e.preventDefault();
+        for (const t of e.changedTouches) this.move(t.identifier, t.clientX, t.clientY);
+      },
+      { passive: false },
+    );
+    // Turned, covered by a call or another window: whatever was held is not held any more.
+    for (const type of ['blur', 'pagehide', 'orientationchange']) window.addEventListener(type, () => this.release());
+  }
+
+  /** A mouse or a pen on a device with a touch screen. Fingers are heard as touches. */
+  private listenMouse() {
+    this.root.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') return;
+      e.preventDefault();
+      this.root.setPointerCapture(e.pointerId);
+      this.down(MOUSE, e.target as HTMLElement, e.clientX, e.clientY);
+    });
+    this.root.addEventListener('pointermove', (e) => {
+      if (e.pointerType !== 'touch') this.move(MOUSE, e.clientX, e.clientY);
+    });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+      this.root.addEventListener(type, (e) => {
+        if (e.pointerType === 'touch') return;
+        if (this.grab?.finger === MOUSE) this.grab = null;
+        this.fingers.up(MOUSE);
+        this.refresh();
+      });
+    }
+  }
+
+  private down(finger: number, target: HTMLElement, x: number, y: number) {
+    const el = target.closest<HTMLElement>('.pad');
     const id = el?.dataset.id as ControlId | undefined;
-    e.preventDefault();
     if (this.arranging) {
       if (id && el) {
         const r = el.getBoundingClientRect();
-        this.grab = { id, pointer: e.pointerId, dx: e.clientX - (r.left + r.width / 2), dy: e.clientY - (r.top + r.height / 2) };
-        this.root.setPointerCapture(e.pointerId);
+        this.grab = { id, finger, dx: x - (r.left + r.width / 2), dy: y - (r.top + r.height / 2) };
       }
       this.picked = id ?? null;
       this.apply();
       this.onArrange(this.picked);
       return;
     }
-    if (!id) {
-      if (this.settings.scheme === 'auto') {
-        this.fingers.set(e.pointerId, 'steer');
-        this.half = e.clientX < window.innerWidth / 2 ? -1 : 1;
-      }
-      return;
-    }
-    this.root.setPointerCapture(e.pointerId);
-    this.fingers.set(e.pointerId, id);
-    this.pressed.add(id);
-    el!.classList.add('on');
-    if (id === 'steer') this.steerTo(e);
+    if (id) this.fingers.down(finger, id);
+    else if (this.settings.scheme === 'auto') this.fingers.down(finger, x < window.innerWidth / 2 ? 'left' : 'right');
+    else return;
+    this.refresh();
+    if (id === 'steer') this.steerTo(x);
   }
 
-  private move(e: PointerEvent) {
-    if (this.grab?.pointer === e.pointerId) {
-      this.dragTo(e);
+  private move(finger: number, x: number, y: number) {
+    if (this.grab?.finger === finger) {
+      this.dragTo(x, y);
       return;
     }
-    const id = this.fingers.get(e.pointerId);
-    if (id === 'steer' && this.settings.scheme === 'wheel') this.steerTo(e);
-    else if (id === 'left' || id === 'right') {
+    const id = this.fingers.at(finger);
+    if (id === 'steer') this.steerTo(x);
+    else if (this.settings.scheme === 'buttons' && (id === 'left' || id === 'right')) {
       // Sliding the thumb across both arrows changes direction without lifting it.
       const other = id === 'left' ? 'right' : 'left';
       const r = this.nodes.get(other)!.getBoundingClientRect();
-      if (e.clientX > r.left && e.clientX < r.right) {
-        this.fingers.set(e.pointerId, other);
-        this.press(id, false);
-        this.press(other, true);
+      if (x > r.left && x < r.right) {
+        this.fingers.down(finger, other);
+        this.refresh();
       }
     }
   }
 
-  private up(e: PointerEvent) {
-    if (this.grab?.pointer === e.pointerId) this.grab = null;
-    const id = this.fingers.get(e.pointerId);
-    if (!id) return;
-    this.fingers.delete(e.pointerId);
-    if ([...this.fingers.values()].includes(id)) return;
-    this.press(id, false);
-    if (id === 'steer') {
-      this.thumb = 0;
-      this.half = 0;
-      this.drawKnob();
+  /** What is pressed is always worked out from the fingers, never remembered separately. */
+  private refresh() {
+    for (const [id, el] of this.nodes) {
+      const on = this.fingers.holds(id);
+      if (on) this.pressed.add(id);
+      else this.pressed.delete(id);
+      el.classList.toggle('on', on);
     }
+    const side = this.fingers.side();
+    this.half = side === 'left' ? 1 : side === 'right' ? -1 : 0;
+    if (!this.pressed.has('steer')) this.thumb = 0;
+    this.drawKnob();
   }
 
-  private press(id: ControlId, on: boolean) {
-    if (on) this.pressed.add(id);
-    else this.pressed.delete(id);
-    this.nodes.get(id)!.classList.toggle('on', on);
-  }
-
-  private steerTo(e: PointerEvent) {
+  private steerTo(x: number) {
     const r = this.nodes.get('steer')!.getBoundingClientRect();
-    this.thumb = clamp((e.clientX - (r.left + r.width / 2)) / (r.width * 0.42), -1, 1);
+    this.thumb = clamp((x - (r.left + r.width / 2)) / (r.width * 0.42), -1, 1);
     this.drawKnob();
   }
 
@@ -319,17 +398,17 @@ export class TouchControls {
     this.apply();
   }
 
-  private dragTo(e: PointerEvent) {
+  private dragTo(pointX: number, pointY: number) {
     const { id, dx, dy } = this.grab!;
     const H = window.innerHeight;
     const W = window.innerWidth;
     const unit = Math.min(H, W * 0.62);
-    const x = e.clientX - dx;
+    const x = pointX - dx;
     const s = this.settings.layout[id];
     // A control belongs to the half it stands in, so it stays under the thumb on a wider phone.
     s.side = x < W / 2 ? 'left' : 'right';
     s.x = (s.side === 'left' ? x : W - x) / unit;
-    s.y = (H - (e.clientY - dy)) / unit;
+    s.y = (H - (pointY - dy)) / unit;
     this.apply();
     this.onArrange(id);
   }

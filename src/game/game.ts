@@ -25,7 +25,7 @@ import { SEASON_LABELS, WEATHER_LABELS } from '../world/climate';
 import { newSample, type GroundSample } from '../world/terrain';
 import { Air } from './air';
 import { Feedback } from './feedback';
-import { goFullScreen, touchHint, wakeTilt } from './phone';
+import { goFullScreen, onTap, touchHint, wakeTilt } from './phone';
 import { Rescue } from './rescue';
 import { createSession, disposeSession, type Session, type SessionOptions } from './session';
 import { TimedRun } from './timedRun';
@@ -98,10 +98,7 @@ export class Game {
     this.controls = new Controls((a) => this.act(a));
     this.touch = new TouchControls(this.settings);
     document.body.classList.toggle('touch', this.fingers);
-    document.getElementById('quick')!.addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act]');
-      if (b) this.act(b.dataset.act as Action);
-    });
+    onTap(document.getElementById('quick')!, (b) => this.act(b.dataset.act as Action));
     let painted = this.settings.livery;
     this.menu = new Menu(this.settings, this.stats, this.touch, this.fingers, {
       startFree: () => this.startFree(),

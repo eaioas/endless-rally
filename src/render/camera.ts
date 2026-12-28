@@ -53,6 +53,10 @@ export class ChaseCamera {
   update(dt: number, car: Car, position: Vector3, rotation: Quaternion, ground: (x: number, z: number) => number) {
     this.time += dt;
     const speed = car.velocity.length();
+    const cam = this.camera;
+    // An upright phone is narrow: its lens is always open until the road ahead fits across it.
+    const rest = cam.aspect < 1 ? clamp((Math.atan(Math.tan(0.44) / cam.aspect) * 360) / Math.PI, 60, 98) : 60;
+    const fov = Math.max(rest, lerp(60, this.view === 'chase' ? 82 : 90, clamp(speed / 52, 0, 1) ** 1.15));
     this.shake *= Math.exp(-6 * dt);
     const rough = car.grounded ? car.wheels[2].surface.rough * clamp((speed - 12) / 35, 0, 1) : 0;
     const wobble = this.shake * Math.sin(this.time * 47) + rough * 1.6 * Math.sin(this.time * 31) * Math.sin(this.time * 13.7);
@@ -78,8 +82,10 @@ export class ChaseCamera {
       const wanted = car.heading + clamp(drift, -0.9, 0.9) * 0.5 * moving;
       this.yaw += wrap(wanted - this.yaw) * (1 - Math.exp(-lerp(3.2, 6.5, moving) * dt));
       this.height += (position.y - this.height) * (1 - Math.exp(-11 * dt));
-      const back = lerp((far ? 8.8 : 5.7) + speed * 0.008 + this.pull * 0.055, 4.7, this.close);
-      const rise = lerp((far ? 3.4 : 1.95) + this.dip, 1.05, this.close);
+      // The lens opens with speed and would make the car small, so the near camera moves in as much: the car keeps its size.
+      const opened = (fov - rest) / 22;
+      const back = lerp(far ? 8.8 + speed * 0.008 + this.pull * 0.055 : lerp(5.7, 3.45, opened) + this.pull * 0.03, 4.7, this.close);
+      const rise = lerp((far ? 3.4 : lerp(1.95, 1.7, opened)) + this.dip, 1.05, this.close);
       const sin = Math.sin(this.yaw + this.orbit);
       const cos = Math.cos(this.yaw + this.orbit);
       this.eye.set(position.x - sin * back, this.height + rise, position.z - cos * back);
@@ -89,10 +95,6 @@ export class ChaseCamera {
       this.up.set(0, 1, 0);
     }
 
-    const cam = this.camera;
-    let fov = lerp(60, 90, clamp(speed / 52, 0, 1) ** 1.15);
-    // An upright phone is narrow: open the lens until the road ahead fits across it.
-    if (cam.aspect < 1) fov = clamp((Math.atan(Math.tan(0.44) / cam.aspect) * 360) / Math.PI, fov, 98);
     if (Math.abs(cam.fov - fov) > 0.05) {
       cam.fov += (fov - cam.fov) * (1 - Math.exp(-4 * dt));
       cam.updateProjectionMatrix();

@@ -25,3 +25,22 @@ export function goFullScreen() {
     .then(() => lock?.call(screen.orientation, 'landscape'))
     .catch(() => {});
 }
+
+/**
+ * Buttons that must answer while another finger holds the gas: browsers make a click only from
+ * a finger that is alone on the screen, so here the lifted finger itself counts as a tap.
+ */
+export function onTap(root: HTMLElement, act: (button: HTMLButtonElement) => void) {
+  const button = (node: EventTarget | Element | null) => (node as HTMLElement | null)?.closest?.<HTMLButtonElement>('button') ?? null;
+  root.addEventListener('touchend', (e) => {
+    // The click that follows a lone tap would press the button twice.
+    if (e.cancelable) e.preventDefault();
+    const t = e.changedTouches[0];
+    const b = button(t.target);
+    if (b && b === button(document.elementFromPoint(t.clientX, t.clientY))) act(b);
+  });
+  root.addEventListener('click', (e) => {
+    const b = button(e.target);
+    if (b) act(b);
+  });
+}
