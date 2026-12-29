@@ -23,8 +23,8 @@ export interface Ford {
 }
 
 /** How likely lakes and fords are in every country. */
-const LAKES: LandMix = { forest: 0.62, steppe: 0.3, lakes: 0.98, taiga: 0.6, red: 0.1, desert: 0.3, jungle: 0.5, canyon: 0, sea: 0, city: 0 };
-const FORDS: LandMix = { forest: 0.92, steppe: 0.6, lakes: 1, taiga: 0.95, red: 0.35, desert: 0, jungle: 1, canyon: 0.5, sea: 0, city: 0 };
+const LAKES: LandMix = { forest: 0.62, steppe: 0.3, lakes: 0.98, taiga: 0.6, red: 0.1, desert: 0.3, jungle: 0.5, canyon: 0, sea: 0, city: 0, savanna: 0.42 };
+const FORDS: LandMix = { forest: 0.92, steppe: 0.6, lakes: 1, taiga: 0.95, red: 0.35, desert: 0, jungle: 1, canyon: 0.5, sea: 0, city: 0, savanna: 0.4 };
 
 const DRYSHOD = landMix({ sea: 1, city: 1 });
 /** Nobody lives there any more. */
@@ -73,6 +73,7 @@ const FIELDS: Partial<Record<LandName, [Plot, number][]>> = {
   canyon: [],
   sea: [],
   city: [],
+  savanna: [],
 };
 
 /** Lakes, streams and fields. They follow from the finished road and never change its shape. */

@@ -23,6 +23,7 @@ export interface Surroundings {
   /** How much of a desert or a jungle this is: other creatures live there. */
   desert: number;
   jungle: number;
+  savanna: number;
   /** The frozen sea, 0..1; how much of it is clear ice; how near its ship lies, and whether that is made of steel; seals around. */
   sea: number;
   glass: number;
@@ -92,8 +93,13 @@ const CALLERS: Caller[] = [
   { anywhere: true, voice: 'parrot', often: (p) => 11 * day(p) * p.jungle, from: 20, to: 150, level: 0.5 },
   { anywhere: true, voice: 'toucan', often: (p) => 6 * day(p) * p.jungle, from: 50, to: 220, level: 0.5 },
   { anywhere: true, voice: 'monkey', often: (p) => 4.5 * (1 - p.dark * 0.7) * (1 - p.rain * 0.7) * p.jungle, from: 70, to: 320, level: 0.75 },
-  { anywhere: true, voice: 'elephant', often: (p) => 1 * p.jungle, from: 150, to: 420, level: 0.85 },
-  { anywhere: true, voice: 'cicada', often: (p) => (1 - p.rain) * (22 * p.jungle + 7 * p.desert * (1 - p.dark)), from: 8, to: 45, level: 0.17 },
+  { anywhere: true, voice: 'elephant', often: (p) => p.jungle + 0.8 * p.savanna, from: 150, to: 420, level: 0.85 },
+  { anywhere: true, voice: 'cicada', often: (p) => (1 - p.rain) * (22 * p.jungle + (7 * p.desert + 12 * p.savanna) * (1 - p.dark)), from: 8, to: 45, level: 0.17 },
+  { anywhere: true, voice: 'lion', often: (p) => p.savanna * (0.45 + 1.7 * p.dark), from: 130, to: 480, level: 0.95 },
+  { anywhere: true, voice: 'hyena', often: (p) => 2.4 * p.savanna * p.dark, from: 120, to: 420, level: 0.7 },
+  { anywhere: true, voice: 'zebra', often: (p) => 3.4 * p.savanna * (1 - 0.6 * p.dark), from: 50, to: 240, level: 0.5 },
+  { anywhere: true, voice: 'dove', often: (p) => 7 * p.savanna * day(p), from: 25, to: 150, level: 0.4 },
+  { anywhere: true, voice: 'weaver', often: (p) => 8 * p.savanna * day(p), from: 12, to: 80, level: 0.34 },
   { anywhere: true, voice: 'camel', often: (p) => 1.8 * p.desert * (1 - p.dark), from: 60, to: 260, level: 0.7 },
   { anywhere: true, voice: 'iceSong', often: (p) => 7 * p.sea * p.glass, from: 60, to: 420, level: 0.6 },
   { anywhere: true, voice: 'iceCrack', often: (p) => p.sea * (2.2 + 2.4 * p.melt), from: 60, to: 380, level: 0.7 },
@@ -300,7 +306,7 @@ export class Ambience {
   /** dt = seconds since the last call. A few times a second is enough. */
   update(dt: number, p: Surroundings) {
     this.time += dt;
-    const home = 1 - Math.min(1, p.desert + p.jungle + p.sea);
+    const home = 1 - Math.min(1, p.desert + p.jungle + p.savanna + p.sea);
     const t = this.ctx.currentTime;
     const set = (param: AudioParam, v: number, time = 0.5) => param.setTargetAtTime(v, t, time);
     const s = this.time;
@@ -317,8 +323,10 @@ export class Ambience {
     set(b.gustL.filter.frequency, 300 + 260 * gust * w);
     set(b.gustR.filter.frequency, 330 + 280 * other * w);
     // Dry autumn leaves rattle higher and louder than green ones.
-    set(b.leavesL.gain.gain, 0.055 * w * green * (0.25 + p.forest) * gust ** 2 * (1 + p.season.autumn * 0.7));
-    set(b.leavesR.gain.gain, 0.055 * w * green * (0.25 + p.forest) * other ** 2 * (1 + p.season.autumn * 0.7));
+    // High dry grass rustles like leaves.
+    const rustle = Math.max(p.forest, 0.75 * p.savanna);
+    set(b.leavesL.gain.gain, 0.055 * w * green * (0.25 + rustle) * gust ** 2 * (1 + p.season.autumn * 0.7));
+    set(b.leavesR.gain.gain, 0.055 * w * green * (0.25 + rustle) * other ** 2 * (1 + p.season.autumn * 0.7));
     set(b.leavesL.filter.frequency, lerp(3000, 4800, p.season.autumn));
     // Winter wind sings in bare branches and wires.
     const howl = p.season.winter * clamp(p.wind * 1.3, 0.12, 1) * (1 - 0.45 * p.sea) + p.town * (1 - p.season.winter) * clamp(0.1 + p.wind * 0.7, 0, 0.6);

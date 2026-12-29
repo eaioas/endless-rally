@@ -1,7 +1,7 @@
 import { BoxGeometry, ConeGeometry, IcosahedronGeometry, type BufferGeometry } from 'three';
 import { bar, merge, paint, taper } from '../shapes';
 
-export type SpeciesName = 'deer' | 'fox' | 'hare' | 'cow' | 'sheep' | 'camel' | 'elephant' | 'monkey' | 'goat' | 'bear' | 'seal';
+export type SpeciesName = 'deer' | 'fox' | 'hare' | 'cow' | 'sheep' | 'camel' | 'elephant' | 'monkey' | 'goat' | 'bear' | 'seal' | 'giraffe' | 'zebra' | 'antelope' | 'lion' | 'lioness';
 
 export interface Species {
   body: BufferGeometry;
@@ -27,6 +27,21 @@ export function makeSpecies(): Record<SpeciesName, Species> {
   const grey = 0x8b8983;
   const fur = 0x7a5236;
   const cream = 0xfff6e2;
+  const [sand, patch] = [0xe3b266, 0xa4622f];
+  const [white, black] = [0xf6f2e8, 0x2a2624];
+  const impala = 0xdc9a58;
+  const tawny = 0xcf9a56;
+  const paw = (c: number) => merge([box(0.15, 0.15, 0.62, 0, -0.06, 0.2, c), box(0.17, 0.13, 0.16, 0, -0.07, 0.52, c)]);
+  const cat = (c: number) => [
+    taper(0.05, 0.62, [0.31, 0.6, -0.85], [0.21, 0.55, -0.72], c),
+    taper(0.4, 0.98, [0.22, 0.78, 0.35], [0.15, 0.86, 0.5], c),
+    box(0.32, 0.3, 0.34, 0, 0.96, 0.9, c),
+    box(0.2, 0.17, 0.18, 0, 0.88, 1.12, 0xecd2a0),
+    box(0.1, 0.06, 0.05, 0, 0.95, 1.21, black),
+    ...[1, -1].flatMap((s) => [box(0.1, 0.1, 0.06, s * 0.15, 1.13, 0.84, c), box(0.05, 0.05, 0.03, s * 0.1, 1.0, 1.075, black)]),
+    bar([0, 0.3, -0.8], [0.5, 0.1, -1.25], 0.035, c),
+    bar([0.5, 0.1, -1.25], [0.72, 0.12, -1.05], 0.06, 0x5f3a20),
+  ];
   return {
     deer: {
       body: merge([
@@ -197,6 +212,89 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 3,
       shy: 24,
       leap: 0.07,
+    },
+    giraffe: {
+      body: merge([
+        // The back falls away from the shoulders, and the neck is longer than the legs.
+        taper(1.95, 2.95, [0.36, 0.8, -0.8], [0.26, 0.78, -0.62], sand),
+        taper(2.5, 3.2, [0.27, 0.85, 0.25], [0.2, 0.92, 0.45], sand),
+        taper(2.75, 4.95, [0.2, 1.05, 0.5], [0.11, 1.62, 1.36], sand),
+        box(0.22, 0.24, 0.62, 0, 5.02, 1.74, sand),
+        box(0.18, 0.16, 0.2, 0, 4.94, 2.04, 0xf0d9ac),
+        ...[1, -1].flatMap((s) => [bar([s * 0.06, 5.1, 1.55], [s * 0.08, 5.36, 1.5], 0.025, patch), box(0.07, 0.07, 0.07, s * 0.08, 5.38, 1.5, black), box(0.18, 0.07, 0.05, s * 0.18, 5.08, 1.48, sand), box(0.03, 0.05, 0.06, s * 0.12, 5.07, 1.8, black)]),
+        // Patches of every size, on both flanks and up the neck.
+        ...[1, -1].flatMap((s) => [[2.65, 0.5, 0.34, 0.42], [2.62, 0.02, 0.36, 0.4], [2.6, -0.42, 0.34, 0.34], [2.22, 0.34, 0.26, 0.36], [2.2, -0.12, 0.28, 0.4], [2.24, -0.56, 0.26, 0.26]].map(([y, z, h, l]) => box(0.04, h, l, s * (0.36 - (y - 1.95) * 0.1), y, z, patch))),
+        ...[0, 1, 2, 3, 4].map((i) => box(0.4 - i * 0.045, 0.24, 0.3 - i * 0.02, 0, 3.05 + i * 0.38, 0.92 + i * 0.125, patch)),
+        bar([0, 3.2, 0.42], [0, 4.95, 1.3], 0.04, patch),
+        bar([0, 2.6, -0.72], [0, 1.75, -0.9], 0.03, sand),
+        box(0.09, 0.3, 0.09, 0, 1.62, -0.92, black),
+      ]),
+      leg: leg(0.15, 1.98, sand, 0x5b4633),
+      hips: legs(0.21, 2.0, 0.6),
+      run: 9,
+      shy: 26,
+      leap: 0.12,
+    },
+    // Both lie like the ones in front of old museums. They have seen cars before.
+    lion: {
+      body: merge([
+        ...cat(tawny),
+        paint(new IcosahedronGeometry(0.42, 1).scale(1, 1.1, 0.72).translate(0, 0.86, 0.56), 0x8a4d26),
+        paint(new IcosahedronGeometry(0.31, 1).scale(1, 1.05, 0.7).translate(0, 0.92, 0.69), 0xb8702f),
+      ]),
+      leg: paw(tawny),
+      hips: [[0.24, 0.16, 0.72], [-0.24, 0.16, 0.72], [0.34, 0.16, -0.62], [-0.34, 0.16, -0.62]],
+      run: 0,
+      shy: 0,
+      leap: 0,
+    },
+    lioness: {
+      body: merge(cat(0xd8ab6a)),
+      leg: paw(0xd8ab6a),
+      hips: [[0.2, 0.15, 0.7], [-0.2, 0.15, 0.7], [0.31, 0.15, -0.6], [-0.31, 0.15, -0.6]],
+      run: 0,
+      shy: 0,
+      leap: 0,
+    },
+    zebra: {
+      body: merge([
+        taper(0.78, 1.42, [0.28, 0.7, -0.72], [0.23, 0.66, -0.68], white),
+        taper(1.15, 1.85, [0.15, 0.85, 0.42], [0.1, 1.12, 0.78], white),
+        box(0.2, 0.26, 0.5, 0, 1.78, 1.12, white),
+        box(0.18, 0.19, 0.14, 0, 1.72, 1.42, black),
+        ...[1, -1].map((s) => box(0.05, 0.16, 0.05, s * 0.08, 1.97, 0.92, white)),
+        // Stripes go right around: a little wider than the body, a little further in at the top.
+        ...[-0.6, -0.38, -0.16, 0.06, 0.28, 0.5].map((z) => taper(0.8, 1.44, [0.29, z + 0.05, z - 0.05], [0.24, z + 0.04, z - 0.04], black)),
+        ...[0, 1, 2].map((i) => box(0.28 - i * 0.045, 0.07, 0.36, 0, 1.36 + i * 0.17, 0.74 + i * 0.09, black)),
+        ...[1, -1].flatMap((s) => [box(0.05, 0.5, 0.04, s * 0.17, 1.1, -0.72, black), box(0.05, 0.42, 0.04, s * 0.085, 1.06, -0.72, black)]),
+        box(0.21, 0.27, 0.05, 0, 1.78, 1.02, black),
+        box(0.21, 0.27, 0.05, 0, 1.78, 1.2, black),
+        bar([0, 1.42, 0.45], [0, 1.95, 0.8], 0.05, black),
+        bar([0, 1.32, -0.7], [0, 0.85, -0.82], 0.035, black),
+      ]),
+      leg: merge([box(0.12, 0.8, 0.12, 0, -0.4, 0, white), ...[0.12, 0.3, 0.48].map((y) => box(0.13, 0.07, 0.13, 0, -y, 0, black)), box(0.13, 0.11, 0.14, 0, -0.76, 0.01, black)]),
+      hips: legs(0.17, 0.82, 0.52),
+      run: 11,
+      shy: 28,
+      leap: 0.22,
+    },
+    antelope: {
+      body: merge([
+        taper(0.66, 1.04, [0.15, 0.44, -0.48], [0.13, 0.4, -0.44], impala),
+        box(0.27, 0.1, 0.8, 0, 0.67, 0, 0xf6ead2),
+        ...[1, -1].map((s) => box(0.03, 0.09, 0.7, s * 0.15, 0.78, 0, 0x4a3022)),
+        taper(0.92, 1.42, [0.08, 0.52, 0.28], [0.06, 0.68, 0.5], impala),
+        box(0.14, 0.16, 0.3, 0, 1.45, 0.72, impala),
+        box(0.09, 0.08, 0.06, 0, 1.41, 0.88, black),
+        box(0.12, 0.16, 0.05, 0, 0.92, -0.49, 0xf6ead2),
+        // Horns like a lyre.
+        ...[1, -1].flatMap((s) => [bar([s * 0.04, 1.52, 0.62], [s * 0.15, 1.78, 0.52], 0.022, black), bar([s * 0.15, 1.78, 0.52], [s * 0.08, 2.05, 0.5], 0.018, black), box(0.1, 0.05, 0.04, s * 0.12, 1.52, 0.6, impala)]),
+      ]),
+      leg: leg(0.065, 0.7, 0xd2904e, black),
+      hips: legs(0.1, 0.71, 0.34),
+      run: 13,
+      shy: 34,
+      leap: 0.75,
     },
     goat: {
       body: merge([

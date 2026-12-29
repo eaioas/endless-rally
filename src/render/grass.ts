@@ -33,6 +33,9 @@ const YOUNG = hex(0x86b548);
 const STUBBLE = hex(0xc9a55e);
 const SUNFLOWER = hex(0xffc21f);
 const WITHERED = hex(0x6b4a2c);
+const RAINED = [hex(0xa9c65c), hex(0x74a240)];
+/** Grass as high as the bonnet, dry or with some green left in it. */
+const PLAINS = { acacia: [hex(0xe3ca86), hex(0xc7a45c)], baobab: [hex(0xcfb872), hex(0xa0a25a)] };
 const FERN = hex(0x3f7a35);
 const REED = hex(0x93a04c);
 const DRY = hex(0xbfae83);
@@ -72,9 +75,11 @@ const VERTEX_BODY = /* glsl */ `
   float t = info.x;
   float bloom = max(aBloom.w, 0.0);
   float fern = step(aBloom.w, -0.5);
+  float stalk = step(aBloom.w, -0.1) * (1.0 - fern);
   vec3 p = position;
   if (info.w > 0.5) p = p * bloom + vec3(0.0, 0.52, 0.0);
   p.xz += info.yz * t * fern * 0.5 * (1.0 - info.w);
+  p.xz *= 1.0 - 0.36 * stalk;
   p.y *= 1.0 - fern * 0.25;
   float turnC = cos(aTint.w);
   float turnS = sin(aTint.w);
@@ -123,7 +128,7 @@ export class Grass {
   private reach = 0;
   private dense = 0;
   private readonly g = newSample();
-  private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
+  private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0, rains: 0 };
   private readonly lands: LandMix = landMix({ forest: 1 });
   private readonly mix: SeasonMix = { summer: 0, autumn: 0, winter: 0, spring: 0 };
   private readonly tint = new Color();
@@ -197,7 +202,9 @@ export class Grass {
     const route = world.routeAt(oz + PATCH / 2);
     const mix = world.climate.mix(route, this.mix);
     const touch = world.climate.touch(route, this.touch);
-    const { red, steppe, desert, jungle, canyon, sea, city } = t.lands.mix(route, this.lands);
+    const { red, steppe, desert, jungle, canyon, sea, city, savanna } = t.lands.mix(route, this.lands);
+    const plains = PLAINS[t.lands.look(route).savanna];
+    const golden = t.lands.look(route).savanna === 'acacia';
     const sandstone = canyon > 0 && t.lands.look(route).canyon === 'red' ? canyon : 0;
     let n = 0;
     let low = Infinity;
@@ -234,10 +241,23 @@ export class Grass {
       const green = desert > 0 ? Math.max(1 - desert, t.land.oasis(x, z, route)) : 1;
       if (green < 1 && c * 0.96 + 0.02 > green) continue;
       if (sea > 0 && (c * 7.3) % 1 < sea * 1.8) continue;
-      let scale = lerp(0.65, 1.35, b) * (0.7 + lush * 0.5) * (1 + 0.4 * steppe + 0.45 * jungle);
+      let scale = lerp(0.65, 1.35, b) * (0.7 + lush * 0.5) * (1 + 0.4 * steppe + 0.45 * jungle + (golden ? 1.25 : 0.75) * savanna);
+      // Red earth looks out between the tufts under the baobabs.
+      if (savanna > 0 && !golden && wild && !shore && a > 1 - 0.45 * savanna) continue;
       if (creeps) scale *= 0.62;
       let flower = 0;
       this.groundColor(x, z, tint);
+      if (savanna > 0) {
+        tint.lerp(bloom.copy(plains[0]).lerp(plains[1], clamp(0.2 + 0.8 * c * (1.3 - lush), 0, 1)), savanna * 0.92);
+        if (touch.rains > 0) tint.lerp(bloom.copy(RAINED[0]).lerp(RAINED[1], c), touch.rains * 0.85);
+        // Nobody lets it grow between the houses.
+        if (plot === 'village' && savanna > 0.5) {
+          if (a > 0.3) continue;
+          scale *= 0.4;
+        }
+        // Beside the road it is trodden and grazed.
+        if (gap < 2.2) scale *= lerp(1, lerp(0.5, 1, clamp(gap / 2.2, 0, 1)), savanna);
+      }
 
       if (shore) {
         tint.lerp(REED, 0.75);
@@ -253,9 +273,11 @@ export class Grass {
         bloom.copy(SUNFLOWER).lerp(WITHERED, mix.autumn);
       } else {
         const forest = t.noise(x / 230 + 90, z / 230);
-        const blooming = (mix.spring + mix.summer * 0.7) * (1 + touch.bloom * 0.9) * (1 - touch.heat * 0.7) * (1 - red * 0.8);
+        const blooming = (mix.spring + mix.summer * 0.7) * (1 + touch.bloom * 0.9) * (1 - touch.heat * 0.7) * (1 - red * 0.8) * (1 - savanna * (1 - 0.6 * touch.rains));
         if (plot === 'pasture') scale *= 0.7;
-        if (plot === 'wild' && ((forest > 0.15 && c < 0.13 && gap > 3) || c < jungle * 0.5)) {
+        // Long thin stalks instead of large tufts.
+        if (savanna > 0.5) flower = -0.25;
+        if (plot === 'wild' && ((forest > 0.15 && c < 0.13 && gap > 3 && savanna < 0.5) || c < jungle * 0.5)) {
           // Ferns in the shade of the forest.
           tint.lerp(mix.autumn > 0.5 ? LEAVES[0] : FERN, 0.7);
           scale = lerp(1.2, 1.9, b);
@@ -264,7 +286,7 @@ export class Grass {
           // Flowers of one kind keep together.
           const kind = Math.floor((t.noise2(x / 26, z / 26) * 0.5 + 0.5) * 3.2 + c * 6) % FLOWERS.length;
           bloom.copy(FLOWERS[kind]);
-          flower = lerp(0.45, 0.85, b);
+          flower = lerp(0.45, 0.85, b) * (savanna > 0.5 ? 0.45 : 1);
         } else if (mix.autumn > 0.3 && c > 0.8) {
           bloom.copy(LEAVES[Math.floor(a * 97) % 3]);
           tint.lerp(bloom, 0.65);

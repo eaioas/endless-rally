@@ -20,7 +20,7 @@ export class Air {
   readonly mood = newMood();
   readonly weather: Weather = { fall: 0, fog: 0, cloud: 0, wind: 0, storm: 0, dust: 0 };
   readonly season: SeasonMix = { summer: 1, autumn: 0, winter: 0, spring: 0 };
-  readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
+  readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0, rains: 0 };
   private readonly lands = landMix();
   private flash = 0;
   private nextFlash = 4;

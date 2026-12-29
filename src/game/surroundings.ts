@@ -1,13 +1,15 @@
 import type { Surroundings } from '../audio/ambience';
 import { clamp } from '../core/rng';
+import { landMix } from '../world/lands';
 import { STRETCH } from '../world/props';
 import type { World } from '../world/world';
 import type { Touch } from '../world/year';
 import type { Air } from './air';
 
-const around: Surroundings = { season: { summer: 0, autumn: 0, winter: 0, spring: 0 }, dark: 0, early: 0, rain: 0, wind: 0, forest: 0, field: 0, water: 0, stream: 0, village: 0, desert: 0, jungle: 0, sea: 0, glass: 0, wreck: 0, steel: false, seals: 0, town: 0, works: false, ferris: 0, melt: 0, pasture: 0, fall: 0, fallSide: 0, gorge: 0, rope: 0, girder: 0, speed: 0 };
+const around: Surroundings = { season: { summer: 0, autumn: 0, winter: 0, spring: 0 }, dark: 0, early: 0, rain: 0, wind: 0, forest: 0, field: 0, water: 0, stream: 0, village: 0, desert: 0, jungle: 0, savanna: 0, sea: 0, glass: 0, wreck: 0, steel: false, seals: 0, town: 0, works: false, ferris: 0, melt: 0, pasture: 0, fall: 0, fallSide: 0, gorge: 0, rope: 0, girder: 0, speed: 0 };
 
-const touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
+const SAVANNA = landMix({ savanna: 1 });
+const touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0, rains: 0 };
 
 /** What can be heard from where the car is: the wood, the fields, the nearest water and houses. */
 export function surroundings(world: World, air: Air, x: number, z: number, s: number, speed: number): Surroundings {
@@ -24,8 +26,9 @@ export function surroundings(world: World, air: Air, x: number, z: number, s: nu
   const { dry, wet } = climate.nature(s);
   around.desert = dry;
   around.jungle = wet;
+  around.savanna = terrain.lands.value(s, SAVANNA);
   // No leaves rustle over the sand, in the jungle they do everywhere.
-  around.forest = Math.max(around.forest, wet) * (1 - dry);
+  around.forest = Math.max(around.forest, wet) * (1 - dry) * (1 - 0.8 * around.savanna);
   // Over the ice there is only the wind.
   const sea = terrain.sea.share(s);
   around.forest *= 1 - sea;

@@ -4,6 +4,7 @@ import { canyonParts } from './canyonShapes';
 import { deedParts } from './deedShapes';
 import { hotParts } from './hotShapes';
 import { cityParts } from './cityShapes';
+import { savannaParts } from './savannaShapes';
 import { iceParts } from './iceShapes';
 import { beads, blob, box, branch, crown, merge, paint, pole, soften } from './shapes';
 import { villageParts } from './villageShapes';
@@ -267,6 +268,7 @@ export function propParts(): Part[] {
     },
     ...newPlants(),
     ...hotParts(),
+    ...savannaParts(),
     ...canyonParts(),
     ...iceParts(),
     ...cityParts(),

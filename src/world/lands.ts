@@ -1,36 +1,40 @@
 import { hashInts, lerp, mulberry32, smoothstep } from '../core/rng';
 
 /** Countries the endless road runs through. Each has its own trees, fields, colours and settlements. */
-export type LandName = 'forest' | 'steppe' | 'lakes' | 'taiga' | 'red' | 'desert' | 'jungle' | 'canyon' | 'sea' | 'city';
-export const LANDS: LandName[] = ['forest', 'steppe', 'lakes', 'taiga', 'red', 'desert', 'jungle', 'canyon', 'sea', 'city'];
-/** Came later than the others: it takes the place of an ordinary country here and there, so that all roads known before stay as they were. */
-const LATER: LandName[] = ['city'];
+export type LandName = 'forest' | 'steppe' | 'lakes' | 'taiga' | 'red' | 'desert' | 'jungle' | 'canyon' | 'sea' | 'city' | 'savanna';
+export const LANDS: LandName[] = ['forest', 'steppe', 'lakes', 'taiga', 'red', 'desert', 'jungle', 'canyon', 'sea', 'city', 'savanna'];
+/** Came later than the others: they take the place of an ordinary country here and there, so that all roads known before stay as they were. */
+const LATER: LandName[] = ['city', 'savanna'];
 const ORDINARY: LandName[] = ['forest', 'steppe', 'lakes', 'taiga'];
 /** How many of the places that would suit a town have one. */
 const TOWNS = 0.45;
-const LAND_LABELS: Record<LandName, string> = { forest: 'Перелески', steppe: 'Степь', lakes: 'Озёрный край', taiga: 'Тайга', red: 'Красные скалы', desert: 'Пустыня', jungle: 'Джунгли', canyon: 'Каньон', sea: 'Замёрзшее море', city: 'Заброшенный город' };
+/** The same for a savanna, of the places that are left. */
+const SAVANNAS = 0.5;
+const LAND_LABELS: Record<LandName, string> = { forest: 'Перелески', steppe: 'Степь', lakes: 'Озёрный край', taiga: 'Тайга', red: 'Красные скалы', desert: 'Пустыня', jungle: 'Джунгли', canyon: 'Каньон', sea: 'Замёрзшее море', city: 'Заброшенный город', savanna: 'Саванна' };
+export type HotLand = 'desert' | 'jungle' | 'savanna';
 export type LandMix = Record<LandName, number>;
 /** A number for every country; those not named get 0. */
-export const landMix = (values: Partial<LandMix> = {}): LandMix => ({ forest: 0, steppe: 0, lakes: 0, taiga: 0, red: 0, desert: 0, jungle: 0, canyon: 0, sea: 0, city: 0, ...values });
+export const landMix = (values: Partial<LandMix> = {}): LandMix => ({ forest: 0, steppe: 0, lakes: 0, taiga: 0, red: 0, desert: 0, jungle: 0, canyon: 0, sea: 0, city: 0, savanna: 0, ...values });
 /** Countries without a winter: whatever the year does elsewhere, no snow falls there. */
-export const HOT = landMix({ desert: 1, jungle: 1 });
+export const HOT = landMix({ desert: 1, jungle: 1, savanna: 1 });
 /** The opposite: ice that never melts, whatever the year does elsewhere. */
 export const COLD = landMix({ sea: 1 });
 /** Never side by side: between cold and hot, or dry and wet, there is always something in between. */
-const STRANGERS: [LandName, LandName][] = [['desert', 'taiga'], ['desert', 'lakes'], ['desert', 'jungle'], ['jungle', 'taiga'], ['jungle', 'red'], ['sea', 'desert'], ['sea', 'jungle'], ['sea', 'red'], ['sea', 'steppe'], ['city', 'desert'], ['city', 'jungle'], ['city', 'sea']];
+const STRANGERS: [LandName, LandName][] = [['desert', 'taiga'], ['desert', 'lakes'], ['desert', 'jungle'], ['jungle', 'taiga'], ['jungle', 'red'], ['sea', 'desert'], ['sea', 'jungle'], ['sea', 'red'], ['sea', 'steppe'], ['city', 'desert'], ['city', 'jungle'], ['city', 'sea'], ['savanna', 'taiga'], ['savanna', 'lakes'], ['savanna', 'sea'], ['savanna', 'city']];
 const strangers = (a: LandName, b: LandName) => STRANGERS.some(([p, q]) => (p === a && q === b) || (p === b && q === a));
 
-/** Countries with two looks each: golden dunes or a land of cacti, dark woods full of lianas or sunny tropics, red sandstone or a grey gorge, white pack ice or blue glass, a town under leaves or a rusty works. */
+/** Countries with two looks each: golden dunes or a land of cacti, dark woods full of lianas or sunny tropics, red sandstone or a grey gorge, white pack ice or blue glass, a town under leaves or a rusty works, golden grass with umbrella trees or red earth with baobabs. */
 export interface LandLook {
   desert: 'dunes' | 'cacti';
   jungle: 'deep' | 'bright';
   canyon: 'red' | 'gorge';
   sea: 'pack' | 'glass';
   city: 'green' | 'works';
+  savanna: 'acacia' | 'baobab';
 }
-/** Every combination once, so that nothing is made while driving: the hot country counts 1, the canyon 2, the sea 4, the town 8. */
-const LOOKS: LandLook[] = Array.from({ length: 16 }, (_, i) => ({ desert: i & 1 ? 'cacti' : 'dunes', jungle: i & 1 ? 'bright' : 'deep', canyon: i & 2 ? 'gorge' : 'red', sea: i & 4 ? 'glass' : 'pack', city: i & 8 ? 'works' : 'green' }));
-const LOOK_LABELS = { dunes: 'Пустыня', cacti: 'Кактусовая пустыня', deep: 'Джунгли', bright: 'Тропики', red: 'Красный каньон', gorge: 'Тёмное ущелье', pack: 'Замёрзшее море', glass: 'Синий лёд', green: 'Заросший город', works: 'Мёртвый завод' };
+/** Every combination once, so that nothing is made while driving: the hot country counts 1, the canyon 2, the sea 4, the town 8, the savanna 16. */
+const LOOKS: LandLook[] = Array.from({ length: 32 }, (_, i) => ({ desert: i & 1 ? 'cacti' : 'dunes', jungle: i & 1 ? 'bright' : 'deep', canyon: i & 2 ? 'gorge' : 'red', sea: i & 4 ? 'glass' : 'pack', city: i & 8 ? 'works' : 'green', savanna: i & 16 ? 'baobab' : 'acacia' }));
+const LOOK_LABELS = { dunes: 'Пустыня', cacti: 'Кактусовая пустыня', deep: 'Джунгли', bright: 'Тропики', red: 'Красный каньон', gorge: 'Тёмное ущелье', pack: 'Замёрзшее море', glass: 'Синий лёд', green: 'Заросший город', works: 'Мёртвый завод', acacia: 'Саванна', baobab: 'Край баобабов' };
 /** Next to these a canyon is of red sandstone, elsewhere of dark rock. */
 const SANDY: LandName[] = ['desert', 'red', 'steppe'];
 
@@ -49,9 +53,11 @@ interface Part {
 export class Lands {
   /** `look` = which of its looks a hot country wears this time. */
   private readonly parts: Part[];
-  /** The same before the towns were put in, always one further. */
+  /** The same before the towns were put in, and with the towns but without savannas: each always one further than the next. */
   private readonly drawn: Part[];
+  private readonly towned: Part[];
   private towns = 0;
+  private savannas = 0;
   /** Hot countries met so far, by name: their looks take turns. */
   private readonly met = new Map<LandName, number>();
   private readonly rng;
@@ -63,6 +69,7 @@ export class Lands {
   ) {
     this.rng = mulberry32(hashInts(seed, 1201));
     this.drawn = [{ from: -1e6, to: varied ? lerp(1500, 2600, this.rng()) : Infinity, name: 'forest', look: 0 }];
+    this.towned = [this.drawn[0]];
     this.parts = [this.drawn[0]];
   }
 
@@ -90,9 +97,9 @@ export class Lands {
     drawn.push({ from: end.to, to, name, look });
   }
 
-  /** The next country for good: the drawn one, or a town in its place if that suits both neighbours. */
-  private settle() {
-    const { drawn, parts } = this;
+  /** The drawn country, or a town in its place if that suits both neighbours. */
+  private build() {
+    const { drawn, towned: parts } = this;
     const i = parts.length;
     while (drawn.length < i + 2) this.draw();
     const here = drawn[i];
@@ -101,20 +108,33 @@ export class Lands {
     else parts.push(here);
   }
 
+  /** The next country for good. Where no town came, there may be a savanna. */
+  private settle() {
+    const { towned, parts } = this;
+    const i = parts.length;
+    while (towned.length < i + 2) this.build();
+    const here = towned[i];
+    const suits = ORDINARY.includes(here.name) && [parts[i - 1].name, towned[i + 1].name].every((n) => n !== 'savanna' && !strangers('savanna', n));
+    if (suits && mulberry32(hashInts(this.seed, 1205, i))() < SAVANNAS) parts.push({ ...here, name: 'savanna', look: (this.savannas++ + (hashInts(this.seed, 1206) % 2)) % 2 });
+    else parts.push(here);
+  }
+
   at(s: number): LandName {
     const i = this.find(s);
     return s > this.parts[i].to - BLEND / 2 ? this.parts[i + 1].name : this.parts[i].name;
   }
 
-  /** How the hot country and the canyon at this place look, or those whose border is close. Two hot ones never touch, so there is only one answer. */
+  /** How the hot country and the canyon at this place look, or those whose border is close. A desert and a jungle never touch, so there is only one answer. */
   look(s: number): LandLook {
     const i = this.find(s);
     const [here, next] = [this.parts[i], this.parts[i + 1]];
-    const hot = HOT[here.name] ? here : next && HOT[next.name] ? next : null;
+    const wild = (p?: Part) => p?.name === 'desert' || p?.name === 'jungle';
+    const hot = wild(here) ? here : wild(next) ? next : null;
     const canyon = here.name === 'canyon' ? here : next?.name === 'canyon' ? next : null;
     const sea = here.name === 'sea' ? here : next?.name === 'sea' ? next : null;
     const city = here.name === 'city' ? here : next?.name === 'city' ? next : null;
-    return LOOKS[(hot?.look ?? 0) + (canyon?.look ?? 0) * 2 + (sea?.look ?? 0) * 4 + (city?.look ?? 0) * 8];
+    const savanna = here.name === 'savanna' ? here : next?.name === 'savanna' ? next : null;
+    return LOOKS[(hot?.look ?? 0) + (canyon?.look ?? 0) * 2 + (sea?.look ?? 0) * 4 + (city?.look ?? 0) * 8 + (savanna?.look ?? 0) * 16];
   }
 
   /** How far the land has come down to the level of the sea, 0..1. It begins long before the ice. */
@@ -144,15 +164,15 @@ export class Lands {
   }
 
   /** The hot country one is well inside of. Not at its border: snow may still lie there, and palms in the snow would be nonsense. */
-  hotAt(s: number): 'desert' | 'jungle' | null {
+  hotAt(s: number): HotLand | null {
     if (!this.varied || this.value(s, HOT) < 0.985) return null;
     const land = this.at(s);
-    return land === 'desert' || land === 'jungle' ? land : null;
+    return land === 'desert' || land === 'jungle' || land === 'savanna' ? land : null;
   }
 
   label(s: number): string {
     const land = this.at(s);
-    return land === 'desert' || land === 'jungle' || land === 'canyon' || land === 'sea' || land === 'city' ? LOOK_LABELS[this.look(s)[land]] : LAND_LABELS[land];
+    return land === 'desert' || land === 'jungle' || land === 'canyon' || land === 'sea' || land === 'city' || land === 'savanna' ? LOOK_LABELS[this.look(s)[land]] : LAND_LABELS[land];
   }
 
   mix(s: number, out: LandMix): LandMix {

@@ -641,7 +641,7 @@ export class Game {
   /** A new page of the album: one more picture is drawn before the usual one, so nothing flickers. */
   private collect(sight: Sight) {
     const { world } = this.session;
-    const developing = this.photographer.take(this.stage, sight, this.shown.position, this.chase.direction, (x, z) => world.height(x, z));
+    const developing = this.photographer.take(this.stage, sight, this.shown.position, this.chase.direction, (x, z) => world.height(x, z), (x, z) => world.crowded(x, z, 2.4));
     this.album.add(sight.id);
     const { id } = sight;
     const entry = albumEntry(id);

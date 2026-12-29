@@ -6,7 +6,7 @@ import { ROAD_STEP } from './road';
 import type { Terrain } from './terrain';
 
 /** Kinds of places people live in. Every kind has its own plan, not just other houses. */
-export type Plan = 'street' | 'dachas' | 'fair' | 'farm' | 'harbour' | 'lumber' | 'resort' | 'mine' | 'kasbah' | 'huts' | 'station';
+export type Plan = 'street' | 'dachas' | 'fair' | 'farm' | 'harbour' | 'lumber' | 'resort' | 'mine' | 'kasbah' | 'huts' | 'kraal' | 'station';
 /** In the land of cacti people live like in an old film, between the dunes in a town of clay. */
 const CACTI: Plan[] = ['mine'];
 const PLANS: Record<LandName, Plan[]> = {
@@ -22,6 +22,7 @@ const PLANS: Record<LandName, Plan[]> = {
   sea: ['station'],
   // Only empty houses, see city.ts.
   city: ['street'],
+  savanna: ['kraal'],
 };
 
 /** The one thing every place is proud of, and the name it got from it. */
@@ -86,7 +87,7 @@ const BODY: Partial<Record<PropKind, [radius: number, height: number, type?: Pro
   izba: [4.2, 7], house: [4.2, 7], cottage: [4.4, 9], dacha: [2.7, 5], shop: [4.4, 5], farmhouse: [5.6, 9], stilt: [3.4, 7], chalet: [4.6, 8], barrack: [4.6, 5], saloon: [4.2, 6],
   barn: [4.6, 7], church: [5.6, 14], mill: [2.6, 7], shed: [2, 2.6], sawmill: [5, 5], silo: [1.8, 9], windpump: [0.9, 9], tower: [1.9, 9], headframe: [2.6, 11], lighthouse: [2, 13],
   greenhouse: [1.7, 2], stall: [1.3, 2.4], logstack: [1.8, 2], tractor: [1.5, 2], haystack: [1.5, 2.4], bale: [0.8, 1.4], boat: [1.2, 1], well: [0.8, 2.2], woodpile: [0.9, 1.2], apple: [0.25, 3],
-  lamp: [0.18, 4.6], pylon: [0.4, 9], adobe: [4.2, 6], domed: [3.4, 5], windTower: [1.6, 9], hut: [2.6, 6], longhouse: [4.8, 6], totem: [0.6, 5], palm: [0.28, 6], xmasTree: [1.2, 9], snowFort: [2.6, 2], cart: [0.9, 1.2],
+  lamp: [0.18, 4.6], pylon: [0.4, 9], adobe: [4.2, 6], domed: [3.4, 5], windTower: [1.6, 9], hut: [2.6, 6], rondavel: [2.5, 4.4], granary: [0.95, 2.6], baobab: [2, 8], acacia: [0.32, 5], longhouse: [4.8, 6], totem: [0.6, 5], palm: [0.28, 6], xmasTree: [1.2, 9], snowFort: [2.6, 2], cart: [0.9, 1.2],
   module: [3.4, 4.4], radome: [2.3, 7], aerial: [0.6, 15], crawler: [1.9, 2.6], axis: [1.9, 9],
   mail: [1.1, 2.6], picket: [0.9, 0.9, 'breakable'], fence: [0.9, 1, 'breakable'], barrel: [0.4, 1, 'breakable'], beehive: [0.35, 1, 'breakable'], parasol: [0.4, 2.2, 'breakable'],
   samovar: [2.2, 8], goose: [1.8, 7], rocket: [1.8, 13], busHouse: [2.6, 3], ship: [4.2, 6], saucer: [3, 2.5], dolls: [2.2, 6], boot: [2.4, 6], bigPumpkin: [2.6, 4], dino: [2.4, 6], toadstool: [2.4, 6], bigCat: [2.6, 6],
@@ -115,6 +116,10 @@ function mailAt(terrain: Terrain, twin: number): Mail | null {
   const { pride } = settlementAt(terrain, twin * 2, POINTS);
   return { id: twin, s: twin * PLACE + MAIL_AT, side, name: pride.name };
 }
+
+/** In the savanna the cattle spend the night in the middle of the village, behind a ring of thorns. Metres along the road from its middle, side of the road, metres from it. */
+export const PEN = { d: 26, u: 27, r: 9.5 };
+export const penSide = (terrain: Terrain, middle: number) => (mulberry32(hashInts(terrain.seed, 323, middle))() < 0.5 ? 1 : -1);
 
 /** Is there a holiday in this settlement? Never in timed runs. */
 export function festive(terrain: Terrain, id: number): boolean {
@@ -198,7 +203,7 @@ export function settle(terrain: Terrain, place: Settlement, season: Season, put:
 
   const s1 = rng() < 0.5 ? 1 : -1;
   // The pride of the place stands where nobody can miss it.
-  const prideAt: Record<Plan, [number, number]> = { street: [-46, 12], dachas: [-70, 11], fair: [26, 13], farm: [-60, 13], harbour: [60, 13], lumber: [-52, 13], resort: [44, 13], mine: [-62, 13], kasbah: [-58, 13], huts: [-54, 13], station: [44, 12] };
+  const prideAt: Record<Plan, [number, number]> = { street: [-46, 12], dachas: [-70, 11], fair: [26, 13], farm: [-60, 13], harbour: [60, 13], lumber: [-52, 13], resort: [44, 13], mine: [-62, 13], kasbah: [-58, 13], huts: [-54, 13], kraal: [-58, 13], station: [44, 12] };
   const [pd, pu] = prideAt[place.plan];
   at(pd, -s1 * pu, place.pride.kind, 0, 1);
   const mail = terrain.deeds && mailAt(terrain, middle >> 7);
@@ -350,6 +355,40 @@ export function settle(terrain: Terrain, place: Settlement, season: Season, put:
       for (const d of [-9, 9]) at(d, s1 * 9, 'stall', jitter(0.2));
       heart(12, -s1 * 10);
       lamps(-60, 60, 30);
+      break;
+    }
+    case 'kraal': {
+      // Round houses in rings: one around the cattle, one around the tree under which everything is talked over.
+      const herd = penSide(terrain, middle);
+      const ring = (d0: number, u0: number, r: number, n: number, side: number, from: number, to: number) => {
+        for (let k = 0; k < n; k++) {
+          const a = lerp(from, to, n > 1 ? k / (n - 1) : 0.5) + jitter(0.05);
+          const [d, u] = [d0 + Math.sin(a) * r, u0 + Math.cos(a) * r];
+          if (u > 6.5 && free(d, side)) at(d, side * u, 'rondavel', side * a + Math.PI * (u > u0 ? 0 : 1) * 0.15, lerp(0.88, 1.16, rng()));
+        }
+      };
+      for (let k = 0; k < 15; k++) {
+        const a = (k / 15) * Math.PI * 2 + 0.2;
+        // The gate is on the side of the road.
+        if (Math.cos(a) < -0.9) continue;
+        at(PEN.d + Math.sin(a) * PEN.r, herd * (PEN.u + Math.cos(a) * PEN.r), 'boma', rng() * 6, lerp(0.9, 1.15, rng()));
+      }
+      ring(PEN.d, PEN.u, 17.5, 6, herd, -1.75, 1.75);
+      at(-14, herd * 23, terrain.lands.look(middle * ROAD_STEP).savanna === 'baobab' ? 'baobab' : 'acacia', rng() * 6, 1.25);
+      for (const [d, u] of [[-19, 18], [-9, 18.5], [-14, 16.5]]) at(d, herd * u, 'pots', rng() * 6);
+      ring(-14, 23, 14, 5, herd, -1.9, 1.1);
+      ring(20, 22, 13, 5, -herd, -1.7, 1.7);
+      ring(-22, 21, 12, 4, -herd, -1.5, 1.5);
+      for (const [d, side] of [[-76, 1], [-70, -1], [74, 1], [80, -1], [92, 1]]) if (free(d, side)) at(d, side * (13 + jitter(3)), 'rondavel', jitter(0.5));
+      for (const [d, u, side] of [[7, 11, herd], [44, 12, herd], [-38, 11, herd], [2, 12, -herd], [38, 13, -herd]]) if (free(d, side)) at(d, side * u, 'granary', jitter(0.4), lerp(0.9, 1.15, rng()));
+      for (const [d, u, side] of [[-2, 8, herd], [30, 9, -herd], [-30, 8.5, -herd], [52, 8, herd]]) if (free(d, side)) at(d, side * u, some('pots', 'laundry', 'pots', 'cart'), jitter(1));
+      // After the rains everything is planted; before them hay is brought to the cattle.
+      const wet = season === 'autumn' || season === 'winter';
+      for (const [d, u, side] of [[12, 13, -herd], [-6, 14, -herd], [-32, 12, -herd], [58, 12, herd]]) if (free(d, side)) at(d, side * u, wet ? some('garden', 'garden', 'flowerbed') : some('woodpile', 'bale', 'laundry'), jitter(0.5));
+      if (!wet) for (const [d, u] of [[21, 25], [30, 30]]) at(d, herd * u, 'bale', jitter(1), 0.8);
+      at(8, -herd * 9.5, 'well');
+      for (const d of [-4, 3]) at(d, herd * 9.5, 'stall', jitter(0.2));
+      lamps(-50, 50, 50);
       break;
     }
     case 'station': {

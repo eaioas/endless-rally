@@ -3,8 +3,8 @@ import { clamp, hashInts, lerp, mulberry32 } from '../../core/rng';
 import type { Company } from '../../modes/company';
 import type { Car } from '../../physics/car';
 import { HOT } from '../../world/lands';
-import { STRETCH, crowdSpot } from '../../world/props';
-import { PLACE, festive } from '../../world/settlement';
+import { STRETCH, TILE, crowdSpot } from '../../world/props';
+import { PEN, PLACE, festive, penSide, settlementAt } from '../../world/settlement';
 import { newSample } from '../../world/terrain';
 import type { World } from '../../world/world';
 import { Animals, type Animal } from './animals';
@@ -98,7 +98,8 @@ export class Life {
     const { herd, vehicles, train } = this.company!;
     const list = this.crowd.list as Person[];
     const shown = list.includes(this.herder);
-    if (herd) {
+    // Nobody leads zebras: they go where the grass is.
+    if (herd && herd.beasts[0]?.kind !== 'zebra') {
       const { x: hx, z: hz, heading } = herd.herder;
       Object.assign(this.herder, { x: hx, z: hz, homeX: hx, homeZ: hz, heading });
       if (!shown) list.push(this.herder);
@@ -133,6 +134,64 @@ export class Life {
     const z = road.z[i] - Math.sin(h) * u;
     const g = this.world.locate(x, z, this.g);
     return { x, z, ok: !this.world.terrain.city.taken(x, z, i * 2, 1.5) && !this.world.terrain.crossings?.taken(x, z, g, i * 2, 4) && g.water < g.y && g.d > g.halfWidth + room && !this.world.terrain.canyon.barren(x, z, g.s, g.d) && !this.world.terrain.deeds?.taken(x, z, g.s, g.d) };
+  }
+
+  /** The savanna: herds graze between the trees, and whoever is tall enough eats the trees. */
+  private settleSavanna(k: number, add: (kind: SpeciesName, i: number, side: number, u: number, tame: boolean) => void) {
+    const first = k * STRETCH;
+    const rng = mulberry32(hashInts(this.world.seed, 821, k));
+    const golden = this.world.terrain.lands.look((first + STRETCH / 2) * 2).savanna === 'acacia';
+    for (const side of [1, -1]) {
+      const [roll, i, u] = [rng(), first + 8 + Math.floor(rng() * (STRETCH - 16)), 11 + rng() * 26];
+      const herd = (kind: SpeciesName, n: number, wide: number, deep: number, tame = true) => {
+        for (; n > 0; n--) add(kind, Math.min(first + STRETCH - 1, i + Math.floor(rng() * wide)), side, u + rng() * deep, tame);
+      };
+      if (roll < (golden ? 0.3 : 0.16)) herd('zebra', 4 + Math.floor(rng() * 5), 9, 14);
+      else if (roll < (golden ? 0.5 : 0.3)) herd('giraffe', 2 + Math.floor(rng() * 3), 11, 18);
+      else if (roll < (golden ? 0.72 : 0.48)) herd('antelope', 5 + Math.floor(rng() * 6), 10, 12, false);
+      else if (roll < (golden ? 0.77 : 0.68)) herd('elephant', 2 + Math.floor(rng() * 3), 8, 10);
+    }
+    this.pride(k);
+    const { terrain } = this.world;
+    if (terrain.land.plot(k, 1) !== 'village' && terrain.land.plot(k, -1) !== 'village') return;
+    // Cattle at home, behind their thorns.
+    const { middle } = settlementAt(terrain, k, STRETCH);
+    const i = middle + Math.round(PEN.d / 2);
+    if (i < first || i >= first + STRETCH) return;
+    const side = penSide(terrain, middle);
+    for (let n = 0; n < 6; n++) add('cow', i + Math.round((rng() - 0.5) * PEN.r * 0.8), side, PEN.u + (rng() - 0.5) * PEN.r * 1.3, true);
+  }
+
+  /** Lions on their rock: he on top of it, his wives on the ledges. Only some rocks are taken, and only those one can see from the road. */
+  private pride(k: number) {
+    const { world } = this;
+    const { road } = world.terrain;
+    const [a, b] = [k * STRETCH, (k + 1) * STRETCH];
+    const seen = new Set<string>();
+    for (let i = a; i < b; i += 16) {
+      const [cx, cz] = [Math.floor(road.x[i] / TILE), Math.floor(road.z[i] / TILE)];
+      for (const [ix, iz] of [[cx - 1, cz], [cx, cz], [cx + 1, cz]]) {
+        if (seen.has(`${ix},${iz}`)) continue;
+        seen.add(`${ix},${iz}`);
+        for (const p of world.tileProps(ix, iz)) {
+          if (p.kind !== 'kopje') continue;
+          const g = world.locate(p.x, p.z, this.g);
+          const at = Math.round(g.s / 2);
+          const rng = mulberry32(hashInts(world.seed, 823, Math.round(p.x), Math.round(p.z)));
+          if (g.d > 58 || at < a || at >= b || rng() > 0.5) continue;
+          const [c, s] = [Math.cos(p.turn), Math.sin(p.turn)];
+          // Tops of the stones, as they stand in savannaShapes.ts.
+          const spots: [SpeciesName, number, number, number][] = [['lion', 0.45, 8.85, 0.2], ['lioness', 4.7, 3.2, 1.2], ['lioness', -5.5, 2.95, -1.2], ['lioness', 1.2, 2.7, 4.5]];
+          for (const [kind, x, y, z] of spots) {
+            if (kind === 'lioness' && rng() > 0.72) continue;
+            const [wx, wz] = [p.x + (x * c + z * s) * p.scale, p.z + (z * c - x * s) * p.scale];
+            // He looks at the road, or nearly; they lie along their ledges.
+            const look = kind === 'lion' ? Math.atan2(road.x[at] - wx, road.z[at] - wz) + (rng() - 0.5) * 1.5 : Math.atan2(wx - p.x, wz - p.z) + (rng() < 0.5 ? 1 : -1) * (1.3 + rng() * 0.4);
+            this.animals.list.push({ kind, x: wx, z: wz, y: p.y + y * p.scale, heading: look, out: look, fear: 0, gait: 0, pace: 0, size: lerp(1.05, 1.25, rng()), mood: rng() * 10, stretch: k, tame: true });
+          }
+        }
+      }
+    }
   }
 
   /** The hot countries: camels at rest, elephants and monkeys at the edge of the woods, parrots that rise in a cloud of colours. */
@@ -273,7 +332,8 @@ export class Life {
     if (sea === 1) this.settleSea(k);
     const town = terrain.city.share((first + STRETCH / 2) * 2);
     if (town === 1) this.settleTown(k, add);
-    if (country && k > 1) this.settleHot(country, k, add);
+    if (country === 'savanna') this.settleSavanna(k, add);
+    else if (country && k > 1) this.settleHot(country, k, add);
     if (terrain.canyon.share((first + STRETCH / 2) * 2) === 1) this.settleLedges(k);
     for (const side of [1, -1]) {
       const plot = land.plot(k, side);

@@ -27,12 +27,12 @@ export interface Animal {
 }
 
 const LIMIT = 48;
-const KINDS: SpeciesName[] = ['deer', 'fox', 'hare', 'cow', 'sheep', 'camel', 'elephant', 'monkey', 'goat', 'bear', 'seal'];
+const KINDS: SpeciesName[] = ['deer', 'fox', 'hare', 'cow', 'sheep', 'camel', 'elephant', 'monkey', 'goat', 'bear', 'seal', 'giraffe', 'zebra', 'antelope', 'lion', 'lioness'];
 
 /** Herds graze, wild animals run from the car, always away from the road. */
 export class Animals extends Troupe {
   readonly list: Animal[] = [];
-  private readonly count: Record<SpeciesName, number> = { deer: 0, fox: 0, hare: 0, cow: 0, sheep: 0, camel: 0, elephant: 0, monkey: 0, goat: 0, bear: 0, seal: 0 };
+  private readonly count: Record<SpeciesName, number> = { deer: 0, fox: 0, hare: 0, cow: 0, sheep: 0, camel: 0, elephant: 0, monkey: 0, goat: 0, bear: 0, seal: 0, giraffe: 0, zebra: 0, antelope: 0, lion: 0, lioness: 0 };
   private readonly species = makeSpecies();
   private readonly meshes: Record<SpeciesName, { body: InstancedMesh; legs: InstancedMesh }>;
 
@@ -55,7 +55,7 @@ export class Animals extends Troupe {
       const dz = a.z - car.position.z;
       const d = Math.hypot(dx, dz);
       // A fast car is noticed from further away, so nobody is ever run over.
-      if (d < sp.shy + speed * (a.tame ? 0.25 : 0.75) && speed > 2) a.fear = Math.max(a.fear, a.tame ? 1.2 : 4.5);
+      if (d < sp.shy + speed * (a.tame ? 0.25 : 0.75) && speed > 2 && sp.run > 0) a.fear = Math.max(a.fear, a.tame ? 1.2 : 4.5);
       a.fear = Math.max(0, a.fear - dt);
       let wanted = 0;
       if (a.fear > 0) {
@@ -68,7 +68,7 @@ export class Animals extends Troupe {
         let turn = (a.hole ? Math.atan2(hx, hz) : a.out + Math.sin(a.mood) * 0.35) - a.heading;
         turn = Math.atan2(Math.sin(turn), Math.cos(turn));
         a.heading += clamp(turn, -7 * dt, 7 * dt);
-      } else if (a.tame && Math.sin(time * 0.21 + a.mood * 3) > 0.55) {
+      } else if (a.tame && sp.run > 0 && Math.sin(time * 0.21 + a.mood * 3) > 0.55) {
         wanted = 0.45;
         a.heading += Math.sin(time * 0.13 + a.mood) * dt * 0.4;
       }

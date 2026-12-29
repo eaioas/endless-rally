@@ -36,6 +36,8 @@ const FOLIAGE: Partial<Record<PropKind, { summer: Color; autumn: Color[] }>> = {
   palm: { summer: hex(0x83ad3c), autumn: [hex(0x83ad3c), hex(0x9bb548)] },
   kapok: { summer: hex(0x47832f), autumn: [hex(0x47832f), hex(0x5a9438)] },
   treefern: { summer: hex(0x5da03c), autumn: [hex(0x5da03c), hex(0x76b048)] },
+  acacia: { summer: hex(0x8a9c4a), autumn: [hex(0x8a9c4a), hex(0xa3a854)] },
+  baobab: { summer: hex(0x92a850), autumn: [hex(0x92a850), hex(0xaab458)] },
   banana: { summer: hex(0x6db238), autumn: [hex(0x6db238), hex(0x86bf45)] },
 };
 /** Colours of village things; every house picks its own by its tint. */
@@ -55,8 +57,9 @@ const SAGE = hex(0x7f8a5a);
 const RED_STONE = hex(0xa9553a);
 const DRAB = hex(0x7d6a50);
 /** They know neither autumn nor winter. */
-const EVERGREEN = new Set<PropKind>(['palm', 'kapok', 'treefern', 'banana', 'hibiscus']);
+const EVERGREEN = new Set<PropKind>(['palm', 'kapok', 'treefern', 'banana', 'hibiscus', 'acacia', 'baobab']);
 const SAND_STONE = hex(0xc79a62);
+const GRANITE = hex(0xb79478);
 const MOSS_STONE = hex(0x6c7d55);
 const LUSH = hex(0x4f8f35);
 const CANYON_STONE = { red: hex(0xc26c40), gorge: hex(0x8f9591) };
@@ -77,6 +80,7 @@ const PROP_DISTANCE = 600;
 /** How far each kind of thing is drawn; anything not listed is small and disappears early. */
 const REACH: Partial<Record<PropKind, number>> = {
   spruce: PROP_DISTANCE, pine: PROP_DISTANCE, birch: PROP_DISTANCE, oak: PROP_DISTANCE, dead: 420, mesa: 610,
+  acacia: PROP_DISTANCE, baobab: PROP_DISTANCE, kopje: 610, termite: 360, aloe: 320, rondavel: 610, granary: 420, boma: 320,
   palm: PROP_DISTANCE, kapok: PROP_DISTANCE, treefern: 360, banana: 300, cactus: 520, hibiscus: 200, bones: 260, mouth: 610, ring: 420, boulder: 420, toros: PROP_DISTANCE, berg: 610, bergGate: 610, schooner: 610, icebreaker: 610, panel5: 610, ruin5: 610, panel9: 610, cinema: 610, store: 420, factory: 610, depot: 610, tank: 610, stack: 610, cooler: 610, ferris: 610, lastLight: 420, lantern: 420, lanternBent: 420, curb: 130, pavement: 110, sedan: 300, estate: 300, tram: 420, slabFence: 360, slabFallen: 260, swing: 230, rocketSlide: 260, pipes: 420, pipeGate: 610, crates: 420, gantry: 520, scrap: 260,
   wand: 420, sprig: 420, hole: 200, module: 610, radome: 610, aerial: 610, crawler: 360, axis: 610, adobe: 610, domed: 610, windTower: 610, hut: 610, longhouse: 610, totem: 420,
   larch: PROP_DISTANCE, poplar: PROP_DISTANCE, willow: PROP_DISTANCE, rowan: PROP_DISTANCE, maple: PROP_DISTANCE,
@@ -155,7 +159,7 @@ export class PropField {
   private readonly lookFrom = new Vector3();
   private readonly sunSide = new Vector3();
   private readonly sunUp = new Vector3();
-  private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
+  private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0, rains: 0 };
   private readonly mix: SeasonMix = { summer: 1, autumn: 0, winter: 0, spring: 0 };
   private readonly color = new Color();
   private readonly lands = landMix();
@@ -481,7 +485,7 @@ export class PropField {
     const route = this.world.routeAt(p.z);
     const mix = this.world.climate.mix(route, this.mix);
     const touch = this.world.climate.touch(route, this.touch);
-    const { red, desert, jungle, canyon } = this.world.terrain.lands.mix(route, this.lands);
+    const { red, desert, jungle, canyon, savanna } = this.world.terrain.lands.mix(route, this.lands);
     // Each tree turns at its own moment, so the change creeps through the forest.
     const snow = clamp((mix.winter * 1.35 - p.tint) / 0.35, 0, 1);
     const autumn = clamp(((mix.autumn + mix.winter) * 1.35 - p.tint) / 0.35, 0, 1);
@@ -491,7 +495,7 @@ export class PropField {
         out.copy(p.kind === 'pine' ? PINE : p.kind === 'juniper' ? JUNIPER : NEEDLE[0]).lerp(NEEDLE[1], p.tint).lerp(SAGE, red * 0.5).lerp(WHITE, snow * 0.66);
         return 1;
       case 'stone':
-        out.copy(STONE).lerp(RED_STONE, red * 0.9).lerp(SAND_STONE, desert * 0.9).lerp(MOSS_STONE, jungle * 0.75).lerp(CANYON_STONE[this.world.terrain.lands.look(route).canyon], canyon * 0.92).multiplyScalar(p.kind === 'ring' ? p.tint : shade).lerp(WHITE, snow * (p.kind === 'mesa' ? 0.45 : 0.7));
+        out.copy(STONE).lerp(RED_STONE, red * 0.9).lerp(SAND_STONE, desert * 0.9).lerp(MOSS_STONE, jungle * 0.75).lerp(GRANITE, savanna * 0.85).lerp(CANYON_STONE[this.world.terrain.lands.look(route).canyon], canyon * 0.92).multiplyScalar(p.kind === 'ring' ? p.tint : shade).lerp(WHITE, snow * (p.kind === 'mesa' ? 0.45 : 0.7));
         return 1;
       case 'hay':
         out.copy(HAY).multiplyScalar(shade).lerp(WHITE, snow * 0.7);
@@ -500,7 +504,7 @@ export class PropField {
         out.setScalar(shade);
         return Math.max(0.001, mix.autumn + mix.summer * 0.7);
       case 'bush':
-        out.copy(BUSH.summer).lerp(BUSH.spring, spring).lerp(BUSH.autumn, autumn).lerp(DROUGHT, touch.heat * 0.5).lerp(DRAB, touch.bare * 0.6).lerp(SAGE, (red + desert) * 0.6).lerp(LUSH, jungle * 0.75).multiplyScalar(shade).lerp(WHITE, snow * 0.75);
+        out.copy(BUSH.summer).lerp(BUSH.spring, spring).lerp(BUSH.autumn, autumn).lerp(DROUGHT, touch.heat * 0.5).lerp(DRAB, touch.bare * 0.6).lerp(SAGE, (red + desert) * 0.6).lerp(LUSH, jungle * 0.75).lerp(DROUGHT, savanna * 0.6 * (1 - touch.rains)).multiplyScalar(shade).lerp(WHITE, snow * 0.75);
         return 1;
       case 'ivy': {
         // Wild vine: green, then the colour of wine, and in winter only walls are left.
@@ -549,7 +553,7 @@ export class PropField {
         if (p.kind === 'apple') out.lerp(BLOSSOM, spring * 0.8).multiplyScalar(1 + spring * 0.25);
         // Whole trees in flower stand among green ones.
         if (touch.bloom > 0 && p.tint < 0.62 && p.kind !== 'larch' && p.kind !== 'willow') out.lerp(PETALS[Math.floor(p.tint * 30) % 3], touch.bloom * 0.85);
-        out.lerp(DROUGHT, touch.heat * 0.5).lerp(SAGE, red * 0.55);
+        out.lerp(DROUGHT, touch.heat * 0.5).lerp(SAGE, red * 0.55).lerp(LUSH, touch.rains * 0.35);
         if (EVERGREEN.has(p.kind)) return 1;
         const bare = clamp((Math.max(mix.winter, touch.bare) * 1.8 - p.tint) / 0.5, 0, 1);
         // From afar a bare crown is a grey-brown haze of twigs, not empty air.

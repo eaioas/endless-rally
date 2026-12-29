@@ -43,6 +43,12 @@ const DARK = hex(0x120d0c);
 /** The floor of the jungle, light and dark, and the clay of its road. */
 const JUNGLE = { deep: [hex(0x3f7a2c), hex(0x275526), hex(0x8f4b2c)], bright: [hex(0x6fb03c), hex(0x4a9038), hex(0xb5683a)] };
 
+/** Dry grass in the light and in the hollows, the earth between it, and the road; under the baobabs the earth itself is red. */
+const SAVANNA = { acacia: [hex(0xe0c37c), hex(0xc4a460), hex(0xbd8450), hex(0xb98456)], baobab: [hex(0xc07a48), hex(0x9a9148), hex(0xa8522f), hex(0xbb5c34)] };
+
+/** The same land after the first rains. */
+const GREENED = [hex(0x9fbc55), hex(0x6f9c3e)];
+
 /** Snow over the ice in the light, in the hollows, and ice that looks out of it; clear ice, deep and shallow; the road through both. */
 const SEA = { snow: [hex(0xfbfdff), hex(0xb4d2e6), hex(0x7fc4da)], glass: [hex(0x0f5668), hex(0x2f98a4), hex(0x55bcc0)], road: { pack: hex(0x6fb9d2), glass: hex(0xdfeaf0) }, slush: hex(0xb9d3de) };
 
@@ -55,7 +61,7 @@ export class GroundPaint {
   /** Seasons change over hundreds of metres, so one answer serves a strip of eight. */
   private readonly strips = new Map<number, SeasonMix>();
   private readonly extras = new Map<number, { touch: Touch; lands: LandMix; look: LandLook }>();
-  private extra: { touch: Touch; lands: LandMix; look: LandLook } = { touch: { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 }, lands: landMix({ forest: 1 }), look: { desert: 'dunes', jungle: 'deep', canyon: 'red', sea: 'pack', city: 'green' } };
+  private extra: { touch: Touch; lands: LandMix; look: LandLook } = { touch: { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0, rains: 0 }, lands: landMix({ forest: 1 }), look: { desert: 'dunes', jungle: 'deep', canyon: 'red', sea: 'pack', city: 'green', savanna: 'acacia' } };
   private readonly state: RoadState = { dirt: 0, mud: 0, wet: 0, snow: 0, ice: 0, leaves: 0 };
   private readonly c2 = new Color();
   private readonly c3 = new Color();
@@ -74,7 +80,7 @@ export class GroundPaint {
       mix = this.world.climate.mix(this.world.routeAt(strip * 8 + 4), { summer: 0, autumn: 0, winter: 0, spring: 0 });
       this.strips.set(strip, mix);
       const s = this.world.routeAt(strip * 8 + 4);
-      extra = { touch: this.world.climate.touch(s, { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 }), lands: this.world.terrain.lands.mix(s, landMix()), look: this.world.terrain.lands.look(s) };
+      extra = { touch: this.world.climate.touch(s, { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0, rains: 0 }), lands: this.world.terrain.lands.mix(s, landMix()), look: this.world.terrain.lands.look(s) };
       this.extras.set(strip, extra);
     }
     this.extra = extra;
@@ -102,10 +108,18 @@ export class GroundPaint {
     if (touch.heat > 0) out.lerp(BURNT, touch.heat * (0.55 + 0.25 * a));
     if (touch.bare > 0) out.lerp(FALLOW, touch.bare * 0.7);
     if (lands.red > 0) out.lerp(this.c2.copy(RED_EARTH[0]).lerp(RED_EARTH[1], b), lands.red * 0.88);
-    out.lerp(EARTH, smoothstep(0.42, 0.85, slope) * (1 - lands.red) * (1 - lands.desert));
+    out.lerp(EARTH, smoothstep(0.42, 0.85, slope) * (1 - lands.red) * (1 - lands.desert) * (1 - lands.savanna));
     if (lands.jungle > 0) {
       const [light, dark, clay] = JUNGLE[look.jungle];
       out.lerp(this.c2.copy(light).lerp(dark, clamp(a * 0.6 + b * 0.8, 0, 1)).lerp(clay, smoothstep(0.5, 0.9, slope) * 0.8), lands.jungle * 0.9);
+    }
+    if (lands.savanna > 0) {
+      const [light, shade, earth] = SAVANNA[look.savanna];
+      const k = clamp(a * 0.7 + b * 0.6, 0, 1);
+      this.c2.copy(light).lerp(shade, k);
+      if (touch.rains > 0) this.c2.lerp(this.c3.copy(GREENED[0]).lerp(GREENED[1], k), touch.rains * 0.8);
+      this.c2.lerp(earth, Math.max(smoothstep(0.35, 0.8, slope), (look.savanna === 'acacia' ? 0.4 : 0.7) * smoothstep(0.3, 0.6, t.noise2(x / 17 + 9, z / 17))));
+      out.lerp(this.c2, lands.savanna * 0.94);
     }
     if (lands.desert > 0) {
       const [light, shade] = SAND[look.desert];
@@ -163,8 +177,8 @@ export class GroundPaint {
     out[at + 1] = look.city === 'works' ? bare : 0;
   }
 
-  private readonly roadTouch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
-  private readonly roadLook: { s: number; heat: number; lands: LandMix; look: LandLook } = { s: NaN, heat: 0, lands: landMix(), look: { desert: 'dunes', jungle: 'deep', canyon: 'red', sea: 'pack', city: 'green' } };
+  private readonly roadTouch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0, rains: 0 };
+  private readonly roadLook: { s: number; heat: number; lands: LandMix; look: LandLook } = { s: NaN, heat: 0, lands: landMix(), look: { desert: 'dunes', jungle: 'deep', canyon: 'red', sea: 'pack', city: 'green', savanna: 'acacia' } };
 
   private roadExtra(s: number) {
     const look = this.roadLook;
@@ -182,7 +196,7 @@ export class GroundPaint {
     const st = this.world.roadState(s, this.state);
     const { heat, lands, look } = this.roadExtra(s);
     const paved = t.city.paved(s);
-    out.copy(GRAVEL).lerp(DIRT, st.dirt).lerp(RED_ROAD, lands.red * 0.6).lerp(SAND[look.desert][2], lands.desert * 0.85).lerp(JUNGLE[look.jungle][2], lands.jungle * 0.75).lerp(CANYON[look.canyon][3], lands.canyon * 0.7).lerp(PALE, heat * 0.35).lerp(CITY[look.city][0], paved).multiplyScalar(1 - 0.22 * st.wet).lerp(MUD, st.mud * 0.9);
+    out.copy(GRAVEL).lerp(DIRT, st.dirt).lerp(RED_ROAD, lands.red * 0.6).lerp(SAND[look.desert][2], lands.desert * 0.85).lerp(JUNGLE[look.jungle][2], lands.jungle * 0.75).lerp(CANYON[look.canyon][3], lands.canyon * 0.7).lerp(SAVANNA[look.savanna][3], lands.savanna * 0.85).lerp(PALE, heat * 0.35).lerp(CITY[look.city][0], paved).multiplyScalar(1 - 0.22 * st.wet).lerp(MUD, st.mud * 0.9);
     const rut = clamp(1 - Math.abs(Math.abs(u) - 0.95) / 0.5, 0, 1);
     out.multiplyScalar(1 + 0.07 * t.noise2(s / 9, u / 2.5) - 0.17 * rut * (1 - 0.75 * paved));
     if (st.leaves > 0) {
@@ -225,6 +239,8 @@ export class GroundPaint {
       out.lerp(this.c2.copy(CITY[look.city][1]).lerp(SNOW[1], this.mix.winter * 0.8), strip);
     }
     const plot = terrain.land.plotAt(g);
+    // Between the houses of a kraal the ground is swept and trodden.
+    if (plot === 'village' && lands.savanna > 0.5) return out.lerp(this.c2.copy(SAVANNA[look.savanna][2]).lerp(TRODDEN, 0.45), 0.7 * smoothstep(PLOT_FROM - 3, PLOT_FROM + 2, g.d - g.halfWidth));
     if (plot !== 'wheat' && plot !== 'sunflower' && plot !== 'hay') return out;
     const { mix } = this;
     const edge = smoothstep(PLOT_FROM, PLOT_FROM + 2, g.d - g.halfWidth);

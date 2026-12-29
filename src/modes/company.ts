@@ -36,7 +36,7 @@ const CONVOYS: VehicleKind[][] = [['tractor'], ['bus', 'van'], ['truck', 'van'],
 
 /** One animal of a herd that crosses the road. */
 export interface Beast {
-  kind: 'cow' | 'sheep' | 'camel' | 'elephant';
+  kind: 'cow' | 'sheep' | 'camel' | 'elephant' | 'zebra';
   x: number;
   z: number;
   heading: number;
@@ -203,10 +203,10 @@ export class Company {
     const native = rng() < 0.5 ? 'cow' : 'sheep';
     const land = this.world.terrain.lands.hotAt(at);
     // A caravan in the desert, and in the jungle those for whom one waits gladly.
-    const kind: Beast['kind'] = land === 'desert' ? 'camel' : land === 'jungle' ? 'elephant' : native;
+    const kind: Beast['kind'] = land === 'desert' ? 'camel' : land === 'jungle' ? 'elephant' : land === 'savanna' ? 'zebra' : native;
     const big = kind !== 'sheep';
     // Metres from one row to the next, and beside each other.
-    const [deep, wide] = kind === 'elephant' ? [5.2, 4.6] : kind === 'camel' ? [4.6, 3.4] : kind === 'cow' ? [3.3, 3.4] : [2, 2.1];
+    const [deep, wide] = kind === 'elephant' ? [5.2, 4.6] : kind === 'camel' ? [4.6, 3.4] : kind === 'cow' || kind === 'zebra' ? [3.3, 3.4] : [2, 2.1];
     const beasts: Beast[] = [];
     const place = (u: number, along: number) => ({ x: cx + Math.cos(h) * u + Math.sin(h) * along, z: cz - Math.sin(h) * u + Math.cos(h) * along });
     const heading = h - (side * Math.PI) / 2;

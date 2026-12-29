@@ -93,7 +93,8 @@ export type NatureVoice =
   | 'cricket' | 'grasshopper' | 'frog' | 'rooster' | 'dog' | 'cow' | 'sheep' | 'bell' | 'cowbell' | 'chickadee'
   | 'parrot' | 'monkey' | 'cicada' | 'toucan' | 'camel' | 'elephant'
   | 'iceSong' | 'iceCrack' | 'iceGroan' | 'gull' | 'seal' | 'bear' | 'timber' | 'iron'
-  | 'pigeon' | 'sheet' | 'casement' | 'swingset';
+  | 'pigeon' | 'sheet' | 'casement' | 'swingset'
+  | 'lion' | 'zebra' | 'hyena' | 'dove' | 'weaver';
 
 const VOICES: Record<NatureVoice, (rate: number, rng: Rng) => Float32Array> = {
   // Two notes in an order that never settles.
@@ -420,6 +421,62 @@ const VOICES: Record<NatureVoice, (rate: number, rng: Rng) => Float32Array> = {
   bear(rate, rng) {
     const f = 0.85 + rng() * 0.3;
     return throat(1.8, rate, glide(78 * f, 96 * f, 88 * f, 60 * f), [[260 * f, 4, 1], [620 * f, 5, 0.6], [1500, 6, 0.2]], (x) => Math.min(1, x * 6) * Math.min(1, (1 - x) * 3), 0.35, rng, 0.85);
+  },
+  // Two or three long roars that sink, then short breaths, each a little weaker: he is only saying that he lives here.
+  lion(rate, rng) {
+    const f = 0.88 + rng() * 0.22;
+    const long = 2 + Math.floor(rng() * 2);
+    const all = long + 4 + Math.floor(rng() * 3);
+    const out = new Float32Array(Math.ceil(rate * (long * 1.75 + (all - long) * 0.72 + 0.4)));
+    for (let i = 0, at = 0.02; i < all; i++) {
+      const roar = i < long;
+      const power = roar ? 0.75 + 0.25 * Math.min(1, i) : 0.72 * (1 - (i - long) / (all - long + 2));
+      const part = throat(roar ? 1.45 : 0.46, rate, roar ? glide(118 * f, 172 * f, 150 * f, 92 * f) : glide(112 * f, 128 * f, 80 * f), [[250 * f, 3, 1], [560 * f, 4, 0.8], [1150 * f, 5, 0.35]], (x) => Math.min(1, x * (roar ? 5 : 9)) * Math.min(1, (1 - x) * 3), 0.42, rng, 0.75);
+      const from = Math.floor(at * rate);
+      for (let k = 0; k < part.length && from + k < out.length; k++) out[from + k] += part[k] * power;
+      at += roar ? 1.75 : 0.72;
+    }
+    return out;
+  },
+  // Not a neigh at all: a bark that breaks into a squeal, again and again.
+  zebra(rate, rng) {
+    const f = 0.9 + rng() * 0.25;
+    const notes: Note[] = [];
+    const n = 4 + Math.floor(rng() * 4);
+    for (let i = 0, at = 0.02; i < n; i++, at += 0.34) {
+      notes.push({ at, length: 0.13, pitch: glide(520 * f, 900 * f, 760 * f), level: 0.5, second: 0.5, third: 0.3, hoarse: 0.18, rise: 0.01, fall: 0.03 });
+      notes.push({ at: at + 0.13, length: 0.16, pitch: glide(1250 * f, 1050 * f, 620 * f), level: 0.4, second: 0.4, third: 0.2, hoarse: 0.12, rise: 0.012, fall: 0.06 });
+    }
+    return sing(n * 0.34 + 0.2, rate, notes, rng);
+  },
+  // Low, then suddenly an octave up: whooo-up.
+  hyena(rate, rng) {
+    const f = 330 + rng() * 80;
+    const n = 2 + Math.floor(rng() * 3);
+    return sing(n * 1.5 + 0.3, rate, Array.from({ length: n }, (_, i): Note => ({ at: 0.03 + i * 1.5, length: 1.05, pitch: glide(f, f * 1.05, f * 1.3, f * 2.6, f * 2.9), level: 0.55 - i * 0.07, second: 0.28, third: 0.1, hoarse: 0.03, rise: 0.12, fall: 0.12 })), rng);
+  },
+  // «Work harder, work harder»: three soft notes all day long.
+  dove(rate, rng) {
+    const f = 560 + rng() * 60;
+    const n = 4 + Math.floor(rng() * 4);
+    return sing(n * 0.92 + 0.2, rate, Array.from({ length: n }, (_, i): Note[] => {
+      const at = 0.03 + i * 0.92;
+      return [
+        { at, length: 0.17, pitch: glide(f * 0.95, f), level: 0.4, second: 0.08, beat: 0.35, beatRate: 28, rise: 0.03, fall: 0.05 },
+        { at: at + 0.2, length: 0.27, pitch: glide(f * 1.08, f * 1.16, f * 1.05), level: 0.55, second: 0.08, beat: 0.4, beatRate: 28, rise: 0.03, fall: 0.07 },
+        { at: at + 0.52, length: 0.2, pitch: glide(f, f * 0.92), level: 0.4, second: 0.08, beat: 0.35, beatRate: 28, rise: 0.03, fall: 0.07 },
+      ];
+    }).flat(), rng);
+  },
+  // A whole tree full of them, all talking at once.
+  weaver(rate, rng) {
+    const notes: Note[] = [];
+    for (let at = 0.02; at < 1.9; at += 0.045 + rng() * 0.09) {
+      const f = 2600 + rng() * 2400;
+      const up = rng() < 0.5 ? 1.25 : 0.78;
+      notes.push({ at, length: 0.04 + rng() * 0.07, pitch: glide(f, f * up), level: 0.16 + rng() * 0.24, second: 0.2, hoarse: 0.04, rise: 0.005, fall: 0.02 });
+    }
+    return sing(2.2, rate, notes, rng);
   },
   // The old ship: wood that has not moved for a hundred years, almost.
   timber(rate, rng) {

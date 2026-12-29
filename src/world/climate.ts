@@ -56,12 +56,18 @@ const CHANCES: Record<Season, [WeatherKind, number][]> = {
   spring: [['clear', 0.38], ['cloudy', 0.17], ['rain', 0.45]],
 };
 
-/** Some countries have a weather of their own. In the desert it never rains, in the jungle it does every other day, over the frozen sea only snow falls. */
+/** Some countries have a weather of their own. In the desert it never rains, in the jungle it does every other day, in the savanna seldom and then all at once, over the frozen sea only snow falls. */
 const OWN_CHANCES: Partial<Record<LandName, [WeatherKind, number][]>> = {
   desert: [['clear', 0.88], ['cloudy', 0.12]],
   jungle: [['clear', 0.36], ['cloudy', 0.12], ['fog', 0.14], ['rain', 0.2], ['storm', 0.18]],
+  savanna: [['clear', 0.68], ['cloudy', 0.14], ['rain', 0.07], ['storm', 0.11]],
   sea: [['clear', 0.52], ['cloudy', 0.12], ['fog', 0.12], ['snow', 0.13], ['blizzard', 0.11]],
 };
+/** In the savanna the cold half of the year is the wet one. */
+const RAINY: [WeatherKind, number][] = [['clear', 0.42], ['cloudy', 0.18], ['rain', 0.18], ['storm', 0.22]];
+const SAVANNA = landMix({ savanna: 1 });
+/** The last snow lies this many metres away from a savanna. */
+const THAW = 620;
 const DRY = landMix({ desert: 1 });
 const WET = landMix({ jungle: 1 });
 
@@ -94,7 +100,18 @@ export class Climate {
 
   /** 1 in countries that know no winter, 0 elsewhere. */
   private hot(s: number): number {
-    return this.year && this.lands ? this.lands.value(Math.max(0, s), HOT) : 0;
+    if (!this.year || !this.lands) return 0;
+    const own = this.lands.value(Math.max(0, s), HOT);
+    // Acacias are seen from far away: there must be no snow in the picture with them.
+    return own === 1 ? 1 : Math.max(own, this.lands.value(Math.max(0, s + THAW), SAVANNA), this.lands.value(Math.max(0, s - THAW), SAVANNA));
+  }
+
+  /** The rainy season, 0..1. */
+  private rains(s: number): number {
+    const share = this.year && this.lands ? this.lands.value(Math.max(0, s), SAVANNA) : 0;
+    if (share <= 0) return 0;
+    this.year!.mix(Math.max(0, s), polar);
+    return share * (polar.autumn + polar.winter);
   }
 
   /** 1 on the sea that never thaws, 0 elsewhere. */
@@ -125,9 +142,10 @@ export class Climate {
       out.heat *= mild * (1 - (this.lands?.coast(Math.max(0, s)) ?? 0));
       out.bare *= mild;
       out.thaw *= mild;
+      out.rains = this.rains(s);
       return out;
     }
-    out.bloom = out.heat = out.bare = out.thaw = out.melt = 0;
+    out.bloom = out.heat = out.bare = out.thaw = out.melt = out.rains = 0;
     return out;
   }
 
@@ -138,7 +156,10 @@ export class Climate {
     const land = this.lands?.at(Math.max(0, s));
     const cold = period.season === 'winter' || period.season === 'autumn';
     if (land === 'desert') return cold ? 'Холодные ночи' : 'Сухой сезон';
+    if (land === 'savanna') return cold ? 'Сезон дождей' : 'Сухой сезон';
     if (land === 'jungle') return cold ? 'Сезон дождей' : 'Влажное лето';
+    // Before a savanna the winter is over long before one gets there.
+    if (cold && this.hot(s) > 0.5) return PERIODS.summer.label;
     if (land === 'sea') return period.season === 'summer' ? 'Полярное лето' : 'Полярная зима';
     if (period === PERIODS.heat && (this.lands?.coast(Math.max(0, s)) ?? 0) > 0.4) return PERIODS.summer.label;
     return period.label;
@@ -260,7 +281,7 @@ export class Climate {
     if (!kind) {
       let roll = mulberry32(hashInts(this.seed, 401, cell))();
       const middle = (cell + 0.5) * WEATHER_LENGTH;
-      const table = (this.year && this.lands && OWN_CHANCES[this.lands.at(middle)]) || CHANCES[this.seasonAt(middle)];
+      const table = this.rains(middle) > 0.5 ? RAINY : (this.year && this.lands && OWN_CHANCES[this.lands.at(middle)]) || CHANCES[this.seasonAt(middle)];
       kind = table[table.length - 1][0];
       for (const [name, chance] of table) {
         if (roll < chance) {
@@ -291,7 +312,7 @@ const season: SeasonMix = { summer: 0, autumn: 0, winter: 0, spring: 0 };
 const weather: Weather = { fall: 0, fog: 0, cloud: 0, wind: 0, storm: 0, dust: 0 };
 const earlier: Weather = { ...weather };
 const polar: SeasonMix = { ...season };
-const touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
+const touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0, rains: 0 };
 
 export function roadState(climate: Climate, noise: Noise, noise2: Noise, s: number, out: RoadState): RoadState {
   climate.mix(s, season);

@@ -46,7 +46,7 @@ export interface Veil {
 }
 
 /** How likely they are in each piece of road, by country. */
-const BRIDGES: LandMix = landMix({ forest: 0.42, steppe: 0.4, lakes: 0.45, taiga: 0.6, red: 0.65, jungle: 0.65 });
+const BRIDGES: LandMix = landMix({ forest: 0.42, steppe: 0.4, lakes: 0.45, taiga: 0.6, red: 0.65, jungle: 0.65, savanna: 0.45 });
 const LEDGES: LandMix = landMix({ forest: 0.3, lakes: 0.4, taiga: 0.55, red: 0.35, jungle: 0.6 });
 /** Countries where the first bridge of a road is of ropes and planks; elsewhere it is of steel. */
 const WOODEN: LandMix = landMix({ taiga: 1, jungle: 1, forest: 0.5 });

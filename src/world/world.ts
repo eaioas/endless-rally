@@ -28,7 +28,7 @@ export class World implements Ground {
   private nearX = Infinity;
   private nearZ = Infinity;
 
-  private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
+  private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0, rains: 0 };
   private readonly frost: Surface = { ...SURFACES.ice };
   private readonly state: RoadState = { dirt: 0, mud: 0, wet: 0, snow: 0, ice: 0, leaves: 0 };
 
@@ -227,10 +227,18 @@ export class World implements Ground {
   stretchProps(index: number): Prop[] {
     let props = this.stretches.get(index);
     if (!props) {
-      props = roadsideProps(this.terrain, index, this.rally, this.climate.seasonAt((index >> 1) * 2 * STRETCH * ROAD_STEP + STRETCH * ROAD_STEP));
+      const s = (index >> 1) * 2 * STRETCH * ROAD_STEP + STRETCH * ROAD_STEP;
+      // The rainy season of the savanna is a kind of autumn for those who live there.
+      props = roadsideProps(this.terrain, index, this.rally, this.climate.touch(s, this.touch).rains > 0.5 ? 'autumn' : this.climate.seasonAt(s));
       this.stretches.set(index, props);
     }
     return props;
+  }
+
+  /** Does anything that grows or stands on the land come closer to a point than this, metres? */
+  crowded(x: number, z: number, room: number): boolean {
+    for (const dx of [-room, room]) for (const dz of [-room, room]) for (const p of this.tileProps(Math.floor((x + dx) / TILE), Math.floor((z + dz) / TILE))) if (Math.hypot(p.x - x, p.z - z) < room + p.radius) return true;
+    return false;
   }
 
   /** Solid things close to a point. Refreshed every few metres of travel. */

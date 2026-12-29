@@ -13,6 +13,8 @@ export interface Touch {
   thaw: number;
   /** Summer on the frozen sea: pools of meltwater on the ice, and a sun that does not set. */
   melt: number;
+  /** The rainy season of the savanna: green grass, and a shower every other hour. */
+  rains: number;
 }
 export type PeriodName = 'summer' | 'heat' | 'gold' | 'bare' | 'firstSnow' | 'winter' | 'thaw' | 'spring' | 'bloom';
 

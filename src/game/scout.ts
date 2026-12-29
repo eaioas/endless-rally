@@ -5,7 +5,7 @@ import type { Life } from '../render/life';
 import type { Mood } from '../render/mood';
 import type { Weather } from '../world/climate';
 import type { FindKind } from '../world/deeds';
-import { STRETCH } from '../world/props';
+import { STRETCH, TILE } from '../world/props';
 import { ROAD_STEP } from '../world/road';
 import { settlementAt } from '../world/settlement';
 import type { World } from '../world/world';
@@ -89,6 +89,12 @@ export class Scout {
 
     const { company, life } = this;
     if (!this.known.has('bear')) for (const a of life.cast) if (a.kind === 'bear' && a.size > 0.8 && ahead(a.x, a.z, 0.75) < 40) return found('bear', a.x, a.y + 0.9, a.z, 9);
+    if (!this.known.has('lions')) for (const a of life.cast) if (a.kind === 'lion' && ahead(a.x, a.z, 0.55) < 62) return found('lions', a.x, a.y + 0.1, a.z, 15, 27);
+    if (!this.known.has('giraffes')) for (const a of life.cast) if (a.kind === 'giraffe' && a.size > 0.85 && ahead(a.x, a.z, 0.75) < 42) return found('giraffes', a.x, a.y + 3, a.z, 13);
+    if (!this.known.has('baobab') && terrain.lands.hotAt(s) === 'savanna' && terrain.lands.look(s).savanna === 'baobab') {
+      const [cx, cz] = [Math.floor(eye.x / TILE), Math.floor(eye.z / TILE)];
+      for (const [ix, iz] of [[cx, cz], [cx - 1, cz], [cx + 1, cz], [cx, cz + 1]]) for (const p of world.tileProps(ix, iz)) if (p.kind === 'baobab' && p.scale > 1.05 && ahead(p.x, p.z, 0.72) < 40) return found('baobab', p.x, p.y + 5.6, p.z, 21);
+    }
     if (company?.herd?.walking && !this.known.has('herd')) {
       const b = company.herd.beasts[Math.floor(company.herd.beasts.length / 2)];
       if (ahead(b.x, b.z, 0.8) < 34) return found('herd', b.x, world.height(b.x, b.z) + 1, b.z, 11);

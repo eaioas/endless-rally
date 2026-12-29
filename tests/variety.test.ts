@@ -79,7 +79,8 @@ describe('посёлки', () => {
 
   it('на дороге ничего не стоит ни в одно время года, а жизнь там разная', () => {
     let checked = 0;
-    visit(2, (t, k) => {
+    // One road alone has only a few of them.
+    for (const seed of [2, 3]) visit(seed, (t, k) => {
       if (checked++ > 8) return;
       const kinds = (['summer', 'autumn', 'winter', 'spring'] as const).map((season) => {
         const props = [...roadsideProps(t, k, false, season), ...roadsideProps(t, k + 1, false, season)];

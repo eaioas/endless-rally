@@ -100,7 +100,9 @@ const SAND_PEAKS = { dunes: hex(0xcf9f63), cacti: hex(0xa56a4c) };
 const GREEN_AIR = { deep: hex(0xa9cdb0), bright: hex(0xc9eef0) };
 const GREEN_PEAKS = { deep: hex(0x3c7060), bright: hex(0x3f9080) };
 const NOWHERE: Partial<LandMix> = {};
-const FIRST: LandLook = { desert: 'dunes', jungle: 'deep', canyon: 'red', sea: 'pack', city: 'green' };
+const FIRST: LandLook = { desert: 'dunes', jungle: 'deep', canyon: 'red', sea: 'pack', city: 'green', savanna: 'acacia' };
+const PLAIN_AIR = { acacia: hex(0xf3e8cc), baobab: hex(0xf4d8b8) };
+const PLAIN_PEAKS = { acacia: hex(0x6f86ac), baobab: hex(0xa06c5a) };
 const CITY_AIR = { green: hex(0xdfe8d4), works: hex(0xe6cfae) };
 const CITY_PEAKS = { green: hex(0x6f8f8c), works: hex(0x8d7a70) };
 const SEA_AIR = { pack: hex(0xe6edf4), glass: hex(0xd3eef0) };
@@ -110,13 +112,13 @@ const ICE_FILL = hex(0xd4e8fb);
 const ICE_BOUNCE = hex(0xb9d3ea);
 const CANYON_AIR = { red: hex(0xf3cfa4), gorge: hex(0xb9c8cc) };
 const CANYON_PEAKS = { red: hex(0xa8603f), gorge: hex(0x56656c) };
-const NO_TOUCH: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
+const NO_TOUCH: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0, rains: 0 };
 const WHITE = hex(0xffffff);
 const c = new Color();
 const c2 = new Color();
 
 export function computeMood(hour: number, weather: Weather, season: SeasonMix, flash: number, out: Mood, touch: Touch = NO_TOUCH, lands: Partial<LandMix> = NOWHERE, aurora = 0, look: LandLook = FIRST): Mood {
-  const { red = 0, desert = 0, jungle = 0, canyon = 0, sea = 0, city = 0 } = lands;
+  const { red = 0, desert = 0, jungle = 0, canyon = 0, sea = 0, city = 0, savanna = 0 } = lands;
   let height = Math.sin(((hour - 6) / 12) * Math.PI);
   // The sun of the far north stays low, and in summer it does not set.
   if (sea > 0) height = lerp(height, Math.max(Math.min(height, 0.35 + height * 0.3), lerp(-1, 0.13, smoothstep(0.35, 0.8, touch.melt))), sea);
@@ -151,6 +153,10 @@ export function computeMood(hour: number, weather: Weather, season: SeasonMix, f
     c.lerp(SAND_AIR[look.desert], desert * 0.8);
     out.mountain.lerp(SAND_PEAKS[look.desert], desert * 0.9);
   }
+  if (savanna > 0) {
+    c.lerp(PLAIN_AIR[look.savanna], savanna * (0.6 - 0.35 * touch.rains));
+    out.mountain.lerp(PLAIN_PEAKS[look.savanna], savanna * 0.85);
+  }
   if (jungle > 0) {
     c.lerp(GREEN_AIR[look.jungle], jungle * 0.8);
     out.mountain.lerp(GREEN_PEAKS[look.jungle], jungle * 0.85);
@@ -166,10 +172,12 @@ export function computeMood(hour: number, weather: Weather, season: SeasonMix, f
   }
   if (sea > 0) c.lerp(SEA_AIR[look.sea], sea * 0.75);
   out.peaks *= (1 - red * 0.9) * (1 - desert) * (1 - jungle);
+  // Snow in Africa: far away and very high, over the golden grass.
+  out.peaks = lerp(out.peaks, look.savanna === 'acacia' ? 1 : 0, savanna);
   out.saturation += touch.bloom * 0.06 - touch.bare * 0.16 - touch.heat * 0.04;
   out.saturation += jungle * 0.05;
-  out.lightTint.x += touch.heat * 0.03 + red * 0.02 + desert * 0.03;
-  out.lightTint.z -= touch.heat * 0.03 + desert * 0.025 - sea * 0.02;
+  out.lightTint.x += touch.heat * 0.03 + red * 0.02 + desert * 0.03 + savanna * 0.03;
+  out.lightTint.z -= touch.heat * 0.03 + desert * 0.025 + savanna * 0.02 - sea * 0.02;
   out.shadowTint.z += sea * 0.02;
   out.high.copy(NIGHT.high).lerp(sea > 0 ? c2.copy(DAY.high).lerp(SEA_HIGH[look.sea], sea) : DAY.high, day).lerp(DUSK.high, dusk);
   out.low.copy(NIGHT.low).lerp(c, day).lerp(DUSK.low, dusk);

@@ -16,7 +16,7 @@ export class Photographer {
    * car = where the car is; way = where the usual camera points. The caller draws the usual picture afterwards.
    * The look at the world is taken at once, the photograph is developed later: waiting for it stopped the game for 58 ms.
    */
-  take(stage: Stage, sight: Sight, car: Vector3, way: Vector3, ground: (x: number, z: number) => number): Promise<string> {
+  take(stage: Stage, sight: Sight, car: Vector3, way: Vector3, ground: (x: number, z: number) => number, blocked: (x: number, z: number) => boolean): Promise<string> {
     const { camera, look } = this;
     const { target, distance } = sight;
     const flat = Math.hypot(way.x, way.z) || 1;
@@ -31,7 +31,11 @@ export class Photographer {
       const d = Math.hypot(tx, tz);
       if (d > 3 && (tx * dx + tz * dz) / d > 0.2) [dx, dz] = [(tx / d + dx) / 2, (tz / d + dz) / 2];
       const l = Math.hypot(dx, dz) || 1;
-      camera.position.set(target.x - (dx / l) * distance, 0, target.z - (dz / l) * distance);
+      // A step closer or back when something grows right in front of the lens.
+      for (const step of [1, 0.85, 1.15, 0.72, 1.3, 1]) {
+        camera.position.set(target.x - (dx / l) * distance * step, 0, target.z - (dz / l) * distance * step);
+        if (!blocked(camera.position.x, camera.position.z)) break;
+      }
       camera.position.y = Math.max(ground(camera.position.x, camera.position.z) + 1.7, target.y + distance * 0.08);
       look.copy(target);
     } else {

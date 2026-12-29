@@ -1,6 +1,7 @@
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, IcosahedronGeometry, MeshLambertMaterial, type InstancedMesh, type Vector3 } from 'three';
 import type { Car } from '../../physics/car';
 import type { Tunnel } from '../../world/canyon';
+import { landMix } from '../../world/lands';
 import type { World } from '../../world/world';
 import type { Touch } from '../../world/year';
 import { weave } from '../atmosphere';
@@ -29,6 +30,7 @@ export const PIGEON = 10;
 const GULLS = [0xf2f5f6, 0xc4ced4].map((c) => new Color(c));
 const PIGEONS = [0x8b97a3, 0x5f6b7a].map((c) => new Color(c));
 /** Bats: pale enough to be seen in the light of the lamps, dark against the sky. */
+const SAVANNA = landMix({ savanna: 1 });
 const FUR = new Color(0xc9b39e);
 const DUSK = new Color(0x3a302b);
 
@@ -43,7 +45,7 @@ export class Birds extends Troupe {
   /** Eagles over a canyon, and the place on the road above which they circle. */
   private readonly eagles: InstancedMesh;
   private nest = -Infinity;
-  private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
+  private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0, rains: 0 };
   /** They sleep under the roof of the next tunnel and leave it in front of the car. */
   private colony: Tunnel | null = null;
   private bats: { s: number; u: number; h: number; flown: number; beat: number }[] = [];
@@ -158,7 +160,8 @@ export class Birds extends Troupe {
     const s = this.world.routeAt(car.position.z);
     brightFlew = this.leave(dt, car, time, s, brightFlew);
     const bridge = this.world.terrain.crossings?.bridgesBetween(s - 120, s + 280).next().value;
-    const soaring = this.world.terrain.canyon.share(s) > 0.6 || (bridge !== undefined && this.world.climate.winter(s) < 0.5);
+    // Vultures over the savanna know that it pays to be patient.
+    const soaring = this.world.terrain.canyon.share(s) > 0.6 || this.world.terrain.lands.value(s, SAVANNA) > 0.6 || (bridge !== undefined && this.world.climate.winter(s) < 0.5);
     this.circle(soaring && !hidden, s, time, bridge ? (bridge.from + bridge.to) / 2 : NaN);
     // Over the ice only gulls fly, in summer and around a ship.
     const { sea } = this.world.terrain;
