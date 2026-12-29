@@ -141,7 +141,7 @@ export class RoadDetail {
       const s = from + (r / rows) * length;
       const hw = road.at(road.halfWidth, s);
       if (r % 2) yield;
-      const smooth = 1 - 0.85 * terrain.sea.share(s);
+      const smooth = (1 - 0.85 * terrain.sea.share(s)) * (terrain.crossings?.steady(s) ?? 1);
       const damp = this.world.roadState(s, this.state).wet;
       const left = hw + 0.12 + 0.22 * terrain.noise2(s / 7, 3);
       const right = -(hw + 0.12 + 0.22 * terrain.noise2(s / 7, -3));
@@ -167,6 +167,8 @@ export class RoadDetail {
       }
     }
     for (let r = 0; r < rows; r++) {
+      // A bridge has a deck of its own.
+      if (terrain.crossings?.bridgeAt(from + ((r + 0.5) / rows) * length)) continue;
       for (let c = 0; c < side - 1; c++) {
         const a = r * side + c;
         index.push(a, a + 1, a + side, a + 1, a + side + 1, a + side);
@@ -247,6 +249,7 @@ export class RoadDetail {
         }
       }
     }
+    if (terrain.crossings?.busy(from, from + length)) return;
     const count = Math.round(relief.kind.stones * length * (1 - 0.85 * st.snow) * (1 - terrain.sea.share(from)) * (1 - 0.6 * town));
     for (let i = 0; i < count; i++) {
       if (i % 6 === 5) yield;

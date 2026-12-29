@@ -21,6 +21,8 @@ export interface SoundFrame {
   ice: number;
   /** 1 = asphalt: a low hum instead of stones, and tyres that scream in a slide. */
   tar: number;
+  /** 1 = planks: every one of them knocks. */
+  wood: number;
   rain: number;
   wind: number;
   boost: number;
@@ -51,6 +53,10 @@ export class Sound {
   private recordings!: Recordings;
   private road!: Voice;
   private stones!: Voice;
+  private planks!: Voice;
+  /** Beats the planks: one turn is two of them. */
+  private beat!: OscillatorNode;
+  private knock!: GainNode;
   private skid!: Voice;
   private squeal!: Voice;
   private squeal2!: Voice;
@@ -161,6 +167,13 @@ export class Sound {
 
     this.road = this.hiss('lowpass', 260, 0.7);
     this.stones = this.hiss('bandpass', 1900, 0.9);
+    this.planks = this.hiss('bandpass', 340, 1.3);
+    this.beat = ctx.createOscillator();
+    this.beat.type = 'sawtooth';
+    this.knock = ctx.createGain();
+    this.knock.gain.value = 0;
+    this.beat.connect(this.knock).connect(this.planks.gain.gain);
+    this.beat.start();
     this.skid = this.hiss('bandpass', 800, 0.8);
     this.squeal = this.hiss('bandpass', 1150, 26);
     this.squeal2 = this.hiss('bandpass', 1720, 30);
@@ -195,7 +208,8 @@ export class Sound {
     const set = (p: AudioParam, v: number, time = 0.04) => p.setTargetAtTime(v, t, time);
     if (!f) {
       set(this.engine.out.gain, 0, 0.12);
-      for (const v of [this.road, this.stones, this.skid, this.squeal, this.squeal2, this.air, this.rain, this.crowd]) set(v.gain.gain, 0, 0.12);
+      set(this.knock.gain, 0, 0.12);
+      for (const v of [this.road, this.stones, this.planks, this.skid, this.squeal, this.squeal2, this.air, this.rain, this.crowd]) set(v.gain.gain, 0, 0.12);
       this.echo.set(0, 0);
       return;
     }
@@ -208,7 +222,13 @@ export class Sound {
     const touch = f.grounded ? 1 : 0;
     set(this.road.gain.gain, touch * v * 0.5);
     set(this.road.filter.frequency, 150 + v * 420);
-    set(this.stones.gain.gain, touch * v * (0.16 * (1 - f.soft * 0.85) * (1 - f.ice) * (1 - 0.88 * f.tar) + 0.05 * f.ice));
+    set(this.stones.gain.gain, touch * v * (0.16 * (1 - f.soft * 0.85) * (1 - f.ice) * (1 - 0.88 * f.tar) * (1 - 0.9 * f.wood) + 0.05 * f.ice));
+    // A falling saw: each stroke is loud at once and dies away. Slow wheels knock, fast ones roll like a drum.
+    const roll = touch * f.wood * clamp(f.speed / 3, 0, 1) * (0.58 + 0.6 * v);
+    set(this.planks.gain.gain, roll);
+    set(this.knock.gain, -roll);
+    set(this.beat.frequency, clamp(f.speed / 0.74, 1.5, 70));
+    set(this.planks.filter.frequency, 300 + 260 * v);
     set(this.stones.filter.frequency, lerp(1900, 4300, f.ice), 0.2);
     set(this.skid.gain.gain, touch * f.slide * clamp(f.speed / 8, 0, 1) * lerp(lerp(lerp(0.3, 0.2, f.soft), 0.24, f.ice), 0.12, f.tar));
     // Rubber on asphalt sings: two tones that climb with the slide and tremble. Water makes it slip in silence.
@@ -289,6 +309,21 @@ export class Sound {
   /** Unburnt fuel banging in the exhaust. */
   pop() {
     if (this.ctx) this.engine.bang(0.45 + Math.random() * 0.4);
+  }
+
+  /** Under a waterfall: a blow on the roof, then drumming that runs off. */
+  drench() {
+    this.burst(0.8, 2, 'lowpass', 1900, 420);
+    this.burst(1.5, 1.1, 'bandpass', 3400, 1200, 0.03);
+    this.tone('sine', 96, 48, 0.3, 0.8);
+    for (let i = 0; i < 9; i++) this.burst(0.05, 0.5 * (1 - i / 10), 'bandpass', 1700, 900, 0.45 + i * 0.11 + Math.random() * 0.06);
+  }
+
+  /** An axle over the joint of a steel bridge. */
+  joint(speed: number) {
+    const k = clamp(speed / 25, 0.12, 1);
+    this.burst(0.09, k, 'lowpass', 900, 180);
+    this.tone('sine', 96, 58, 0.14, 0.5 * k);
   }
 
   /** Water thrown up at a ford. */

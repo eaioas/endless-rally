@@ -220,6 +220,7 @@ export class Grass {
       // In an empty town it comes up through the edges of the asphalt, and along the middle where no wheel went.
       const creeps = city > 0.5 && gap < 0.25 && (gap > -1.1 ? a < 0.4 * (1 + gap / 1.1) : g.d < 0.32 && a < 0.5 && t.noise(g.s / 11, 90) > 0.05);
       if ((gap < 0.25 && !creeps) || g.water > g.y + 0.35) continue;
+      if (t.crossings && (t.crossings.taken(x, z, g, route) || (gap < 1.2 && t.crossings.bridgeAt(g.s)))) continue;
       if (city > 0 && gap > 4 && t.city.taken(x, z, g.d < 60 ? g.s : route)) continue;
       if (t.deeds && gap > 0.5 && t.deeds.trodden(x, z, g.s) > 0.25) continue;
       if (canyon > 0.4 && t.canyon.barren(x, z, g.d < 60 ? g.s : route, g.d)) continue;

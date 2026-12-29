@@ -132,7 +132,7 @@ export class Life {
     const x = road.x[i] + Math.cos(h) * u;
     const z = road.z[i] - Math.sin(h) * u;
     const g = this.world.locate(x, z, this.g);
-    return { x, z, ok: !this.world.terrain.city.taken(x, z, i * 2, 1.5) && g.water < g.y && g.d > g.halfWidth + room && !this.world.terrain.canyon.barren(x, z, g.s, g.d) && !this.world.terrain.deeds?.taken(x, z, g.s, g.d) };
+    return { x, z, ok: !this.world.terrain.city.taken(x, z, i * 2, 1.5) && !this.world.terrain.crossings?.taken(x, z, g, i * 2, 4) && g.water < g.y && g.d > g.halfWidth + room && !this.world.terrain.canyon.barren(x, z, g.s, g.d) && !this.world.terrain.deeds?.taken(x, z, g.s, g.d) };
   }
 
   /** The hot countries: camels at rest, elephants and monkeys at the edge of the woods, parrots that rise in a cloud of colours. */

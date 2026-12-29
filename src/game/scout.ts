@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import { lerp } from '../core/rng';
 import type { Company } from '../modes/company';
 import type { Life } from '../render/life';
 import type { Mood } from '../render/mood';
@@ -17,6 +18,8 @@ export interface Sight {
   distance: number;
   /** Opening of the lens, degrees; smaller = closer. */
   lens?: number;
+  /** Where the camera stands, when that is not on the way from the car. */
+  from?: Vector3 | null;
 }
 
 const ROOM: Record<FindKind, number> = { oldBus: 12, stones: 15, beacon: 20, biplane: 14, treeHouse: 17, piano: 7.5, giant: 13, door: 7, oldTrain: 13, chair: 16 };
@@ -27,6 +30,7 @@ const MIDDLE: Partial<Record<FindKind, number>> = { beacon: 5.4, treeHouse: 5, c
 export class Scout {
   private readonly target = new Vector3();
   private readonly sight: Sight = { id: '', target: this.target, distance: 0 };
+  private readonly stand = new Vector3();
   private wait = 0;
   private patience = 0;
   private pride: { stretch: number; kind: string; x: number; y: number; z: number } | null = null;
@@ -54,7 +58,7 @@ export class Scout {
     };
     const found = (id: string, x: number, y: number, z: number, distance: number, lens?: number): Sight => {
       target.set(x, y, z);
-      return Object.assign(this.sight, { id, distance, lens });
+      return Object.assign(this.sight, { id, distance, lens, from: null });
     };
 
     const { terrain } = world;
@@ -79,6 +83,9 @@ export class Scout {
     }
     const lit = mood.dark > 0.55 && !this.known.has('lastLight') ? terrain.city.light(s) : null;
     if (lit && ahead(lit.x, lit.z, 0.55) < 46) return found('lastLight', lit.x, world.height(lit.house.x, lit.house.z) + lit.y, lit.z, 24, 34);
+
+    const crossing = this.crossing(s);
+    if (crossing) return crossing;
 
     const { company, life } = this;
     if (!this.known.has('bear')) for (const a of life.cast) if (a.kind === 'bear' && a.size > 0.8 && ahead(a.x, a.z, 0.75) < 40) return found('bear', a.x, a.y + 0.9, a.z, 9);
@@ -108,6 +115,44 @@ export class Scout {
     if (this.patience > 1.2) {
       if (mood.aurora > 0.55 && !this.known.has('aurora')) return away('aurora', lx, lz, 0.3);
       if (weather.dust > 0.85 && !this.known.has('dust')) return away('dust', lx, lz, 0.05);
+    }
+    return null;
+  }
+
+  /** Bridges and waterfalls are photographed from the best place there is, with the car in the picture. */
+  private crossing(s: number): Sight | null {
+    const { crossings, road } = this.world.terrain;
+    if (!crossings) return null;
+    /** Metres along the road, to the left of it, and above it. */
+    const point = (out: Vector3, at: number, u: number, up: number) => {
+      const h = road.at(road.heading, at);
+      return out.set(road.at(road.x, at) + Math.cos(h) * u, road.at(road.y, at) + up, road.at(road.z, at) - Math.sin(h) * u);
+    };
+    const found = (id: string, lens: number): Sight => Object.assign(this.sight, { id, distance: 1, lens, from: this.stand });
+    const b = crossings.bridgeAt(s);
+    if (b && s > lerp(b.from, b.to, 0.3) && s < lerp(b.from, b.to, 0.7)) {
+      const id = b.look === 'rope' ? 'ropeBridge' : 'steelBridge';
+      if (this.known.has(id)) return null;
+      // From the air over the gorge, where no tree is in the way.
+      const long = b.to - b.from;
+      point(this.stand, b.from + long * 0.1, 0.36 * long + 6, 7);
+      point(this.target, b.from + long * 0.58, 0, -1);
+      return found(id, 62);
+    }
+    if (!this.known.has('ledge') && crossings.roof(s) > 0.95) {
+      for (const l of crossings.ledgesBetween(s, s)) {
+        point(this.stand, l.from - 12, -l.side * 30, 7);
+        point(this.target, l.from + 27, -l.side * 2, 6.5);
+        return found('ledge', 58);
+      }
+    }
+    if (!this.known.has('veil')) {
+      for (const v of crossings.veilsBetween(s, s + 26)) {
+        if (s < v.s - 26 || s > v.s - 14) continue;
+        point(this.stand, v.s - 40, 1.6, 3.4);
+        point(this.target, v.s - 5, 0, 8.6);
+        return found('veil', 54);
+      }
     }
     return null;
   }

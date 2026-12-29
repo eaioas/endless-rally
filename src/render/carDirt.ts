@@ -318,6 +318,14 @@ export class CarDirt {
     for (const w of this.wheels) w.a = Math.max(0, w.a - dt * rain * 0.008);
   }
 
+  /** A waterfall over the whole car. metres = driven under it since the last call. */
+  shower(metres: number) {
+    const gone = 1 - Math.exp(-metres * 0.5);
+    for (let i = 0; i < this.thick.length; i++) if (this.thick[i] > 0) this.rinse(i, gone * (0.7 + 0.3 * this.rng()));
+    for (const w of this.wheels) w.a *= 1 - gone * 0.8;
+    this.stale = true;
+  }
+
   /** The car stands in water up to `line`, metres in car space. Above it only the splashes wash. */
   ford(dt: number, line: number, speed: number) {
     const { rng, shape: s } = this;

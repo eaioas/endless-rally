@@ -72,8 +72,12 @@ export class Animals extends Troupe {
         wanted = 0.45;
         a.heading += Math.sin(time * 0.13 + a.mood) * dt * 0.4;
       }
-      // Nobody runs through a wall: at a house they stop and wait until the car is gone.
-      if (wanted > 1 && this.world.terrain.city.taken(a.x + Math.sin(a.heading) * 2.5, a.z + Math.cos(a.heading) * 2.5, this.world.routeAt(a.z), 0.6)) wanted = a.pace = 0;
+      // Nobody runs through a wall or over a cliff: there they stop and wait until the car is gone.
+      if (wanted > 1) {
+        const [nx, nz, s] = [a.x + Math.sin(a.heading) * 2.5, a.z + Math.cos(a.heading) * 2.5, this.world.routeAt(a.z)];
+        const { city, crossings } = this.world.terrain;
+        if (city.taken(nx, nz, s, 0.6) || (crossings?.gorgeAt(nx, nz, s, 2) && !crossings.gorgeAt(a.x, a.z, s, -8))) wanted = a.pace = 0;
+      }
       a.pace += (wanted - a.pace) * Math.min(1, dt * 5);
       if (a.pace > 0.05) {
         a.x += Math.sin(a.heading) * a.pace * dt;

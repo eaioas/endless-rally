@@ -11,7 +11,7 @@ const look = {
 };
 
 /** Faceted water: reflects the sky, sparkles towards the sun, foams at the edge and freezes in winter. */
-function waterMaterial(): MeshLambertMaterial {
+export function waterMaterial(): MeshLambertMaterial {
   return weave(new MeshLambertMaterial({ color: 0xffffff }), {
     key: 'water',
     bright: true,

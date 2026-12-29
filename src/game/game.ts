@@ -32,7 +32,7 @@ import { ROAD_STEP, type Road } from '../world/road';
 import { festive, settlementAt } from '../world/settlement';
 import { newSample, type GroundSample } from '../world/terrain';
 import { Air } from './air';
-import { Feedback } from './feedback';
+import { Feedback, type Way } from './feedback';
 import { FreeRun } from './freeRun';
 import { Photographer } from './photo';
 import { goFullScreen, onTap, touchHint, wakeTilt } from './phone';
@@ -95,6 +95,9 @@ export class Game {
   private offset = 0;
   /** Metres to the left of the middle of the road. */
   private aside = 0;
+  private readonly way: Way = { s: 0, bridge: null, soaked: false };
+  /** The car is at the bottom of a gorge. */
+  private gorge = false;
   private driven = 0;
   /** Part of `driven` already added to the totals. */
   private counted = 0;
@@ -443,8 +446,9 @@ export class Game {
     }
     this.feedback.step(DT, car, input.throttle, this.model, effects, driving, this.fingers && this.settings.vibrate);
 
-    const trouble = this.rescue.step(DT, car);
+    const trouble = this.rescue.step(DT, car, this.gorge);
     if (trouble) {
+      if (trouble === 'fallen') this.hud.toast('Машина сорвалась в ущелье, возвращаю на дорогу');
       if (trouble === 'sunk') this.hud.toast('Машина утонула, возвращаю на дорогу');
       timed?.penalise();
       this.putOnRoad(this.s);
@@ -455,6 +459,8 @@ export class Game {
       this.offset = g.d - g.halfWidth;
       this.aside = g.u;
       this.s = world.progress(car.position.x, car.position.z);
+      const { crossings } = world.terrain;
+      this.gorge = car.position.y < (crossings?.gorgeAt(car.position.x, car.position.z, this.s)?.level ?? -Infinity) + 10;
     }
     if (driving && !this.autopilot) this.session.free?.step(DT, car, this.s, this.offset, this.aside);
     if (timed) {
@@ -519,7 +525,7 @@ export class Game {
     const clockRuns = settings.time === 'cycle' && !this.session.timed && driving;
     if (air.update(dt, this.session.world, this.s, clockRuns) && driving) this.sound.thunder(0.5 + Math.random() * 1.8);
     stage.apply(air.mood, this.clock, dt, air.weather.wind, this.shown.position);
-    const inside = this.session.world.terrain.canyon.roof(this.s);
+    const inside = this.session.world.roof(this.s);
     this.model.setLights(Math.max(clamp((air.mood.dark - 0.3) * 2.2, 0, 1), inside * 0.6));
   }
 
@@ -552,6 +558,7 @@ export class Game {
     view.update(shown.position.x, shown.position.z, dt, budget, this.chase.direction);
     view.props.setNight(mood.dark);
     water.update(shown.position.z, mood);
+    this.session.crossings.update(shown.position.z, budget, mood.dark);
     this.tint.copy(mood.low).lerp(mood.skyFill, 0.5);
     // Point sizes are in picture pixels, so they follow the height of the picture.
     const dot = this.stage.renderer.domElement.height / 190;
@@ -568,8 +575,13 @@ export class Game {
       this.hud.update(car, metres, timed !== null, this.place, this.surface);
       this.callNotes(world.terrain.road, notes);
       const input = this.autopilot ? this.pilot.input : this.controls.state;
-      const { canyon, city } = world.terrain;
-      this.feedback.hum(car, input, this.surface, weather, world.climate.winter(this.s), life.cheer, Math.max(canyon.share(this.s), 0.45 * city.share(this.s)), canyon.roof(this.s));
+      const { canyon, city, crossings } = world.terrain;
+      // Under a ledge one side is open: half a tunnel.
+      const ledge = crossings?.roof(this.s) ?? 0;
+      this.way.s = world.routeAt(shown.position.z);
+      this.way.bridge = crossings?.bridgeAt(this.way.s) ?? null;
+      this.way.soaked = crossings?.veilAt(this.way.s) != null && !world.frozen(shown.position.z);
+      this.feedback.hum(car, input, this.surface, weather, world.climate.winter(this.s), life.cheer, Math.max(canyon.share(this.s), 0.45 * city.share(this.s), 0.8 * ledge), Math.max(canyon.roof(this.s), 0.4 * ledge), this.way);
     } else this.sound.update(null);
     this.sound.sit(this.chase.view === 'hood' && this.state === 'drive' ? 'cabin' : 'behind');
     this.listened += dt;

@@ -21,7 +21,11 @@ export class Photographer {
     const { target, distance } = sight;
     const flat = Math.hypot(way.x, way.z) || 1;
     let [dx, dz] = [way.x / flat, way.z / flat];
-    if (distance > 0) {
+    if (sight.from) {
+      camera.position.copy(sight.from);
+      camera.position.y = Math.max(ground(camera.position.x, camera.position.z) + 1.7, camera.position.y);
+      look.copy(target);
+    } else if (distance > 0) {
       // From the side one came from, so that everything behind the thing is there too.
       const [tx, tz] = [target.x - car.x, target.z - car.z];
       const d = Math.hypot(tx, tz);

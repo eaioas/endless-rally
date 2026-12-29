@@ -36,6 +36,12 @@ export interface Surroundings {
   /** Summer on the frozen sea. */
   melt: number;
   pasture: number;
+  /** How near a waterfall is, 0..1, and on which side: 1 = left. A gorge with a river; a bridge of ropes, one of steel. */
+  fall: number;
+  fallSide: number;
+  gorge: number;
+  rope: number;
+  girder: number;
   /** Speed of the car, m/s: sounds slide past, and the wind in the ears hides the quiet ones. */
   speed: number;
 }
@@ -68,7 +74,7 @@ const CALLERS: Caller[] = [
   { real: ['flicker'], often: (p) => 2.2 * day(p) * p.forest * warm(p), from: 50, to: 170, level: 0.6 },
   { real: ['osprey'], often: (p) => 3 * day(p) * p.water * warm(p), from: 60, to: 200, level: 0.65 },
   { voice: 'lark', often: (p) => 7 * day(p) * p.field * warm(p), from: 80, to: 220, level: 0.42 },
-  { voice: 'swallow', often: (p) => 9 * day(p) * p.village * warm(p), from: 15, to: 80, level: 0.4 },
+  { voice: 'swallow', often: (p) => 9 * day(p) * Math.max(p.village, 0.8 * p.gorge, 0.6 * p.fall) * warm(p), from: 15, to: 80, level: 0.4 },
   { voice: 'nightingale', often: (p) => 9 * p.dark * (0.3 + p.forest) * (p.season.spring + p.season.summer * 0.35), from: 50, to: 220, level: 0.6 },
   { voice: 'owl', real: ['owl'], often: (p) => 2.4 * p.dark * p.forest * (0.5 + p.season.autumn + p.season.winter * 0.8), from: 90, to: 260, level: 0.7 },
   { voice: 'crow', often: (p) => 5 * day(p) * Math.max(p.season.autumn * 1.1 + p.season.winter + p.village * 0.3, p.town * 0.9), from: 80, to: 400, level: 0.55 },
@@ -95,8 +101,8 @@ const CALLERS: Caller[] = [
   { anywhere: true, voice: 'gull', often: (p) => day(p) * p.sea * (6 * p.melt + 7 * p.wreck + 3 * p.village), from: 30, to: 170, level: 0.5 },
   { anywhere: true, voice: 'seal', often: (p) => 9 * p.seals, from: 25, to: 110, level: 0.6 },
   { anywhere: true, voice: 'bear', often: (p) => 0.35 * p.sea * (1 - p.village), from: 90, to: 300, level: 0.7 },
-  { anywhere: true, voice: 'timber', often: (p) => (p.steel ? 0 : 15 * p.wreck), from: 15, to: 60, level: 0.5 },
-  { anywhere: true, voice: 'iron', often: (p) => (p.steel ? 12 * p.wreck : 0), from: 15, to: 70, level: 0.6 },
+  { anywhere: true, voice: 'timber', often: (p) => (p.steel ? 0 : 15 * p.wreck) + 22 * p.rope, from: 15, to: 60, level: 0.5 },
+  { anywhere: true, voice: 'iron', often: (p) => (p.steel ? 12 * p.wreck : 0) + 7 * p.girder, from: 15, to: 70, level: 0.6 },
   { voice: 'pigeon', often: (p) => (p.works ? 3 : 7) * p.town * day(p), from: 12, to: 90, level: 0.36 },
   { voice: 'sheet', often: (p) => (p.works ? 5 : 1.4) * p.town * (0.4 + p.wind), from: 40, to: 220, level: 0.6 },
   { voice: 'casement', often: (p) => (p.works ? 0.8 : 4) * p.town * (0.4 + p.wind), from: 20, to: 120, level: 0.5 },
@@ -110,6 +116,7 @@ const SINGERS = 4;
 interface Bed {
   filter: BiquadFilterNode;
   gain: GainNode;
+  side: StereoPannerNode;
 }
 
 /** The living background: wind, leaves and water without end, and voices that come from somewhere. */
@@ -125,7 +132,7 @@ export class Ambience {
   private readonly next = new Map<Caller, number>();
   /** Recordings that sound all the time, each with its own loudness. */
   private readonly circles = new Map<RecordingName, GainNode>();
-  private readonly beds: { low: Bed; gustL: Bed; gustR: Bed; leavesL: Bed; leavesR: Bed; whistle: Bed; whistle2: Bed; brook: Bed; ripple: Bed };
+  private readonly beds: { low: Bed; gustL: Bed; gustR: Bed; leavesL: Bed; leavesR: Bed; whistle: Bed; whistle2: Bed; brook: Bed; ripple: Bed; roar: Bed; veil: Bed; spray: Bed };
   private time = 0;
   /** Real crickets are chirping, the drawn ones may rest. */
   private taped = false;
@@ -156,7 +163,7 @@ export class Ambience {
       side.pan.value = pan;
       src.connect(filter).connect(gain).connect(side).connect(this.out);
       src.start(0, this.rng() * 3);
-      return { filter, gain };
+      return { filter, gain, side };
     };
     this.beds = {
       low: bed('lowpass', 180, 0.3, 0, 0.7),
@@ -168,6 +175,9 @@ export class Ambience {
       whistle2: bed('bandpass', 930, 20, 0.5),
       brook: bed('bandpass', 1100, 0.7, 0.3, 1.2),
       ripple: bed('bandpass', 2400, 2.2, -0.2, 0.8),
+      roar: bed('lowpass', 240, 0.5, 0, 0.8),
+      veil: bed('bandpass', 850, 0.4, 0, 1),
+      spray: bed('highpass', 3600, 0.3, 0, 1.1),
     };
   }
 
@@ -324,6 +334,13 @@ export class Ambience {
     set(b.brook.gain.gain, 0.09 * drawnBrook, 0.8);
     set(b.ripple.gain.gain, 0.13 * drawnBrook * (0.55 + 0.45 * Math.sin(s * 7.1) * Math.sin(s * 3.3)), 0.06);
     set(b.brook.filter.frequency, 950 + 280 * Math.sin(s * 1.9), 0.1);
+    // A waterfall: thunder below, a broad rush, and hissing drops only from close by. The drive does not hide it as it hides the birds.
+    const loud = 1 + 1.2 * clamp(p.speed / 40, 0, 1);
+    const surge = 1 + 0.12 * Math.sin(s * 2.7) + 0.08 * Math.sin(s * 6.1 + 1);
+    set(b.roar.gain.gain, 1.5 * p.fall ** 1.6 * loud * surge, 0.15);
+    set(b.veil.gain.gain, 0.62 * p.fall ** 2 * loud, 0.15);
+    set(b.spray.gain.gain, 0.2 * p.fall ** 4 * loud * surge, 0.15);
+    for (const bed of [b.veil, b.spray]) set(bed.side.pan, -0.6 * p.fallSide, 0.2);
     // At speed only the loud and the near can be heard.
     set(this.out.gain, lerp(1, 0.42, clamp(p.speed / 40, 0, 1)), 0.4);
 

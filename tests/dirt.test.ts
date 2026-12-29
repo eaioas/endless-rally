@@ -23,6 +23,14 @@ describe('грязь на машине', () => {
     expect(d.wheels.every((w) => w.a === 0)).toBe(true);
   });
 
+  it('водопад смывает почти всё, остаётся бледный след', () => {
+    const d = roll(fresh(), 'mud', MUD, 300);
+    const before = d.level;
+    for (let k = 0; k < 11; k++) d.shower(0.5);
+    expect(d.level).toBeLessThan(before * 0.4);
+    expect(d.wheels.every((w) => w.a < 0.3)).toBe(true);
+  });
+
   it('летит от колёс: внизу больше, чем вверху, крыша почти чистая', () => {
     const d = roll(fresh(), 'mud', MUD, 300);
     for (const side of ['left', 'right'] as const) expect(d.mean(side, -0.25, 0.05)).toBeGreaterThan(d.mean(side, 0.3, 0.6) * 2);

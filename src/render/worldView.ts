@@ -26,11 +26,13 @@ const CORNER = TILE * 0.71;
 /**
  * Cells per tile side by distance, and how far the ground is pushed below the road mesh.
  * Every level has half the cells of the one before, so that its corners are shared and tiles can flow into it.
+ * Between one `within` and the next there have to be two CORNERs and the 16 m of the flow: when a finer tile takes over,
+ * not even the furthest corner of the old one may have begun to flow into the next level.
  */
 const LODS = [
   { within: 150, cells: 24, inner: 8, outer: 14, drop: 0.25 },
-  { within: 285, cells: 12, inner: 11, outer: 17, drop: 0.4 },
-  { within: 440, cells: 6, inner: 16, outer: 20, drop: 0.8 },
+  { within: 308, cells: 12, inner: 11, outer: 17, drop: 0.4 },
+  { within: 466, cells: 6, inner: 16, outer: 20, drop: 0.8 },
   { within: Infinity, cells: 3, inner: 32, outer: 38, drop: 1.4 },
 ];
 
@@ -113,7 +115,7 @@ export class WorldView {
       }${FACET.fragmentColor(0.13)}${ICE.fragmentColor}`,
     // Far levels flow late and quickly: the finer tile that comes next knows only the level itself, not one that is half way to the next.
     // Six metres early at the end, because the plan of work is made only every six metres.
-    vertexBody: `float settle = smoothstep(max(plain.y * 0.66, plain.y - 26.0), plain.y - 6.0, distance((modelMatrix * vec4(position, 1.0)).xz, uCar.xz));
+    vertexBody: `float settle = smoothstep(plain.y - (plain.y < 100.0 ? 26.0 : 18.0), plain.y - 6.0, distance((modelMatrix * vec4(position, 1.0)).xz, uCar.xz));
       transformed.y = mix(transformed.y, plain.x, settle);
       vColor.rgb = mix(vColor.rgb, plainColor, settle);
       vec3 stone = (modelMatrix * vec4(transformed, 1.0)).xyz;
@@ -252,11 +254,19 @@ export class WorldView {
     }
   }
 
+  /** Rows of a stretch that lie on a bridge: that has a deck of its own, and under it there is only air. */
+  private decks(k: number): ((row: number) => boolean) | null {
+    const { crossings } = this.world.terrain;
+    if (!crossings?.busy(k * STRETCH * 2, (k + 1) * STRETCH * 2)) return null;
+    return (row) => crossings.bridgeAt((k * STRETCH + row) * 2 + 1) !== null;
+  }
+
   /** Hides the squares of the plain road that the detailed one covers. */
   private makeRoom(k: number) {
     const last = COLUMNS.length - 1;
     const per = STRETCH / PIECE;
-    const hidden = (row: number, c: number) => c >= EDGE && c < last - EDGE && this.detail.has(k * per + Math.floor(row / PIECE));
+    const decks = this.decks(k);
+    const hidden = (row: number, c: number) => decks?.(row) || (c >= EDGE && c < last - EDGE && this.detail.has(k * per + Math.floor(row / PIECE)));
     this.stretches.get(k)?.geometry.setIndex(gridIndex(COLUMNS.length, STRETCH + 1, true, hidden));
   }
 
@@ -360,7 +370,8 @@ export class WorldView {
         n += 3;
       }
     }
-    const mesh = this.groundMesh(this.ground, pos, col, this.roadIndex, ox, oz);
+    const decks = this.decks(k);
+    const mesh = this.groundMesh(this.ground, pos, col, decks ? gridIndex(COLUMNS.length, STRETCH + 1, true, decks) : this.roadIndex, ox, oz);
     mesh.geometry.setAttribute('wetness', new BufferAttribute(wet, 3));
     if (tar.some((k) => k > 0)) mesh.geometry.setAttribute('tar', new BufferAttribute(tar, 2));
     if (ice.some((k) => k > 0)) mesh.geometry.setAttribute('ice', new BufferAttribute(ice, 3));
@@ -449,14 +460,15 @@ export class WorldView {
     const y = new Float32Array(side * side);
     const color = new Float32Array(side * side * 3);
     const rock = new Float32Array(side * side);
-    const gorge = terrain.canyon.share(this.world.routeAt(oz + TILE / 2));
+    const route = this.world.routeAt(oz + TILE / 2);
+    const gorge = terrain.canyon.share(route);
     // What the colours need to know about the road, so that nothing is looked up twice.
     const near = new Float64Array(side * side * 4);
     const g = this.g;
     for (let i = 0; i < y.length; i++) {
       if (i % 14 === 13) yield;
       terrain.sample(ox + (i % side) * cell, oz + Math.floor(i / side) * cell, g);
-      y[i] = g.y - (g.d < lod.inner ? 1.4 : g.d < lod.outer ? lod.drop : 0);
+      y[i] = (g.floor ?? g.y) - (g.d < lod.inner ? 1.4 : g.d < lod.outer ? lod.drop : 0);
       near.set([g.d, g.u, g.s, g.halfWidth], i * 4);
     }
     for (let i = 0; i < y.length; i++) {
@@ -466,7 +478,8 @@ export class WorldView {
       const dz = y[r < side - 1 ? i + side : i] - y[r < side - 1 ? i : i - side];
       // Differences reach over two cells, except at the edge of the tile.
       const slope = Math.hypot(dx, dz) / cell;
-      if (gorge > 0) rock[i] = gorge * clamp((slope - 0.8) / 0.8, 0, 1);
+      const cut = gorge > 0 ? gorge : (terrain.crossings?.rock(ox + c * cell, oz + r * cell, route) ?? 0);
+      if (cut > 0) rock[i] = cut * clamp((slope - 0.8) / 0.8, 0, 1);
       this.paint.wild(ox + c * cell, oz + r * cell, slope, this.color);
       if (near[i * 4] < Infinity) {
         [g.d, g.u, g.s, g.halfWidth] = near.subarray(i * 4, i * 4 + 4);

@@ -68,16 +68,20 @@ export class Dev {
   }
 
   /** Puts the car before an event: `rally.dev.event('train')`. n = which of them along the road, back = metres before it. */
-  event(kind: DeedKind | 'find' | 'feast', n = 0, back = 60, o: Scene = {}) {
+  event(kind: DeedKind | 'find' | 'feast' | 'bridge' | 'ledge' | 'veil', n = 0, back = 60, o: Scene = {}) {
     const { game } = this;
     const scene = { lively: true, deeds: true, drive: 0.1, ...o };
     this.scene({ ...scene, s: 900 });
     const { terrain } = game.session.world;
     const deeds = terrain.deeds!;
     // Some are rare: the road is looked through until there are enough of them.
-    for (let to = 40_000; (kind === 'find' ? deeds.finds.length : deeds.list.filter((d) => d.kind === kind).length) <= n && kind !== 'feast'; to += 40_000) deeds.ensure(to);
+    for (let to = 40_000; (kind === 'find' ? deeds.finds.length : deeds.list.filter((d) => d.kind === kind).length) <= n && !['feast', 'bridge', 'ledge', 'veil'].includes(kind); to += 40_000) deeds.ensure(to);
     let at = 0;
-    if (kind === 'find') at = deeds.finds[n].s;
+    const { crossings } = terrain;
+    if (kind === 'bridge' || kind === 'ledge' || kind === 'veil') {
+      const all = kind === 'bridge' ? crossings!.bridgesBetween(0, 300_000) : kind === 'ledge' ? crossings!.ledgesBetween(0, 300_000) : crossings!.veilsBetween(0, 300_000);
+      for (let left = n, it = all.next(); !it.done; it = all.next()) if (left-- === 0) at = it.value.kind === 'veil' ? it.value.s : it.value.from;
+    } else if (kind === 'find') at = deeds.finds[n].s;
     else if (kind === 'feast') {
       for (let id = 2, left = n; at === 0; id++) if (terrain.land.plot(id * 2, 1) === 'village' && festive(terrain, id) && left-- === 0) at = (id + 0.5) * PLACE;
     } else at = deeds.list.filter((d) => d.kind === kind)[n].from;

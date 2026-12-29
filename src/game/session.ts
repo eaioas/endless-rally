@@ -8,6 +8,7 @@ import type { EngineSpec } from '../physics/cars';
 import type { SurfaceName } from '../physics/surfaces';
 import { Effects } from '../render/effects';
 import { Life } from '../render/life';
+import { CrossingView } from '../render/crossingView';
 import { Water } from '../render/water';
 import { WorldView } from '../render/worldView';
 import { Company } from '../modes/company';
@@ -23,6 +24,7 @@ export interface Session {
   car: Car;
   view: WorldView;
   water: Water;
+  crossings: CrossingView;
   effects: Effects;
   life: Life;
   notes: PaceNotes;
@@ -53,15 +55,17 @@ export function createSession(o: SessionOptions, config: CarConfig, engine: Engi
   const view = new WorldView(world);
   view.setQuality(quality);
   const water = new Water(world);
+  const crossings = new CrossingView(world);
   const company = world.terrain.deeds ? new Company(world) : null;
   const life = new Life(world, o.gates ?? [], company);
   const effects = new Effects(world, view.paint);
-  root.add(view.root, water.root, life.root, effects.root);
+  root.add(view.root, water.root, crossings.root, life.root, effects.root);
   return {
     world,
     car: new Car(world, config, engine),
     view,
     water,
+    crossings,
     effects,
     life,
     notes: new PaceNotes(world.terrain.road, o.start, world.terrain.land, world.terrain.deeds),
@@ -77,6 +81,7 @@ export function disposeSession(s: Session) {
   s.life.dispose();
   s.view.dispose();
   s.water.dispose();
+  s.crossings.dispose();
   s.timed?.dispose();
   s.free?.dispose();
 }

@@ -149,6 +149,9 @@ export class Company {
       const spec = VEHICLES[v.kind];
       const gap = v.s - s;
       const hw = road.at(road.halfWidth, v.s);
+      // How far they may leave the road for the player. On a bridge there is a railing.
+      const narrow = this.world.terrain.crossings?.busy(v.s, v.s) ?? false;
+      const rim = narrow ? hw + 0.6 - spec.half : hw + 2.6;
       const bend = Math.max(Math.abs(road.at(road.curvature, v.s)), Math.abs(road.at(road.curvature, v.s + 14)));
       // They start when the player comes into sight of them, and stop in the lay-by.
       let wanted = gap < 340 ? Math.min(spec.speed, Math.sqrt(2.4 / Math.max(bend, 0.001))) : 0;
@@ -163,13 +166,13 @@ export class Company {
         this.honks++;
       }
       v.yields = near || v.end - v.s < 30;
-      let goal = v.yields ? -(hw - 0.1) : -hw * 0.45;
+      let goal = v.yields ? -Math.min(hw - 0.1, rim) : -hw * 0.45;
       const clear = CAR_HALF + spec.half;
       const reach = spec.length / 2 + CAR_NOSE;
       const closing = Math.max(0, along - v.v);
       // The player heads right for it: further out, or across if the player is on the outside already.
       const danger = gap > -reach && gap < reach + 3 + closing * 1.1 && Math.abs(u - goal) < clear + 0.3;
-      if (danger) goal = u >= -(hw + 0.4) ? Math.max(-(hw + 2.6), u - clear - 0.5) : u + clear + 0.5;
+      if (danger) goal = u >= -(hw + 0.4) ? Math.max(-rim, u - clear - 0.5) : u + clear + 0.5;
       const before = v.u;
       v.u = approach(v.u, goal, (danger ? 8 : 1.7) * dt);
       v.s += v.v * dt;
@@ -178,7 +181,7 @@ export class Company {
       if (lap) {
         const back = v.s >= s ? s + reach - v.s : s - reach - v.s;
         const over = Math.sign(v.u - u || -1) * clear + u - v.u;
-        if (Math.abs(over) < Math.abs(back) && Math.abs(v.u + over) < hw + 3.2) v.u += over;
+        if (Math.abs(over) < Math.abs(back) && Math.abs(v.u + over) < (narrow ? rim : hw + 3.2)) v.u += over;
         else {
           v.s += back;
           v.v = Math.max(v.v, along);

@@ -5,7 +5,7 @@ import type { World } from '../world/world';
 import type { Touch } from '../world/year';
 import type { Air } from './air';
 
-const around: Surroundings = { season: { summer: 0, autumn: 0, winter: 0, spring: 0 }, dark: 0, early: 0, rain: 0, wind: 0, forest: 0, field: 0, water: 0, stream: 0, village: 0, desert: 0, jungle: 0, sea: 0, glass: 0, wreck: 0, steel: false, seals: 0, town: 0, works: false, ferris: 0, melt: 0, pasture: 0, speed: 0 };
+const around: Surroundings = { season: { summer: 0, autumn: 0, winter: 0, spring: 0 }, dark: 0, early: 0, rain: 0, wind: 0, forest: 0, field: 0, water: 0, stream: 0, village: 0, desert: 0, jungle: 0, sea: 0, glass: 0, wreck: 0, steel: false, seals: 0, town: 0, works: false, ferris: 0, melt: 0, pasture: 0, fall: 0, fallSide: 0, gorge: 0, rope: 0, girder: 0, speed: 0 };
 
 const touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
 
@@ -56,6 +56,7 @@ export function surroundings(world: World, air: Air, x: number, z: number, s: nu
   }
   // In a tunnel the country falls silent.
   const open = 1 - terrain.canyon.roof(s);
+  crossing(world, x, z, s, winter > 0.6);
   around.forest *= open * (1 - 0.6 * terrain.canyon.share(s));
   around.wind *= open;
   around.rain *= open;
@@ -78,7 +79,33 @@ export function surroundings(world: World, air: Air, x: number, z: number, s: nu
   for (const l of land.lakesNear(s, 260)) water = Math.max(water, clamp(1.3 - Math.max(0, Math.hypot(l.x - x, l.z - z) - l.radius) / 90, 0, 1));
   let stream = 0;
   for (const f of land.fordsNear(s, 200)) stream = Math.max(stream, clamp(1.15 - Math.abs(f.s - s) / 70, 0, 1));
-  around.stream = stream;
-  around.water = Math.max(water, stream);
+  around.stream = Math.max(stream, 0.8 * around.gorge * (1 - winter));
+  around.water = Math.max(water, around.stream);
   return around;
+}
+
+/** Bridges and waterfalls. In the frost the water is silent, the ropes are not. */
+function crossing({ terrain }: World, x: number, z: number, s: number, frozen: boolean) {
+  around.fall = around.fallSide = around.gorge = around.rope = around.girder = 0;
+  const { crossings, road } = terrain;
+  if (!crossings) return;
+  const far = (at: number) => Math.hypot(road.at(road.x, at) - x, road.at(road.z, at) - z);
+  for (const b of crossings.bridgesBetween(s - 120, s + 120)) {
+    const near = clamp(1.4 - far(clamp(s, b.from, b.to)) / 80, 0, 1);
+    around.gorge = Math.max(around.gorge, near);
+    if (b.look === 'rope') around.rope = near;
+    else around.girder = near;
+    // Between the cliffs the wind never sleeps.
+    around.wind = Math.max(around.wind, 0.5 * near);
+  }
+  if (frozen) return;
+  for (const l of crossings.ledgesBetween(s - 220, s + 220)) {
+    const near = clamp(1.05 - far(clamp(s, l.from, l.to)) / 190, 0, 1);
+    if (near > around.fall) [around.fall, around.fallSide] = [near, s > l.from - 25 && s < l.to + 25 ? -l.side : 0];
+  }
+  for (const v of crossings.veilsBetween(s - 200, s + 200)) {
+    // Behind it the tunnel swallows most.
+    const near = clamp(1.05 - far(v.s - 8) / 170, 0, 1) * (s > v.s ? clamp(1 - (s - v.s) / 60, 0, 1) : 1);
+    if (near > around.fall) [around.fall, around.fallSide] = [near, 0];
+  }
 }

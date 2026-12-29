@@ -6,6 +6,15 @@ import type { SurfaceName } from '../physics/surfaces';
 import type { CarModel } from '../render/carModel';
 import type { Effects } from '../render/effects';
 import type { Weather } from '../world/climate';
+import { Crossings, type Bridge } from '../world/crossings';
+
+/** What the wheels run over and what falls on the roof. */
+export interface Way {
+  s: number;
+  bridge: Bridge | null;
+  /** Right under a waterfall. */
+  soaked: boolean;
+}
 
 const SOFT: SurfaceName[] = ['mud', 'grass', 'ford', 'sand', 'deepSand'];
 
@@ -17,6 +26,9 @@ export class Feedback {
   private pops = 0;
   private popWait = 0;
   private readonly pipe = new Vector3();
+  private soaked = false;
+  /** The last joint each axle has passed. */
+  private readonly passed = [NaN, NaN];
 
   constructor(private readonly sound: Sound) {}
 
@@ -64,7 +76,10 @@ export class Feedback {
   }
 
   /** Continuous sounds, once per frame. */
-  hum(car: Car, input: CarInput, surface: SurfaceName, weather: Weather, winter: number, crowd: number, canyon: number, tunnel: number) {
+  hum(car: Car, input: CarInput, surface: SurfaceName, weather: Weather, winter: number, crowd: number, canyon: number, tunnel: number, way: Way) {
+    if (way.soaked && !this.soaked) this.sound.drench();
+    this.soaked = way.soaked;
+    this.joints(car, way);
     let slip = 0;
     for (const w of car.wheels) if (w.grounded) slip = Math.max(slip, w.slip);
     this.sound.update({
@@ -77,6 +92,7 @@ export class Feedback {
       soft: SOFT.includes(surface) ? 0.7 : winter,
       ice: surface === 'seaIce' ? 1 : 0,
       tar: surface === 'asphalt' ? 1 : 0,
+      wood: surface === 'planks' ? 1 : 0,
       rain: weather.fall * (1 - winter),
       wind: weather.wind,
       boost: car.drivetrain.boost,
@@ -84,6 +100,20 @@ export class Feedback {
       crowd,
       canyon,
       tunnel,
+    });
+  }
+
+  /** Front and rear axle, one after the other: ta-dam. */
+  private joints(car: Car, { bridge, s }: Way) {
+    if (bridge?.look !== 'steel' || !car.grounded) {
+      this.passed[0] = this.passed[1] = NaN;
+      return;
+    }
+    const [first, step] = Crossings.joints(bridge);
+    [1.25, -1.25].forEach((axle, i) => {
+      const n = Math.floor((s + axle - bridge.from - first) / step);
+      if (n !== this.passed[i] && !Number.isNaN(this.passed[i])) this.sound.joint(car.velocity.length());
+      this.passed[i] = n;
     });
   }
 }

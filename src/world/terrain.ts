@@ -2,6 +2,7 @@ import { createNoise2D } from 'simplex-noise';
 import { hashInts, lerp, mulberry32, smoothstep } from '../core/rng';
 import { Canyon, DEPTH } from './canyon';
 import { City } from './city';
+import { Crossings } from './crossings';
 import { DeedPlan } from './deeds';
 import { Land } from './land';
 import { Lands, landMix, type LandLook } from './lands';
@@ -20,6 +21,8 @@ export interface GroundSample extends RoadHit {
   halfWidth: number;
   /** Height of the water surface, or -Infinity on dry land. */
   water: number;
+  /** Height of the ground itself: under a bridge it lies far below `y`. */
+  floor?: number;
 }
 
 export const newSample = (): GroundSample => ({ y: 0, d: 0, u: 0, s: 0, halfWidth: 0, water: -Infinity });
@@ -34,6 +37,8 @@ export class Terrain {
   readonly canyon: Canyon;
   readonly sea: Sea;
   readonly city: City;
+  /** Bridges and waterfalls; only in a free drive. */
+  readonly crossings: Crossings | null;
   readonly deeds: DeedPlan | null;
   readonly relief: RoadRelief;
   private readonly wet = { level: -Infinity };
@@ -61,7 +66,8 @@ export class Terrain {
     this.canyon = new Canyon(seed, this.road, this.land, this.lands, this.noise, this.noise2);
     this.sea = new Sea(seed, this.road, this.land, this.lands, this.noise, this.noise2);
     this.city = new City(seed, this.road, this.lands, this.noise);
-    this.deeds = eventful ? new DeedPlan(seed, this.road, this.land, this.lands, this.canyon, (x, z) => this.natural(x, z)) : null;
+    this.crossings = varied ? new Crossings(seed, this.road, this.land, this.lands, this.canyon, (x, z) => this.hills(x, z), this.noise) : null;
+    this.deeds = eventful ? new DeedPlan(seed, this.road, this.land, this.lands, this.canyon, this.crossings, (x, z) => this.natural(x, z)) : null;
     this.relief = new RoadRelief(seed, this.noise, this.noise2, RELIEFS[relief]);
   }
 
@@ -97,7 +103,7 @@ export class Terrain {
 
   /** How much of the ruts, holes and stones a road has here: none at a ford, few on the ice. */
   uneven(s: number): number {
-    return this.land.dry(s) * (1 - 0.85 * this.sea.share(s)) * (1 - 0.4 * this.city.share(s));
+    return this.land.dry(s) * (1 - 0.85 * this.sea.share(s)) * (1 - 0.4 * this.city.share(s)) * (this.crossings ? this.crossings.steady(s) : 1);
   }
 
   /** Distance along the road judged by Z alone, to ask in which country a place lies. */
@@ -116,6 +122,8 @@ export class Terrain {
     out.y = this.land.shape(x, z, out.y, s, out.d, out.halfWidth, this.wet);
     out.water = this.wet.level;
     if (this.deeds && out.d > out.halfWidth + 3) out.y = this.deeds.shape(x, z, out.y, s, out.d, out.halfWidth);
+    out.floor = out.y;
+    this.crossings?.shape(x, z, s, out);
     return out;
   }
 
@@ -178,7 +186,7 @@ export class Terrain {
     if (out.d < 16) {
       const k = lerp(road.curvature[i], road.curvature[i + 1], t);
       // Corners lean towards the inside, straights follow the hillside.
-      const lean = this.relief.lean(k, lerp(road.hillside[i], road.hillside[i + 1], t)) * (1 - 0.9 * ice) * (1 - 0.6 * town);
+      const lean = this.relief.lean(k, lerp(road.hillside[i], road.hillside[i + 1], t)) * (1 - 0.9 * ice) * (1 - 0.6 * town) * (this.crossings ? this.crossings.steady(out.s) : 1);
       const surface = lerp(road.y[i], road.y[i + 1], t) + lean * out.u * smoothstep(16, hw + 1, out.d) + (out.d < hw + 0.1 ? this.relief.at(out.s, out.u, hw) * this.uneven(out.s) + (this.deeds ? this.deeds.surface(out.s, out.u, hw) : 0) : 0);
       y = lerp(surface, y, smoothstep(9, 16, out.d));
     }

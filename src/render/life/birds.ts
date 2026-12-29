@@ -76,10 +76,11 @@ export class Birds extends Troupe {
     this.bright = { flying: this.make(paint(parrot, 0xffffff), 70, flap, false), sitting: this.make(body(0xffffff), 70, this.hard, false) };
   }
 
-  /** Three eagles over the canyon. They are passed below, and wait again further on. */
-  private circle(there: boolean, s: number, time: number) {
+  /** Three eagles over the canyon. They are passed below, and wait again further on. Those over the gorge of a bridge (at `over`) stay there. */
+  private circle(there: boolean, s: number, time: number, over = NaN) {
     const { road } = this.world.terrain;
-    if (there && (s > this.nest + 30 || s < this.nest - 260)) this.nest = s + 150;
+    if (there && over === over) this.nest = over;
+    else if (there && (s > this.nest + 30 || s < this.nest - 260)) this.nest = s + 150;
     if (!there) this.nest = -Infinity;
     const n = there ? 3 : 0;
     for (let i = 0; i < n; i++) {
@@ -156,8 +157,9 @@ export class Birds extends Troupe {
     }
     const s = this.world.routeAt(car.position.z);
     brightFlew = this.leave(dt, car, time, s, brightFlew);
-    const soaring = this.world.terrain.canyon.share(s) > 0.6;
-    this.circle(soaring && !hidden, s, time);
+    const bridge = this.world.terrain.crossings?.bridgesBetween(s - 120, s + 280).next().value;
+    const soaring = this.world.terrain.canyon.share(s) > 0.6 || (bridge !== undefined && this.world.climate.winter(s) < 0.5);
+    this.circle(soaring && !hidden, s, time, bridge ? (bridge.from + bridge.to) / 2 : NaN);
     // Over the ice only gulls fly, in summer and around a ship.
     const { sea } = this.world.terrain;
     const icy = sea.share(s) > 0.5;

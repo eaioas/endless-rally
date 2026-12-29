@@ -183,6 +183,7 @@ export class Clutter {
       const [kind, size] = [rng(), rng()];
       t.sample(x, z, g);
       const gap = g.d - g.halfWidth;
+      if (t.crossings?.taken(x, z, g, route)) continue;
       if (gap < 0.5 || g.water > g.y - 0.05 || t.canyon.inside(route) > 0) continue;
       const plot = t.land.plotAt(g);
       if (plot === 'wheat' || plot === 'sunflower') continue;
@@ -232,7 +233,7 @@ export class Clutter {
       const z = road.at(road.z, s) - Math.sin(h) * u;
       if (Math.floor(x / PATCH) !== ix || Math.floor(z / PATCH) !== iz) continue;
       const st = world.roadState(s, this.state);
-      if (t.land.dry(s) < 0.9 || st.ice > 0.4 || sea > 0.3 || t.deeds?.onRamp(s)) continue;
+      if (t.crossings?.bridgeAt(s) || t.land.dry(s) < 0.9 || st.ice > 0.4 || sea > 0.3 || t.deeds?.onRamp(s)) continue;
       // Loose sand does not crumble into clods, and nowhere do they lie in an even row.
       if (edge && size < 0.6 * desert + 0.35 * (0.5 - 0.5 * t.noise(s / 9, side * 5))) continue;
       paint.road(s, u, tone);

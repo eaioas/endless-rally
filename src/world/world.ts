@@ -98,10 +98,17 @@ export class World implements Ground {
     }
     // Asphalt does not turn into mud.
     out.mud *= 1 - this.terrain.city.paved(s);
+    // There is no earth on a bridge.
+    if (this.terrain.crossings) out.mud *= this.terrain.crossings.steady(s);
     // Nothing falls through the roof of a tunnel: no puddles, no snow, no leaves.
-    const roof = this.terrain.canyon.roof(s);
+    const roof = this.roof(s);
     if (roof > 0) for (const k of ['wet', 'mud', 'snow', 'ice', 'leaves'] as const) out[k] *= 1 - roof;
     return out;
+  }
+
+  /** Rock overhead, 0..1: in a tunnel, or under a cliff that leans over the road. */
+  roof(s: number): number {
+    return Math.max(this.terrain.canyon.roof(s), this.terrain.crossings?.roof(s) ?? 0);
   }
 
   snowAt(x: number, z: number): number {
@@ -113,13 +120,15 @@ export class World implements Ground {
     const g = this.terrain.sample(x, z, this.hit);
     const edge = g.d - g.halfWidth;
     if (g.water > g.y) return Object.assign(out, this.frozen(z) ? SURFACES.ice : SURFACES.ford);
-    if (edge > 0.6) return this.offRoad(x, z, out);
+    const bridge = this.terrain.crossings?.bridgeAt(g.s);
+    if (edge > (bridge ? 1 : 0.6)) return this.offRoad(x, z, out);
     const st = this.roadState(g.s, this.state);
     const r = this.road1;
     mixSurface(SURFACES.gravel, SURFACES.dirt, st.dirt, r);
     const { dry, wet } = this.climate.nature(g.s);
     if (dry > 0) mixSurface(r, SURFACES.sand, dry * this.sandy(g.s), r);
     if (wet > 0) mixSurface(r, SURFACES.clay, wet, r);
+    if (bridge) mixSurface(r, bridge.look === 'rope' ? SURFACES.planks : SURFACES.asphalt, 1, r);
     const paved = this.terrain.city.paved(g.s);
     if (paved > 0) mixSurface(r, SURFACES.asphalt, paved, r);
     r.mu *= (1 - 0.1 * st.wet) * (1 - 0.06 * st.leaves);
@@ -127,7 +136,7 @@ export class World implements Ground {
     mixSurface(r, SURFACES.snow, st.snow, r);
     const sea = this.terrain.sea.share(g.s);
     mixSurface(r, sea > 0 ? mixSurface(SURFACES.ice, SURFACES.seaIce, sea, this.frost) : SURFACES.ice, st.ice, r);
-    if (edge < -0.3) return Object.assign(out, r);
+    if (edge < -0.3 || bridge) return Object.assign(out, r);
     return mixSurface(r, this.offRoad(x, z, this.wild), smoothstep(-0.3, 0.6, edge), out);
   }
 
@@ -155,6 +164,8 @@ export class World implements Ground {
     const { dry, wet } = this.climate.nature(s);
     mu = lerp(lerp(mu, SURFACES.sand.mu, dry * this.sandy(s)), SURFACES.clay.mu, wet);
     mu = lerp(mu, SURFACES.asphalt.mu, this.terrain.city.paved(s));
+    const bridge = this.terrain.crossings?.bridgeAt(s);
+    if (bridge) mu = SURFACES[bridge.look === 'rope' ? 'planks' : 'asphalt'].mu * (1 - 0.1 * st.wet);
     mu = lerp(mu, SURFACES.mud.mu, st.mud);
     mu = lerp(mu, SURFACES.snow.mu, st.snow);
     return lerp(mu, lerp(SURFACES.ice.mu, SURFACES.seaIce.mu, this.terrain.sea.share(s)), st.ice);
@@ -173,6 +184,8 @@ export class World implements Ground {
     if (st.ice > 0.4) return sea ? 'seaIce' : 'ice';
     if (st.snow > 0.5) return 'snow';
     if (st.mud > 0.45) return 'mud';
+    const bridge = this.terrain.crossings?.bridgeAt(g.s);
+    if (bridge) return bridge.look === 'rope' ? 'planks' : 'asphalt';
     if (this.terrain.city.paved(g.s) > 0.5) return 'asphalt';
     if (sand) return 'sand';
     if (clay) return 'clay';

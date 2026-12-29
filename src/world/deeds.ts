@@ -1,6 +1,7 @@
 import { hashInts, lerp, mulberry32, smoothstep, type Rng } from '../core/rng';
 import { Course, RAIL_CLEAR, between, layRail, padShape, pathDistance, railShape, type Pad, type Rail } from './earthworks';
 import type { Canyon } from './canyon';
+import type { Crossings } from './crossings';
 import { RARE } from './climate';
 import { PLOT_LENGTH, type Land } from './land';
 import { COLD, landMix, type Lands } from './lands';
@@ -96,6 +97,7 @@ export class DeedPlan {
     private readonly land: Land,
     private readonly lands: Lands,
     private readonly canyon: Canyon,
+    private readonly crossings: Crossings | null,
     /** Height of the land before anything is built on it. */
     private readonly ground: (x: number, z: number) => number,
   ) {
@@ -346,10 +348,11 @@ export class DeedPlan {
     return Math.abs(y(s + 60) - y(s)) < 3 && y(s) - y(s - 30) < 2;
   }
 
-  /** No houses, no water and no tunnel on the road. */
+  /** No houses, no water, no tunnel and no bridge on the road. */
   private free(a: number, b: number): boolean {
     const { land } = this;
     for (const _ of this.canyon.near(a - 20, b + 20)) return false;
+    if (this.crossings?.busy(a, b)) return false;
     for (let k = Math.floor(a / PLOT_LENGTH); k <= Math.floor(b / PLOT_LENGTH); k++) if (land.plot(k, 1) === 'village' || land.plot(k, -1) === 'village') return false;
     for (const f of land.fordsNear((a + b) / 2, (b - a) / 2 + 20)) if (f.s > a - 16 && f.s < b + 16) return false;
     return true;

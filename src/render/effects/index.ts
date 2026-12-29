@@ -22,6 +22,7 @@ const DUST = new Color(0xf3e3c4);
 const TURF = new Color(0x4d4a2a);
 const SMOKE = new Color(0xd3d6d8);
 const RUBBER = new Color(0x141517);
+const PLANK = new Color(0x8f7048);
 const LEAVES = [new Color(0xe0a035), new Color(0xc8572b), new Color(0xdcbc45)];
 
 /** Everything the car and the weather throw into the air or leave on the ground. */
@@ -70,7 +71,8 @@ export class Effects {
   }
 
   update(dt: number, car: Car, position: Vector3, camera: PerspectiveCamera, weather: Weather, season: SeasonMix, mood: Mood, light: Color, dot: number, dirt: CarDirt | null) {
-    const roof = this.world.terrain.canyon.roof(this.world.routeAt(position.z));
+    const s = this.world.routeAt(position.z);
+    const roof = this.world.roof(s);
     this.clear = 1 - 0.65 * roof;
     if (dt > 0) {
       this.wheels(dt, car, dirt);
@@ -84,8 +86,9 @@ export class Effects {
       this.motes.update(dt, camera, season, mood.dark, weather.fall, weather.wind, daylight, dot);
       if (dirt) this.wash(dt, car, weather, dirt, roof);
       if (car.depth > 0.05 && car.velocity.length() > 1) this.ford(car, car.velocity.length());
+      if (this.world.terrain.crossings?.veilAt(s) && !this.world.frozen(position.z)) this.drench(dt, car, dirt);
     }
-    const winter = this.world.climate.winter(this.world.routeAt(position.z));
+    const winter = this.world.climate.winter(s);
     const sample = performance.now() < this.sampleUntil;
     const wet = sample ? 1 : winter <= 0.5 && weather.dust <= 0.03 ? weather.fall * (1 - roof) : 0;
     this.fall.update(dt, camera, weather, winter, light, dot);
@@ -104,7 +107,8 @@ export class Effects {
       }
       const { x, z } = w.contact;
       const g = this.world.locate(x, z, this.g);
-      const onRoad = g.d < g.halfWidth;
+      const bridge = this.world.terrain.crossings?.bridgeAt(g.s) ?? null;
+      const onRoad = g.d < g.halfWidth + (bridge ? 1 : 0);
       const st = this.world.roadState(g.s, this.state);
       const snow = onRoad ? st.snow * (1 - st.ice) : this.world.snowAt(x, z);
       const mud = onRoad ? st.mud : 0;
@@ -114,17 +118,21 @@ export class Effects {
       const sand = this.world.climate.nature(g.d < 60 ? g.s : this.world.routeAt(z)).dry > 0.5;
 
       // Asphalt has no dust of its own: it takes the rubber, and the tyres smoke.
-      const tar = onRoad && snow < 0.4 && st.ice < 0.4 && this.world.terrain.city.paved(g.s) > 0.5;
+      const bare = onRoad && snow < 0.4 && st.ice < 0.4;
+      const tar = bare && (bridge?.look === 'steel' || this.world.terrain.city.paved(g.s) > 0.5);
+      // Neither have planks, and what falls on them is blown off.
+      const wood = bare && bridge?.look === 'rope';
+      if (wood) this.color.copy(PLANK);
 
-      const mark = tar ? slide * 0.8 * (1 - 0.6 * st.wet) : snow > 0.4 ? 0.5 : sand ? 0.4 : mud > 0.4 ? 0.55 : onRoad ? slide * 0.45 : 0.12 + slide * 0.4;
-      if (tar) this.c2.copy(RUBBER);
+      const mark = tar || wood ? slide * (wood ? 0.5 : 0.8) * (1 - 0.6 * st.wet) : snow > 0.4 ? 0.5 : sand ? 0.4 : mud > 0.4 ? 0.55 : onRoad ? slide * 0.45 : 0.12 + slide * 0.4;
+      if (tar || wood) this.c2.copy(RUBBER);
       else this.c2.copy(this.color).multiplyScalar(snow > 0.4 ? 0.74 : 0.5);
       this.tracks.lay(i, w.contact, this.side, this.c2, st.ice > 0.4 && onRoad ? slide * 0.3 : mark);
 
       if (dirt && car.depth < 0.05) {
         const stuff: Stuff = snow > 0.4 ? 'snow' : sand ? 'sand' : !onRoad ? 'grass' : mud > 0.35 ? 'mud' : st.wet > 0.35 ? 'slurry' : 'dust';
         const rolled = Math.max(speed, Math.min(12, Math.abs(w.omega * car.config.wheelRadius) * 0.6)) * dt;
-        const power = (clamp((speed - 2) / 18, 0, 1.1) + slide * 0.45) * (tar && st.wet < 0.35 ? 0.22 : 1);
+        const power = (clamp((speed - 2) / 18, 0, 1.1) + slide * 0.45) * ((tar || wood) && st.wet < 0.35 ? 0.22 : 1);
         // Bare ice has nothing to throw.
         if (power > 0 && !(onRoad && st.ice > 0.4)) dirt.throwUp(i, stuff, this.stain(stuff), rolled, power, car.velocity.dot(this.side));
       }
@@ -133,7 +141,7 @@ export class Effects {
       // Behind a car that hardly moves the billows stay where they are and pile up: a few are enough for the same cloud.
       const spread = lerp(0.15, 1, clamp(speed / 9, 0, 1));
       const smoky = tar && st.wet < 0.45;
-      const rate = smoky ? (roll * 0.05 + clamp((slide - 0.25) * 1.6, 0, 1) * 1.1 * spread) * 52 : (roll * (w.front ? 0.2 : 0.62) + slide * 1.15 * spread) * 52;
+      const rate = smoky ? (roll * 0.05 + clamp((slide - 0.25) * 1.6, 0, 1) * 1.1 * spread) * 52 : (roll * (w.front ? 0.2 : 0.62) + slide * 1.15 * spread) * 52 * (wood ? 0.16 : 1);
       this.due[i] = Math.min(this.due[i] + rate * dt, 6);
       while (this.due[i] >= 1) {
         this.due[i] -= 1;
@@ -213,6 +221,21 @@ export class Effects {
     if (weather.dust > 0.2 && roof < 0.5) {
       this.paint.wild(car.position.x, car.position.z, 0, this.color);
       dirt.settle(dt, this.stain('sand'), weather.dust);
+    }
+  }
+
+  /** Under the falling water: it bursts on the roof and takes nearly all dirt with it. */
+  private drench(dt: number, car: Car, dirt: CarDirt | null) {
+    const speed = car.velocity.length();
+    dirt?.shower(speed * dt);
+    for (let n = dt * (60 + speed * 6) + Math.random(); n >= 1; n--) {
+      const [a, b] = [(Math.random() - 0.5) * 1.7, (Math.random() - 0.5) * 3.6];
+      this.at.copy(car.position).addScaledVector(this.side, a).addScaledVector(car.forwardAxis as Vector3, b);
+      this.at.y += 0.75 + Math.random() * 0.2;
+      this.v.copy(car.velocity).multiplyScalar(0.55).addScaledVector(this.side, a * 3.4 + (Math.random() - 0.5) * 2);
+      this.v.y = 1.2 + Math.random() * 2.6;
+      if (Math.random() < 0.45) this.puffs.spawn(this.at, this.v, this.c2.set(0xe2f1f6), 0.2, 2.2, 0.55, 6, 0.6, 0.5);
+      else this.hard.spawn(this.at, this.v, this.c2.set(0xcfe6ee), 0.06, 0, 0.8, 10, 0.2);
     }
   }
 

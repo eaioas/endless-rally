@@ -129,6 +129,7 @@ function* undergrowth(terrain: Terrain, ix: number, iz: number, props: Prop[]): 
     if (!kind) continue;
     terrain.sample(x, z, g);
     const gap = g.d - g.halfWidth;
+    if (terrain.crossings?.taken(x, z, g, terrain.routeAt(z), 1)) continue;
     if (country === 'canyon' && (terrain.canyon.barren(x, z, g.s, g.d) || (tint > 0.3 && terrain.lands.look(g.s).canyon === 'red'))) continue;
     if (town && terrain.city.taken(x, z, g.d < ROAD_REACH ? g.s : terrain.routeAt(z), 1)) continue;
     if (gap < (kind === 'log' ? 6 : kind === 'juniper' ? 3.4 : 2.2) || g.water > g.y - 0.25 || terrain.land.plotAt(g) !== 'wild' || terrain.deeds?.taken(x, z, g.s, g.d)) continue;
@@ -350,7 +351,7 @@ export function* scatterTile(terrain: Terrain, ix: number, iz: number, props: Pr
       // Trees have come back everywhere but into the houses; between the works only a few.
       if (town > 0 && ((look.city === 'works' && tint < town * 0.66) || terrain.city.taken(x, z, terrain.routeAt(z), 1.6))) continue;
       terrain.sample(x, z, g);
-      if (g.water > g.y - 0.25) continue;
+      if (g.water > g.y - 0.25 || terrain.crossings?.taken(x, z, g, g.d < ROAD_REACH ? g.s : s, 2)) continue;
       const gap = g.d - g.halfWidth;
       if (terrain.deeds?.taken(x, z, g.d < ROAD_REACH ? g.s : s, g.d)) continue;
       const base = { x, y: g.y, z, turn, tint, broken: false };
@@ -425,7 +426,7 @@ export const POLE_STEP = 18;
 /** Side of the road that carries the power line at this point, 0 = none. Runs last about 800 m. */
 export function polesAt(terrain: Terrain, i: number): number {
   // No line leads through the rock or over the ice.
-  if (terrain.canyon.share(i * ROAD_STEP) > 0 || terrain.sea.share(i * ROAD_STEP) > 0 || terrain.city.share(i * ROAD_STEP) > 0) return 0;
+  if (terrain.canyon.share(i * ROAD_STEP) > 0 || terrain.sea.share(i * ROAD_STEP) > 0 || terrain.city.share(i * ROAD_STEP) > 0 || terrain.crossings?.busy(i * ROAD_STEP - 40, i * ROAD_STEP + 40)) return 0;
   const roll = mulberry32(hashInts(terrain.seed, 311, Math.floor(i / 396)))();
   return roll < 0.28 ? 1 : roll < 0.56 ? -1 : 0;
 }
@@ -439,7 +440,7 @@ export interface Crowd {
 
 /** Where people come to watch: slow corners and jumps. At a timed rally there are many more of them. */
 export function crowdSpot(terrain: Terrain, stretch: number, rally: boolean): Crowd | null {
-  if (stretch < 1 || terrain.sea.share((stretch + 0.5) * STRETCH * ROAD_STEP) > 0 || terrain.city.share((stretch + 0.5) * STRETCH * ROAD_STEP) > 0) return null;
+  if (stretch < 1 || terrain.sea.share((stretch + 0.5) * STRETCH * ROAD_STEP) > 0 || terrain.city.share((stretch + 0.5) * STRETCH * ROAD_STEP) > 0 || terrain.crossings?.busy(stretch * STRETCH * ROAD_STEP, (stretch + 1) * STRETCH * ROAD_STEP)) return null;
   const { road, land } = terrain;
   const first = stretch * STRETCH;
   road.ensureLength((first + STRETCH + 24) * ROAD_STEP);
@@ -503,6 +504,24 @@ function tunnelProps(terrain: Terrain, first: number, props: Prop[]) {
     }
     for (let s = t.from - 4; s <= t.to + 4; s += 2) for (const side of [1, -1]) put(s, side * 7.3, 'leg', 0, 1.35, 7, 'solid', 0.5);
   }
+}
+
+/** Railings of bridges and the low wall under a cliff: what one sees is drawn elsewhere, this is what one runs into. */
+function crossingProps(terrain: Terrain, first: number, props: Prop[]) {
+  const { road, crossings } = terrain;
+  const [a, b] = [first * ROAD_STEP, (first + STRETCH) * ROAD_STEP];
+  const post = (s: number, u: number, radius: number, height: number, y = road.at(road.y, s)) => {
+    if (s < a || s >= b) return;
+    const h = road.at(road.heading, s);
+    props.push({ x: road.at(road.x, s) + Math.cos(h) * u, y: y - 0.4, z: road.at(road.z, s) - Math.sin(h) * u, kind: 'leg', scale: 1, turn: h, tint: 0.5, radius, height, type: 'solid', broken: false });
+  };
+  for (const it of crossings!.bridgesBetween(a - 4, b + 4)) for (let s = it.from - 1; s <= it.to + 1; s += 0.8) for (const side of [1, -1]) post(s, side * (road.at(road.halfWidth, s) + 1.25), 0.5, 2.6, crossings!.deck(it, Math.min(it.to, Math.max(it.from, s))));
+  for (const it of crossings!.ledgesBetween(a - 8, b + 8)) {
+    for (let s = it.from - 3; s <= it.to + 3; s += 0.9) post(s, -it.side * (road.at(road.halfWidth, s) + 1.5), 0.55, 1.4);
+    for (let s = it.from - 5; s <= it.to + 5; s += 1.6) post(s, it.side * (road.at(road.halfWidth, s) + 2.9), 1, 7);
+  }
+  // Blocks on both sides of the falling water; in winter columns of ice stand there.
+  for (const v of crossings!.veilsBetween(a - 2, b + 12)) for (const side of [1, -1]) post(v.s - 8.4, side * 6.7, 0.9, 4);
 }
 
 /** Everything that belongs to the events on this stretch: arches, boards, signs, tunnels, finds. */
@@ -611,6 +630,8 @@ export function roadsideProps(terrain: Terrain, stretch: number, rally = false, 
     // On the inside of a hairpin the other leg of the road may be right here.
     if (g.d < g.halfWidth + room || g.water > g.y - 0.2) return;
     for (const _ of terrain.canyon.near(g.s - 5, g.s + 5)) return;
+    if (terrain.crossings?.busy(g.s, g.s)) return;
+    if (terrain.crossings) for (const v of terrain.crossings.veilsBetween(g.s - 2, g.s + 14)) if (v.s > g.s - 2) return;
     // Fences, poles and houses make room for a railway or a find, but not the ones at the edge of the road.
     if (g.d > g.halfWidth + 3 && terrain.deeds?.taken(x, z, g.s, g.d, radius)) return;
     props.push({ x, y: g.y, z, kind, scale, turn, tint, radius: radius * scale, height: height * scale, type, broken: false });
@@ -660,6 +681,7 @@ export function roadsideProps(terrain: Terrain, stretch: number, rally = false, 
     });
   }
   if (terrain.lands.varied) {
+    crossingProps(terrain, first, props);
     tunnelProps(terrain, first, props);
     wreckProps(terrain, first, props);
     cityProps(terrain, first, props);

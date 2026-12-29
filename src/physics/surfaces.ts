@@ -15,7 +15,7 @@ export interface Surface {
   rough: number;
 }
 
-export type SurfaceName = 'gravel' | 'dirt' | 'mud' | 'grass' | 'snow' | 'ice' | 'deepSnow' | 'ford' | 'sand' | 'deepSand' | 'clay' | 'seaIce' | 'asphalt';
+export type SurfaceName = 'gravel' | 'dirt' | 'mud' | 'grass' | 'snow' | 'ice' | 'deepSnow' | 'ford' | 'sand' | 'deepSand' | 'clay' | 'seaIce' | 'asphalt' | 'planks';
 
 export const SURFACES: Record<SurfaceName, Surface> = {
   gravel: { mu: 1.04, peakLat: 0.19, peakLong: 0.16, slide: 0.9, drag: 0.018, rough: 0.016 },
@@ -30,6 +30,8 @@ export const SURFACES: Record<SurfaceName, Surface> = {
   deepSand: { mu: 0.68, peakLat: 0.3, peakLong: 0.28, slide: 0.95, drag: 0.092, rough: 0.02 },
   // Damp red earth: firm until it lets go.
   clay: { mu: 0.97, peakLat: 0.2, peakLong: 0.17, slide: 0.82, drag: 0.026, rough: 0.013 },
+  // Planks of a bridge: dry wood holds well and shakes the car.
+  planks: { mu: 1.0, peakLat: 0.17, peakLong: 0.14, slide: 0.86, drag: 0.014, rough: 0.014 },
   // Old asphalt: grips at once and hard, lets go suddenly, and rolls easily.
   asphalt: { mu: 1.26, peakLat: 0.135, peakLong: 0.115, slide: 0.82, drag: 0.011, rough: 0.005 },
   // Ice of the sea, rough with frost and swept by a plough: it lets go early and gently, and nothing holds the car back.
@@ -51,6 +53,7 @@ export const SURFACE_LABELS: Record<SurfaceName, string> = {
   clay: 'Красная глина',
   seaIce: 'Морской лёд',
   asphalt: 'Асфальт',
+  planks: 'Доски',
 };
 
 export function mixSurface(a: Surface, b: Surface, t: number, out: Surface): Surface {
