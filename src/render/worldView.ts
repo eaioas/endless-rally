@@ -5,7 +5,7 @@ import { STRETCH, TILE, tileKey } from '../world/props';
 import { newSample, type GroundSample } from '../world/terrain';
 import type { RoadState } from '../world/climate';
 import type { World } from '../world/world';
-import { FACET, ICE, WET, weave } from './atmosphere';
+import { FACET, ICE, TAR, WET, weave } from './atmosphere';
 import { Builder, type Job, type Task } from './builder';
 import { Clutter } from './clutter';
 import { Grass } from './grass';
@@ -88,10 +88,10 @@ export class WorldView {
   private readonly detail: RoadDetail;
   private readonly ground = weave(new MeshLambertMaterial({ vertexColors: true, flatShading: true }), {
     key: 'road',
-    vertexHead: WET.vertexHead + ICE.vertexHead,
-    vertexBody: WET.vertexBody + ICE.vertexBody,
-    fragmentHead: WET.fragmentHead + ICE.fragmentHead,
-    fragmentColor: WET.fragmentColor + ICE.fragmentColor,
+    vertexHead: WET.vertexHead + ICE.vertexHead + TAR.vertexHead,
+    vertexBody: WET.vertexBody + ICE.vertexBody + TAR.vertexBody,
+    fragmentHead: WET.fragmentHead + ICE.fragmentHead + TAR.fragmentHead,
+    fragmentColor: TAR.fragmentColor + WET.fragmentColor + ICE.fragmentColor,
     fragmentBody: WET.fragmentBody + ICE.fragmentBody,
   });
   /**
@@ -315,6 +315,7 @@ export class WorldView {
     const across = new Float32Array(count);
     const wet = new Float32Array(count * 3);
     const ice = new Float32Array(count * 3);
+    const tar = new Float32Array(count * 2);
     const base = Math.floor((first * 2) / 320) * 320;
     const last = COLUMNS.length - 1;
     let n = 0;
@@ -346,11 +347,14 @@ export class WorldView {
         wet.set([u, s - base, onRoad ? damp : 0], n);
         this.paint.ice(z, ice, n);
         // The road is swept: only the snow runs across it.
-        if (onRoad) ice[n] = ice[n + 1] = 0;
+        if (onRoad) {
+          ice[n] = ice[n + 1] = 0;
+          this.paint.tar(s, tar, (n / 3) * 2);
+        }
         if (onRoad) this.paint.road(s, u, this.color).multiplyScalar(dentTone(terrain.relief.ruts(s, u)));
         else {
           this.paint.field(ground, x, z, this.paint.wild(x, z, 0, this.color));
-          if (spec.edge) this.color.lerp(EARTH, (spec.u < 1 ? 0.6 : 0.25) * (1 - this.world.snowAt(x, z) * 0.8));
+          if (spec.edge) this.color.lerp(EARTH, (spec.u < 1 ? 0.6 : 0.25) * (1 - this.world.snowAt(x, z) * 0.8) * (1 - 0.85 * terrain.city.share(s)));
         }
         this.color.toArray(col, n);
         n += 3;
@@ -358,6 +362,7 @@ export class WorldView {
     }
     const mesh = this.groundMesh(this.ground, pos, col, this.roadIndex, ox, oz);
     mesh.geometry.setAttribute('wetness', new BufferAttribute(wet, 3));
+    if (tar.some((k) => k > 0)) mesh.geometry.setAttribute('tar', new BufferAttribute(tar, 2));
     if (ice.some((k) => k > 0)) mesh.geometry.setAttribute('ice', new BufferAttribute(ice, 3));
     this.stretches.set(k, mesh);
     this.offsets.set(k, across);

@@ -96,6 +96,8 @@ export class World implements Ground {
       out.ice = lerp(out.ice, lerp(0.25, 0.95, smoothstep(-0.35, 0.3, this.terrain.noise(s / 85, 91))), sea);
       out.wet = lerp(out.wet, 0.62 * this.climate.touch(s, this.touch).melt, sea);
     }
+    // Asphalt does not turn into mud.
+    out.mud *= 1 - this.terrain.city.paved(s);
     // Nothing falls through the roof of a tunnel: no puddles, no snow, no leaves.
     const roof = this.terrain.canyon.roof(s);
     if (roof > 0) for (const k of ['wet', 'mud', 'snow', 'ice', 'leaves'] as const) out[k] *= 1 - roof;
@@ -118,6 +120,8 @@ export class World implements Ground {
     const { dry, wet } = this.climate.nature(g.s);
     if (dry > 0) mixSurface(r, SURFACES.sand, dry * this.sandy(g.s), r);
     if (wet > 0) mixSurface(r, SURFACES.clay, wet, r);
+    const paved = this.terrain.city.paved(g.s);
+    if (paved > 0) mixSurface(r, SURFACES.asphalt, paved, r);
     r.mu *= (1 - 0.1 * st.wet) * (1 - 0.06 * st.leaves);
     mixSurface(r, SURFACES.mud, st.mud, r);
     mixSurface(r, SURFACES.snow, st.snow, r);
@@ -150,6 +154,7 @@ export class World implements Ground {
     let mu = lerp(SURFACES.gravel.mu, SURFACES.dirt.mu, st.dirt) * (1 - 0.1 * st.wet) * (1 - 0.06 * st.leaves);
     const { dry, wet } = this.climate.nature(s);
     mu = lerp(lerp(mu, SURFACES.sand.mu, dry * this.sandy(s)), SURFACES.clay.mu, wet);
+    mu = lerp(mu, SURFACES.asphalt.mu, this.terrain.city.paved(s));
     mu = lerp(mu, SURFACES.mud.mu, st.mud);
     mu = lerp(mu, SURFACES.snow.mu, st.snow);
     return lerp(mu, lerp(SURFACES.ice.mu, SURFACES.seaIce.mu, this.terrain.sea.share(s)), st.ice);
@@ -168,6 +173,7 @@ export class World implements Ground {
     if (st.ice > 0.4) return sea ? 'seaIce' : 'ice';
     if (st.snow > 0.5) return 'snow';
     if (st.mud > 0.45) return 'mud';
+    if (this.terrain.city.paved(g.s) > 0.5) return 'asphalt';
     if (sand) return 'sand';
     if (clay) return 'clay';
     return st.dirt > 0.5 ? 'dirt' : 'gravel';

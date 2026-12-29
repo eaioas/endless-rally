@@ -50,7 +50,8 @@ describe('каньон', () => {
       let before = lands.at(0);
       for (let s = 0; s < 150_000; s += 100) {
         const now = lands.at(s);
-        if (now !== before && now === 'canyon') {
+        // A town takes the place of another country, and the canyon behind it keeps the look it had from that one.
+        if (now !== before && now === 'canyon' && before !== 'city') {
           const { canyon } = lands.look(s + 500);
           expect(canyon).toBe(['desert', 'red', 'steppe'].includes(before) ? 'red' : 'gorge');
           seen.add(lands.label(s + 500));

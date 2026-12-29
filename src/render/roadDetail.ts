@@ -5,7 +5,7 @@ import type { RoadState } from '../world/climate';
 import { ROAD_STEP } from '../world/road';
 import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
-import { ICE, WET, air, weave } from './atmosphere';
+import { ICE, TAR, WET, air, weave } from './atmosphere';
 import type { Job, Task } from './builder';
 import { hex } from './color';
 import type { GroundPaint } from './groundPaint';
@@ -19,6 +19,7 @@ const LEVELS: Record<Quality, { reach: number; rows: number; columns: number }> 
 };
 const STONES = [hex(0xa79c88), hex(0x8c8578), hex(0xc2b59b)];
 const WHITE = hex(0xeef3f6);
+const CRACK = hex(0x33363a);
 
 /** Low places are damp and dark, their rims dry and pale: that is what the eye reads at speed. */
 export const dentTone = (height: number) => (height < 0 ? Math.max(0.5, 1 + height * 5.5) : Math.min(1.16, 1 + height * 6));
@@ -47,12 +48,12 @@ export class RoadDetail {
 
   /** From afar the detailed road is exactly the plain one; holes and stones come up as they get closer. dent: x = tone, y = plain height. */
   private readonly material = weave(new MeshLambertMaterial({ vertexColors: true, flatShading: true }), {
-    fragmentHead: WET.fragmentHead + ICE.fragmentHead,
-    fragmentColor: WET.fragmentColor + ICE.fragmentColor,
+    fragmentHead: WET.fragmentHead + ICE.fragmentHead + TAR.fragmentHead,
+    fragmentColor: TAR.fragmentColor + WET.fragmentColor + ICE.fragmentColor,
     fragmentBody: WET.fragmentBody,
     key: 'track',
-    vertexHead: `attribute vec2 dent; uniform float uTrack; ${WET.vertexHead}${ICE.vertexHead}`,
-    vertexBody: `${WET.vertexBody}${ICE.vertexBody} float settle = smoothstep(uTrack * 0.5, uTrack * 0.9, distance((modelMatrix * vec4(position, 1.0)).xz, uCar.xz));
+    vertexHead: `attribute vec2 dent; uniform float uTrack; ${WET.vertexHead}${ICE.vertexHead}${TAR.vertexHead}`,
+    vertexBody: `${WET.vertexBody}${ICE.vertexBody}${TAR.vertexBody} float settle = smoothstep(uTrack * 0.5, uTrack * 0.9, distance((modelMatrix * vec4(position, 1.0)).xz, uCar.xz));
       transformed.y = mix(transformed.y, dent.y, settle);
       vColor.rgb *= mix(dent.x, 1.0, settle);`,
   });
@@ -124,6 +125,8 @@ export class RoadDetail {
     const dents: number[] = [];
     const wet: number[] = [];
     const ice: number[] = [];
+    const tar: number[] = [];
+    const town = terrain.city.share(from) > 0 || terrain.city.share(from + length) > 0;
     const icy = terrain.sea.share(from) > 0 || terrain.sea.share(from + length) > 0;
     const index: number[] = [];
     const { color, g } = this;
@@ -152,6 +155,10 @@ export class RoadDetail {
           this.paint.ice(oz + pos[pos.length - 1], ice, (pos.length / 3 - 1) * 3);
           ice[pos.length - 3] = ice[pos.length - 2] = 0;
         }
+        if (town) {
+          tar.push(0, 0);
+          this.paint.tar(s, tar, tar.length - 2);
+        }
         this.paint.road(s, u, color);
         wet.push(u, s - Math.floor(from / 320) * 320, damp);
         const track = dentTone(relief.ruts(s, u) * smooth);
@@ -171,12 +178,14 @@ export class RoadDetail {
       wet.push(0, 0, 0);
     }
     if (icy) while (ice.length < pos.length) ice.push(0);
+    if (town) while (tar.length < (pos.length / 3) * 2) tar.push(0);
     yield;
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
     geometry.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
     geometry.setAttribute('dent', new BufferAttribute(new Float32Array(dents), 2));
     geometry.setAttribute('wetness', new BufferAttribute(new Float32Array(wet), 3));
+    if (town) geometry.setAttribute('tar', new BufferAttribute(new Float32Array(tar), 2));
     if (icy) geometry.setAttribute('ice', new BufferAttribute(new Float32Array(ice), 3));
     geometry.setAttribute('normal', upwards(pos.length / 3));
     geometry.setIndex(index);
@@ -212,7 +221,33 @@ export class RoadDetail {
       }
     };
     const tone = new Color();
-    const count = Math.round(relief.kind.stones * length * (1 - 0.85 * st.snow) * (1 - terrain.sea.share(from)));
+    const town = terrain.city.paved(from);
+    if (town > 0.4 && st.snow < 0.6) {
+      // Cracks: thin dark ribbons that wander over the road, from edge to edge or along it.
+      const dice = mulberry32(hashInts(terrain.seed, 985, p));
+      tone.copy(CRACK);
+      for (let n = Math.round(4 * town); n > 0; n--) {
+        yield;
+        let [s, u, way] = [from + dice() * length, (dice() * 2 - 1) * 3.6, dice() < 0.6 ? Math.PI / 2 : 0];
+        const wide = 0.012 + dice() * 0.022;
+        way += (dice() - 0.5) * 0.9 + (u > 0 ? Math.PI : 0) * (Math.abs(way) > 1 ? 1 : 0);
+        const steps = 6 + Math.floor(dice() * 9);
+        for (let k = 0; k <= steps; k++) {
+          const w = wide * (k === 0 || k === steps ? 0.15 : 0.6 + dice() * 0.8);
+          const base = pos.length / 3;
+          for (const side of [1, -1]) {
+            put(s - Math.sin(way) * w * side, u + Math.cos(way) * w * side, 0.014);
+            tone.toArray(col, col.length);
+          }
+          if (k > 0) index.push(base - 1, base + 1, base, base - 1, base, base - 2);
+          way += (dice() - 0.5) * 1.3;
+          s += Math.cos(way) * 0.42;
+          u += Math.sin(way) * 0.42;
+          if (Math.abs(u) > road.at(road.halfWidth, s) - 0.1 || s < from || s > from + length) break;
+        }
+      }
+    }
+    const count = Math.round(relief.kind.stones * length * (1 - 0.85 * st.snow) * (1 - terrain.sea.share(from)) * (1 - 0.6 * town));
     for (let i = 0; i < count; i++) {
       if (i % 6 === 5) yield;
       const s = from + rng() * length;

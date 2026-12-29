@@ -65,7 +65,7 @@ describe('посёлки', () => {
 
   it('планировок много, и соседние посёлки гордятся разным', () => {
     const plans = new Set<Plan>();
-    for (const seed of [1, 2, 3]) {
+    for (const seed of [1, 2, 3, 4, 5]) {
       let before = '';
       visit(seed, (t, k, plan) => {
         plans.add(plan);

@@ -41,6 +41,9 @@ const ROUND: DeedKind[] = ['drift', 'radar', 'jump', 'traffic', 'herd', 'tree', 
 const SCARCE: DeedKind[] = ['herd', 'train', 'dust'];
 /** These need solid ground. */
 const ASHORE: DeedKind[] = ['traffic', 'herd', 'train', 'tree', 'wash'];
+/** And these need people, or a road without houses. */
+const OUTSIDE: DeedKind[] = ['traffic', 'herd', 'train', 'wash'];
+const BUILT = landMix({ city: 1 });
 /** Metres between two finds, on average as rare as everything in the album. */
 const FIND_GAP: [number, number] = [1000 * RARE, 2100 * RARE];
 /** Lengths of a stretch for slides, in steps of a hundred metres: the number stands on its arch. */
@@ -234,6 +237,7 @@ export class DeedPlan {
 
   private *find(kind: DeedKind, from: number, side: number): Generator<void, Omit<Deed, 'id' | 'kind' | 'side'> | null> {
     if (ASHORE.includes(kind) && !this.ashore(from, from + 1400)) return null;
+    if (OUTSIDE.includes(kind) && [0, 700, 1400].some((m) => this.lands.value(from + m, BUILT) > 0)) return null;
     if (kind === 'wash' && (this.lands.value(from, RAINLESS) > 0 || this.lands.value(from + 800, RAINLESS) > 0)) return null;
     if (kind === 'drift') return yield* this.slide(from);
     let course: Course | null = null;
@@ -289,7 +293,7 @@ export class DeedPlan {
     road.ensureLength(from + 1200);
     for (let s = from; s < from + 700; s += 14) {
       this.findFrom = s;
-      if (!this.free(s - 30, s + 30) || Math.abs(this.bend(s)) > 1 / 60 || !this.ashore(s - 60, s + 60)) continue;
+      if (!this.free(s - 30, s + 30) || Math.abs(this.bend(s)) > 1 / 60 || !this.ashore(s - 60, s + 60) || this.lands.value(s - 60, BUILT) > 0 || this.lands.value(s + 60, BUILT) > 0) continue;
       if (this.list.some((d) => d.rail && s > d.from - 60 && s < d.to + 60)) continue;
       const i = Math.round(s / ROAD_STEP);
       const h = road.heading[i];

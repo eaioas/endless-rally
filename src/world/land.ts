@@ -1,4 +1,4 @@
-import { COLD, HOT, type LandMix, type LandName, type Lands } from './lands';
+import { COLD, HOT, landMix, type LandMix, type LandName, type Lands } from './lands';
 import { clamp, hashInts, lerp, mulberry32, smoothstep } from '../core/rng';
 import { ROAD_STEP, type Road } from './road';
 
@@ -23,8 +23,12 @@ export interface Ford {
 }
 
 /** How likely lakes and fords are in every country. */
-const LAKES: LandMix = { forest: 0.62, steppe: 0.3, lakes: 0.98, taiga: 0.6, red: 0.1, desert: 0.3, jungle: 0.5, canyon: 0, sea: 0 };
-const FORDS: LandMix = { forest: 0.92, steppe: 0.6, lakes: 1, taiga: 0.95, red: 0.35, desert: 0, jungle: 1, canyon: 0.5, sea: 0 };
+const LAKES: LandMix = { forest: 0.62, steppe: 0.3, lakes: 0.98, taiga: 0.6, red: 0.1, desert: 0.3, jungle: 0.5, canyon: 0, sea: 0, city: 0 };
+const FORDS: LandMix = { forest: 0.92, steppe: 0.6, lakes: 1, taiga: 0.95, red: 0.35, desert: 0, jungle: 1, canyon: 0.5, sea: 0, city: 0 };
+
+const DRYSHOD = landMix({ sea: 1, city: 1 });
+/** Nobody lives there any more. */
+const EMPTY = landMix({ city: 1 });
 
 export type Plot = 'wild' | 'meadow' | 'wheat' | 'sunflower' | 'pasture' | 'hay' | 'village';
 
@@ -68,6 +72,7 @@ const FIELDS: Partial<Record<LandName, [Plot, number][]>> = {
   jungle: [],
   canyon: [],
   sea: [],
+  city: [],
 };
 
 /** Lakes, streams and fields. They follow from the finished road and never change its shape. */
@@ -141,9 +146,9 @@ export class Land {
     }
   }
 
-  /** Is there a sea within so many metres? Lakes and streams do not reach into it. */
+  /** Is there a sea or a town within so many metres? Lakes and streams do not reach into them. */
   private salty(s: number, reach: number): boolean {
-    return this.lands.varied && [s - reach, s, s + reach].some((at) => this.lands.value(Math.max(0, at), COLD) > 0);
+    return this.lands.varied && [s - reach, s, s + reach].some((at) => this.lands.value(Math.max(0, at), DRYSHOD) > 0);
   }
 
   private findLake(block: number): Lake | null {
@@ -244,7 +249,7 @@ export class Land {
     // Half in the snow and half among palms nobody builds a town.
     for (const k of [twin * 2, twin * 2 + 2]) {
       const hot = this.lands.value(k * PLOT_LENGTH, HOT);
-      if ((hot > 0 && hot < 1) || this.lands.at(k * PLOT_LENGTH) === 'canyon') return false;
+      if ((hot > 0 && hot < 1) || this.lands.at(k * PLOT_LENGTH) === 'canyon' || this.lands.value(k * PLOT_LENGTH, EMPTY) > 0) return false;
       // On the ice there may be a station, but not on the shore.
       const cold = this.lands.value(k * PLOT_LENGTH, COLD);
       if (cold > 0 && cold < 1) return false;

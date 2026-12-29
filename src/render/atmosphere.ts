@@ -169,6 +169,31 @@ export const FACET = {
   fragmentColor: (strength: number) => `diffuseColor.rgb *= 1.0 + vFacet * ${strength.toFixed(3)} * smoothstep(105.0, 40.0, length(vAirView));`,
 };
 
+/**
+ * For the street of a town, only where WET is. tar: x = asphalt with what is left of its white line, y = slabs of concrete, each a shade of
+ * its own with a dark joint. Lines end where a pixel is wider than they are, so nothing flickers.
+ */
+export const TAR = {
+  vertexHead: 'attribute vec2 tar; varying vec2 vTar;',
+  vertexBody: 'vTar = tar;',
+  fragmentHead: 'varying vec2 vTar;',
+  fragmentColor: /* glsl */ `
+  if (vTar.x + vTar.y > 0.01) {
+    float px = fwidth(vWet.x) + 0.002;
+    float py = fwidth(vWet.y) + 0.002;
+    if (vTar.x > 0.01) {
+      float worn = airNoise(vec2(vWet.y * 0.5, vWet.x + 40.0)) * 0.65 + airNoise(vec2(vWet.y * 2.0, vWet.x * 5.0)) * 0.35;
+      float line = smoothstep(0.075 + px, 0.075, abs(vWet.x)) * min(1.0, 0.16 / px) * step(fract(vWet.y / 8.0), 0.5);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.6, 0.53), line * smoothstep(0.66, 0.52, worn) * 0.75 * smoothstep(0.7, 1.0, vTar.x));
+    }
+    if (vTar.y > 0.01) {
+      vec2 slab = vec2(floor(vWet.y / 5.0), step(0.0, vWet.x));
+      float joint = max(smoothstep(0.022 + py, 0.022, abs(fract(vWet.y / 5.0 + 0.5) - 0.5) * 5.0) * min(1.0, 0.045 / py), smoothstep(0.02 + px, 0.02, abs(vWet.x)) * min(1.0, 0.04 / px));
+      diffuseColor.rgb *= mix(1.0, (0.9 + 0.2 * airHash(slab)) * (1.0 - 0.45 * joint), smoothstep(0.5, 1.0, vTar.y));
+    }
+  }`,
+};
+
 export interface WeaveOptions {
   /** Moves the vertices in the wind. */
   sway?: 'tree';

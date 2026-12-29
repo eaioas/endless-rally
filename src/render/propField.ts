@@ -43,6 +43,8 @@ const PAINTS: Partial<Record<Role, Color[]>> = {
   wall: [hex(0xf0e6cf), hex(0xdcb562), hex(0x7fa6bd), hex(0x93b07e), hex(0xcf9474), hex(0xe9e6de)],
   log: [hex(0x8f6340), hex(0xa1764c), hex(0x74502f), hex(0x9a8468)],
   roof: [hex(0xa8452f), hex(0x5c7d5b), hex(0x5f676e), hex(0x7d4b36), hex(0x3c677c)],
+  plaster: [hex(0xd6cdb8), hex(0xc4a98c), hex(0xa7b6b8), hex(0xc7a99c), hex(0xb9bda2), hex(0xcfc9bd)],
+  faded: [hex(0x8fa7ad), hex(0xb0654a), hex(0xc7b48a), hex(0x7f8f6a), hex(0xa9a69c), hex(0x9a5a3c)],
   case: [hex(0xe8702a), hex(0x2f7fb8), hex(0xf0b52c), hex(0xd23f35)],
   trim: [hex(0x3f7fa6), hex(0x4d8f5f), hex(0xf1ede2), hex(0xc9573f), hex(0xd9a93c)],
 };
@@ -66,6 +68,7 @@ const NEEDLE = [hex(0x336b41), hex(0x4f8245)];
 const PINE = hex(0x47793a);
 const JUNIPER = hex(0x4c7a5c);
 const TWIGS = hex(0x877b78);
+const VINE = [hex(0xb23a2c), hex(0xd0632e)];
 const BUSH = { spring: hex(0x8bb14a), summer: hex(0x758f3a), autumn: hex(0xb4722f) };
 const STONE = hex(0x928e84);
 const WHITE = hex(0xf3f7f9);
@@ -74,7 +77,8 @@ const PROP_DISTANCE = 600;
 /** How far each kind of thing is drawn; anything not listed is small and disappears early. */
 const REACH: Partial<Record<PropKind, number>> = {
   spruce: PROP_DISTANCE, pine: PROP_DISTANCE, birch: PROP_DISTANCE, oak: PROP_DISTANCE, dead: 420, mesa: 610,
-  palm: PROP_DISTANCE, kapok: PROP_DISTANCE, treefern: 360, banana: 300, cactus: 520, hibiscus: 200, bones: 260, mouth: 610, ring: 420, boulder: 420, toros: PROP_DISTANCE, berg: 610, bergGate: 610, schooner: 610, icebreaker: 610, wand: 420, sprig: 420, hole: 200, module: 610, radome: 610, aerial: 610, crawler: 360, axis: 610, adobe: 610, domed: 610, windTower: 610, hut: 610, longhouse: 610, totem: 420,
+  palm: PROP_DISTANCE, kapok: PROP_DISTANCE, treefern: 360, banana: 300, cactus: 520, hibiscus: 200, bones: 260, mouth: 610, ring: 420, boulder: 420, toros: PROP_DISTANCE, berg: 610, bergGate: 610, schooner: 610, icebreaker: 610, panel5: 610, ruin5: 610, panel9: 610, cinema: 610, store: 420, factory: 610, depot: 610, tank: 610, stack: 610, cooler: 610, ferris: 610, lastLight: 420, lantern: 420, lanternBent: 420, curb: 130, pavement: 110, sedan: 300, estate: 300, tram: 420, slabFence: 360, slabFallen: 260, swing: 230, rocketSlide: 260, pipes: 420, pipeGate: 610, crates: 420, gantry: 520, scrap: 260,
+  wand: 420, sprig: 420, hole: 200, module: 610, radome: 610, aerial: 610, crawler: 360, axis: 610, adobe: 610, domed: 610, windTower: 610, hut: 610, longhouse: 610, totem: 420,
   larch: PROP_DISTANCE, poplar: PROP_DISTANCE, willow: PROP_DISTANCE, rowan: PROP_DISTANCE, maple: PROP_DISTANCE,
   house: 610, barn: 610, mill: 610, izba: 610, cottage: 610, church: 610, shop: 610, farmhouse: 610, stilt: 610, chalet: 610, barrack: 610, saloon: 610, dacha: 520,
   silo: 610, windpump: 520, tower: 610, headframe: 610, lighthouse: 610, sawmill: 520, pylon: 420, xmasTree: 420, bale: 320, greenhouse: 300, logstack: 320, stall: 300,
@@ -498,6 +502,11 @@ export class PropField {
       case 'bush':
         out.copy(BUSH.summer).lerp(BUSH.spring, spring).lerp(BUSH.autumn, autumn).lerp(DROUGHT, touch.heat * 0.5).lerp(DRAB, touch.bare * 0.6).lerp(SAGE, (red + desert) * 0.6).lerp(LUSH, jungle * 0.75).multiplyScalar(shade).lerp(WHITE, snow * 0.75);
         return 1;
+      case 'ivy': {
+        // Wild vine: green, then the colour of wine, and in winter only walls are left.
+        out.copy(LEAF.summer).lerp(LEAF.spring, spring).lerp(VINE[p.tint < 0.5 ? 0 : 1], autumn).multiplyScalar(shade);
+        return Math.max(0.001, 1 - clamp((Math.max(mix.winter, touch.bare) * 1.8 - p.tint) / 0.5, 0, 1));
+      }
       case 'berry':
         // Blossom in spring, berries from summer until the birds finish them in winter.
         out.copy(BERRY).multiplyScalar(shade).lerp(BLOSSOM, spring);
@@ -506,6 +515,8 @@ export class PropField {
       case 'log':
       case 'trim':
       case 'case':
+      case 'plaster':
+      case 'faded':
         out.copy(PAINTS[role]![Math.floor(pick * PAINTS[role]!.length)]).multiplyScalar(lerp(0.94, 1.06, p.tint)).lerp(WHITE, snow * 0.12);
         return 1;
       case 'roof':

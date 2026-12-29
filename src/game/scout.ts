@@ -72,6 +72,14 @@ export class Scout {
       if (!this.known.has(id) && ahead(wreck.x, wreck.z, 0.6) < 52) return found(id, wreck.x, world.height(wreck.x, wreck.z) + 7, wreck.z, 38);
     }
 
+    const mark = terrain.city.landmark(s);
+    if (mark && !this.known.has(mark.kind) && ahead(mark.x, mark.z, 0.6) < 74) {
+      const tall = mark.kind === 'ferris' ? 14 : 20;
+      return found(mark.kind, mark.x, world.height(mark.x, mark.z) + tall, mark.z, mark.kind === 'ferris' ? 40 : 62, mark.kind === 'ferris' ? undefined : 58);
+    }
+    const lit = mood.dark > 0.55 && !this.known.has('lastLight') ? terrain.city.light(s) : null;
+    if (lit && ahead(lit.x, lit.z, 0.55) < 46) return found('lastLight', lit.x, world.height(lit.house.x, lit.house.z) + lit.y, lit.z, 24, 34);
+
     const { company, life } = this;
     if (!this.known.has('bear')) for (const a of life.cast) if (a.kind === 'bear' && a.size > 0.8 && ahead(a.x, a.z, 0.75) < 40) return found('bear', a.x, a.y + 0.9, a.z, 9);
     if (company?.herd?.walking && !this.known.has('herd')) {

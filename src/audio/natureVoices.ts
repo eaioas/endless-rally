@@ -92,7 +92,8 @@ export type NatureVoice =
   | 'chiffchaff' | 'tit' | 'blackbird' | 'cuckoo' | 'woodpecker' | 'lark' | 'nightingale' | 'swallow' | 'crow' | 'owl' | 'cranes'
   | 'cricket' | 'grasshopper' | 'frog' | 'rooster' | 'dog' | 'cow' | 'sheep' | 'bell' | 'cowbell' | 'chickadee'
   | 'parrot' | 'monkey' | 'cicada' | 'toucan' | 'camel' | 'elephant'
-  | 'iceSong' | 'iceCrack' | 'iceGroan' | 'gull' | 'seal' | 'bear' | 'timber' | 'iron';
+  | 'iceSong' | 'iceCrack' | 'iceGroan' | 'gull' | 'seal' | 'bear' | 'timber' | 'iron'
+  | 'pigeon' | 'sheet' | 'casement' | 'swingset';
 
 const VOICES: Record<NatureVoice, (rate: number, rng: Rng) => Float32Array> = {
   // Two notes in an order that never settles.
@@ -430,6 +431,66 @@ const VOICES: Record<NatureVoice, (rate: number, rng: Rng) => Float32Array> = {
   iron(rate, rng) {
     const f = 0.8 + rng() * 0.45;
     return creak(2.8, rate, (x) => 58 + 40 * Math.sin(x * 5) + 22 * Math.sin(x * 13), [[142 * f, 40, 1], [231 * f, 46, 0.8], [517 * f, 60, 0.45], [905 * f, 60, 0.2]], rng);
+  },
+  // Three rolling notes from a ledge, the middle one the longest.
+  pigeon(rate, rng) {
+    const f = 330 + rng() * 70;
+    const notes: Note[] = [];
+    for (let i = 0, at = 0.02; i < 2 + Math.floor(rng() * 3); i++, at += 1.05) {
+      notes.push({ at, length: 0.2, pitch: glide(f * 0.9, f), level: 0.35, second: 0.2, beat: 0.5, beatRate: 26, rise: 0.05, fall: 0.06 });
+      notes.push({ at: at + 0.24, length: 0.42, pitch: glide(f, f * 1.22, f * 1.05), level: 0.6, second: 0.25, beat: 0.6, beatRate: 28, rise: 0.06, fall: 0.12, hoarse: 0.03 });
+      notes.push({ at: at + 0.7, length: 0.2, pitch: glide(f, f * 0.86), level: 0.4, second: 0.2, rise: 0.04, fall: 0.08 });
+    }
+    return sing(4.4, rate, notes, rng);
+  },
+  // A sheet of iron on a roof that the wind lifts and drops: a clang with many tones that do not fit together, then a rattle.
+  sheet(rate, rng) {
+    const out = new Float32Array(Math.ceil(rate * 2.8));
+    const base = 128 + rng() * 60;
+    const tones = [1, 1.63, 2.41, 3.17, 4.3, 5.61, 7.2].map((k) => [base * k * (0.97 + rng() * 0.06), rng() * 6] as const);
+    const hits = [0.04, 0.5 + rng() * 0.3, 0.98 + rng() * 0.3, 1.22 + rng() * 0.3];
+    hits.forEach((at, n) => {
+      const from = Math.floor(at * rate);
+      const level = [0.9, 0.55, 0.4, 0.22][n];
+      let soft = 0;
+      for (let k = 0; k < rate * 1.4 && from + k < out.length; k++) {
+        const t = k / rate;
+        let v = 0;
+        for (let i = 0; i < tones.length; i++) v += (Math.sin(TAU * tones[i][0] * (1 + 0.012 * Math.exp(-t * 9)) * t + tones[i][1]) * Math.exp(-t * (3 + i * 1.9))) / (1 + i * 0.45);
+        soft += (rng() * 2 - 1 - soft) * 0.4;
+        out[from + k] += level * (v * 0.35 + soft * 0.9 * Math.exp(-t * 34)) * Math.min(1, t / 0.0015);
+      }
+    });
+    for (let i = 0; i < out.length; i++) out[i] *= Math.min(1, (out.length - i) / (rate * 0.4));
+    return out;
+  },
+  // A window that nobody has closed: hinges, and the frame against the wall.
+  casement(rate, rng) {
+    const f = 0.85 + rng() * 0.4;
+    const out = new Float32Array(Math.ceil(rate * 2.1));
+    out.set(creak(1.35, rate, (x) => 40 + 120 * Math.sin(x * 3.1), [[720 * f, 18, 1], [1340 * f, 22, 0.8], [2450 * f, 24, 0.4]], rng));
+    let top = 1e-6;
+    for (let i = 0; i < rate * 1.35; i++) top = Math.max(top, Math.abs(out[i]));
+    for (let i = 0; i < rate * 1.35; i++) out[i] *= 0.35 / top;
+    let soft = 0;
+    for (let k = 0, from = Math.floor(rate * 1.42); from + k < out.length; k++) {
+      const t = k / rate;
+      soft += (rng() * 2 - 1 - soft) * 0.3;
+      out[from + k] += (soft * Math.exp(-t * 60) + 0.5 * Math.sin(TAU * 168 * f * t) * Math.exp(-t * 22) + 0.25 * Math.sin(TAU * 410 * f * t) * Math.exp(-t * 34)) * Math.min(1, t / 0.001) * Math.min(1, (0.68 - t) * 6);
+    }
+    return out;
+  },
+  // An empty swing, there and back.
+  swingset(rate, rng) {
+    const f = 0.9 + rng() * 0.3;
+    const out = new Float32Array(Math.ceil(rate * 5));
+    for (let n = 0; n < 4; n++) {
+      const up = n % 2 === 0;
+      const part = creak(0.72, rate, (x) => 90 + 170 * Math.sin(x * 3.1) * (up ? 1 : 0.8), [[(up ? 1180 : 960) * f, 34, 1], [(up ? 2390 : 1930) * f, 38, 0.6]], rng);
+      const from = Math.floor((0.02 + n * 1.18) * rate);
+      for (let k = 0; k < part.length && from + k < out.length; k++) out[from + k] += part[k] * (1 - n * 0.16);
+    }
+    return out;
   },
   // The church beyond the hill.
   bell(rate) {

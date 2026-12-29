@@ -46,13 +46,16 @@ const JUNGLE = { deep: [hex(0x3f7a2c), hex(0x275526), hex(0x8f4b2c)], bright: [h
 /** Snow over the ice in the light, in the hollows, and ice that looks out of it; clear ice, deep and shallow; the road through both. */
 const SEA = { snow: [hex(0xfbfdff), hex(0xb4d2e6), hex(0x7fc4da)], glass: [hex(0x0f5668), hex(0x2f98a4), hex(0x55bcc0)], road: { pack: hex(0x6fb9d2), glass: hex(0xdfeaf0) }, slush: hex(0xb9d3de) };
 
+/** Asphalt or slabs of concrete, the yards beside them, and the ground between the houses. */
+const CITY = { green: [hex(0x6b6f70), hex(0x9a978a), hex(0x64883c)], works: [hex(0xb4afa2), hex(0x857a6b), hex(0x8a7a5f)] };
+
 /** Colours of the land by place and season. Every method writes into `out` and returns it. */
 export class GroundPaint {
   private mix: SeasonMix = { summer: 1, autumn: 0, winter: 0, spring: 0 };
   /** Seasons change over hundreds of metres, so one answer serves a strip of eight. */
   private readonly strips = new Map<number, SeasonMix>();
   private readonly extras = new Map<number, { touch: Touch; lands: LandMix; look: LandLook }>();
-  private extra: { touch: Touch; lands: LandMix; look: LandLook } = { touch: { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 }, lands: landMix({ forest: 1 }), look: { desert: 'dunes', jungle: 'deep', canyon: 'red', sea: 'pack' } };
+  private extra: { touch: Touch; lands: LandMix; look: LandLook } = { touch: { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 }, lands: landMix({ forest: 1 }), look: { desert: 'dunes', jungle: 'deep', canyon: 'red', sea: 'pack', city: 'green' } };
   private readonly state: RoadState = { dirt: 0, mud: 0, wet: 0, snow: 0, ice: 0, leaves: 0 };
   private readonly c2 = new Color();
   private readonly c3 = new Color();
@@ -121,6 +124,7 @@ export class GroundPaint {
     }
     const snow = groundSnow(mix.winter, t.noise2, x, z);
     if (snow > 0) out.lerp(this.c2.copy(SNOW[0]).lerp(SNOW[1], clamp(0.3 + b + slope * 0.8, 0, 1)), snow * (1 - 0.5 * smoothstep(0.7, 1.2, slope)));
+    if (lands.city > 0) out.lerp(CITY[look.city][2], lands.city * (look.city === 'green' ? 0.45 * (1 - autumn) : 0.62) * (1 - snow));
     if (lands.sea > 0) out.lerp(this.frozen(x, z, slope, look.sea, touch.melt), smoothstep(0.4, 0.9, lands.sea));
     return out;
   }
@@ -150,8 +154,17 @@ export class GroundPaint {
     out[at + 1] = touch.melt * smoothstep(0.75, 1, lands.sea);
   }
 
+  /** For the shader of the street: how much asphalt and how much concrete lies here. Snow covers the lines. */
+  tar(s: number, out: Float32Array | number[], at: number) {
+    const { lands, look } = this.roadExtra(s);
+    if (lands.city <= 0) return;
+    const bare = this.world.terrain.city.paved(s) * (1 - this.world.climate.winter(s));
+    out[at] = look.city === 'green' ? bare : 0;
+    out[at + 1] = look.city === 'works' ? bare : 0;
+  }
+
   private readonly roadTouch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
-  private readonly roadLook: { s: number; heat: number; lands: LandMix; look: LandLook } = { s: NaN, heat: 0, lands: landMix(), look: { desert: 'dunes', jungle: 'deep', canyon: 'red', sea: 'pack' } };
+  private readonly roadLook: { s: number; heat: number; lands: LandMix; look: LandLook } = { s: NaN, heat: 0, lands: landMix(), look: { desert: 'dunes', jungle: 'deep', canyon: 'red', sea: 'pack', city: 'green' } };
 
   private roadExtra(s: number) {
     const look = this.roadLook;
@@ -168,12 +181,13 @@ export class GroundPaint {
     const t = this.world.terrain;
     const st = this.world.roadState(s, this.state);
     const { heat, lands, look } = this.roadExtra(s);
-    out.copy(GRAVEL).lerp(DIRT, st.dirt).lerp(RED_ROAD, lands.red * 0.6).lerp(SAND[look.desert][2], lands.desert * 0.85).lerp(JUNGLE[look.jungle][2], lands.jungle * 0.75).lerp(CANYON[look.canyon][3], lands.canyon * 0.7).lerp(PALE, heat * 0.35).multiplyScalar(1 - 0.22 * st.wet).lerp(MUD, st.mud * 0.9);
+    const paved = t.city.paved(s);
+    out.copy(GRAVEL).lerp(DIRT, st.dirt).lerp(RED_ROAD, lands.red * 0.6).lerp(SAND[look.desert][2], lands.desert * 0.85).lerp(JUNGLE[look.jungle][2], lands.jungle * 0.75).lerp(CANYON[look.canyon][3], lands.canyon * 0.7).lerp(PALE, heat * 0.35).lerp(CITY[look.city][0], paved).multiplyScalar(1 - 0.22 * st.wet).lerp(MUD, st.mud * 0.9);
     const rut = clamp(1 - Math.abs(Math.abs(u) - 0.95) / 0.5, 0, 1);
-    out.multiplyScalar(1 + 0.07 * t.noise2(s / 9, u / 2.5) - 0.17 * rut);
+    out.multiplyScalar(1 + 0.07 * t.noise2(s / 9, u / 2.5) - 0.17 * rut * (1 - 0.75 * paved));
     if (st.leaves > 0) {
       const litter = t.noise(s / 2.3, u * 1.7) + Math.abs(u) * 0.12 - 0.35;
-      out.lerp(FALLEN, clamp(litter * 2, 0, 0.6) * st.leaves);
+      out.lerp(FALLEN, clamp(litter * 2, 0, 0.6) * st.leaves * (1 - 0.6 * paved));
     }
     if (st.snow > 0) out.lerp(this.c2.copy(PACKED_SNOW).multiplyScalar(1 - 0.13 * rut + 0.04 * t.noise2(s / 6, u)), st.snow);
     if (st.ice > 0) out.lerp(ICE, st.ice * 0.85);
@@ -203,6 +217,12 @@ export class GroundPaint {
     if (terrain.deeds && g.d < ROAD_REACH && g.d > g.halfWidth + 0.5) {
       const bare = terrain.deeds.trodden(x, z, g.s);
       if (bare > 0) out.lerp(this.c2.copy(TRODDEN).lerp(SNOW[1], this.mix.winter * 0.75), bare * 0.8);
+    }
+    const { lands, look } = this.extra;
+    if (lands.city > 0 && g.d < 14) {
+      // A trodden strip of dust and gravel where the pavement was.
+      const strip = smoothstep(4.4, 2.6, g.d - g.halfWidth) * lands.city * (look.city === 'green' ? 0.6 : 0.8);
+      out.lerp(this.c2.copy(CITY[look.city][1]).lerp(SNOW[1], this.mix.winter * 0.8), strip);
     }
     const plot = terrain.land.plotAt(g);
     if (plot !== 'wheat' && plot !== 'sunflower' && plot !== 'hay') return out;

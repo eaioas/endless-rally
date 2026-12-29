@@ -100,7 +100,9 @@ const SAND_PEAKS = { dunes: hex(0xcf9f63), cacti: hex(0xa56a4c) };
 const GREEN_AIR = { deep: hex(0xa9cdb0), bright: hex(0xc9eef0) };
 const GREEN_PEAKS = { deep: hex(0x3c7060), bright: hex(0x3f9080) };
 const NOWHERE: Partial<LandMix> = {};
-const FIRST: LandLook = { desert: 'dunes', jungle: 'deep', canyon: 'red', sea: 'pack' };
+const FIRST: LandLook = { desert: 'dunes', jungle: 'deep', canyon: 'red', sea: 'pack', city: 'green' };
+const CITY_AIR = { green: hex(0xdfe8d4), works: hex(0xe6cfae) };
+const CITY_PEAKS = { green: hex(0x6f8f8c), works: hex(0x8d7a70) };
 const SEA_AIR = { pack: hex(0xe6edf4), glass: hex(0xd3eef0) };
 const SEA_HIGH = { pack: hex(0x6fa6d6), glass: hex(0x2f8fc4) };
 const LOW_SUN = hex(0xffe6cc);
@@ -114,7 +116,7 @@ const c = new Color();
 const c2 = new Color();
 
 export function computeMood(hour: number, weather: Weather, season: SeasonMix, flash: number, out: Mood, touch: Touch = NO_TOUCH, lands: Partial<LandMix> = NOWHERE, aurora = 0, look: LandLook = FIRST): Mood {
-  const { red = 0, desert = 0, jungle = 0, canyon = 0, sea = 0 } = lands;
+  const { red = 0, desert = 0, jungle = 0, canyon = 0, sea = 0, city = 0 } = lands;
   let height = Math.sin(((hour - 6) / 12) * Math.PI);
   // The sun of the far north stays low, and in summer it does not set.
   if (sea > 0) height = lerp(height, Math.max(Math.min(height, 0.35 + height * 0.3), lerp(-1, 0.13, smoothstep(0.35, 0.8, touch.melt))), sea);
@@ -157,7 +159,11 @@ export function computeMood(hour: number, weather: Weather, season: SeasonMix, f
     c.lerp(CANYON_AIR[look.canyon], canyon * 0.6);
     out.mountain.lerp(CANYON_PEAKS[look.canyon], canyon * 0.8);
   }
-  out.open = sea;
+  out.open = sea + city * 0.45;
+  if (city > 0) {
+    c.lerp(CITY_AIR[look.city], city * 0.6);
+    out.mountain.lerp(CITY_PEAKS[look.city], city * 0.7);
+  }
   if (sea > 0) c.lerp(SEA_AIR[look.sea], sea * 0.75);
   out.peaks *= (1 - red * 0.9) * (1 - desert) * (1 - jungle);
   out.saturation += touch.bloom * 0.06 - touch.bare * 0.16 - touch.heat * 0.04;
@@ -197,6 +203,9 @@ export function computeMood(hour: number, weather: Weather, season: SeasonMix, f
     out.groundFill.lerp(ICE_BOUNCE, sea * 0.8 * day);
   }
 
+  // Walls on all sides throw the light back into the street.
+  if (city > 0) out.fill += 0.32 * city * day;
+
   // Bad weather flattens the light and drains the colour.
   const light = lerp(0.16, 1, day);
   const dull = clamp(weather.cloud * 0.85 + weather.fog * 0.3, 0, 1);
@@ -232,6 +241,12 @@ export function computeMood(hour: number, weather: Weather, season: SeasonMix, f
     out.fogFar = lerp(out.fogFar, Math.min(out.fogFar, look.canyon === 'gorge' ? 300 : 400), canyon);
     out.fogNear = lerp(out.fogNear, Math.min(out.fogNear, look.canyon === 'gorge' ? 20 : 45), canyon);
     out.rays += 0.15 * canyon;
+  }
+  if (city > 0) {
+    // Old dust hangs between the houses, and more of it over the works.
+    out.fogFar = lerp(out.fogFar, Math.min(out.fogFar, look.city === 'green' ? 520 : 430), city);
+    out.fogNear = lerp(out.fogNear, Math.min(out.fogNear, look.city === 'green' ? 70 : 40), city);
+    if (look.city === 'works') out.saturation -= 0.1 * city;
   }
   out.hazeSun.copy(out.low).lerp(out.sun, 0.55 * (1 - grim) * smoothstep(-0.05, 0.1, height) + 0.02);
   out.hazeSun.multiplyScalar(1 + 0.22 * (1 - grim) * day);

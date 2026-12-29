@@ -20,6 +20,8 @@ const GRASS_BIT = new Color(0x6d6a38);
 const POWDER = new Color(0xf4f8fa);
 const DUST = new Color(0xf3e3c4);
 const TURF = new Color(0x4d4a2a);
+const SMOKE = new Color(0xd3d6d8);
+const RUBBER = new Color(0x141517);
 const LEAVES = [new Color(0xe0a035), new Color(0xc8572b), new Color(0xdcbc45)];
 
 /** Everything the car and the weather throw into the air or leave on the ground. */
@@ -111,14 +113,18 @@ export class Effects {
       this.paint.at(g, x, z, this.color);
       const sand = this.world.climate.nature(g.d < 60 ? g.s : this.world.routeAt(z)).dry > 0.5;
 
-      const mark = snow > 0.4 ? 0.5 : sand ? 0.4 : mud > 0.4 ? 0.55 : onRoad ? slide * 0.45 : 0.12 + slide * 0.4;
-      this.c2.copy(this.color).multiplyScalar(snow > 0.4 ? 0.74 : 0.5);
+      // Asphalt has no dust of its own: it takes the rubber, and the tyres smoke.
+      const tar = onRoad && snow < 0.4 && st.ice < 0.4 && this.world.terrain.city.paved(g.s) > 0.5;
+
+      const mark = tar ? slide * 0.8 * (1 - 0.6 * st.wet) : snow > 0.4 ? 0.5 : sand ? 0.4 : mud > 0.4 ? 0.55 : onRoad ? slide * 0.45 : 0.12 + slide * 0.4;
+      if (tar) this.c2.copy(RUBBER);
+      else this.c2.copy(this.color).multiplyScalar(snow > 0.4 ? 0.74 : 0.5);
       this.tracks.lay(i, w.contact, this.side, this.c2, st.ice > 0.4 && onRoad ? slide * 0.3 : mark);
 
       if (dirt && car.depth < 0.05) {
         const stuff: Stuff = snow > 0.4 ? 'snow' : sand ? 'sand' : !onRoad ? 'grass' : mud > 0.35 ? 'mud' : st.wet > 0.35 ? 'slurry' : 'dust';
         const rolled = Math.max(speed, Math.min(12, Math.abs(w.omega * car.config.wheelRadius) * 0.6)) * dt;
-        const power = clamp((speed - 2) / 18, 0, 1.1) + slide * 0.45;
+        const power = (clamp((speed - 2) / 18, 0, 1.1) + slide * 0.45) * (tar && st.wet < 0.35 ? 0.22 : 1);
         // Bare ice has nothing to throw.
         if (power > 0 && !(onRoad && st.ice > 0.4)) dirt.throwUp(i, stuff, this.stain(stuff), rolled, power, car.velocity.dot(this.side));
       }
@@ -126,16 +132,17 @@ export class Effects {
       const roll = clamp((speed - 4) / 26, 0, 1);
       // Behind a car that hardly moves the billows stay where they are and pile up: a few are enough for the same cloud.
       const spread = lerp(0.15, 1, clamp(speed / 9, 0, 1));
-      const rate = (roll * (w.front ? 0.2 : 0.62) + slide * 1.15 * spread) * 52;
+      const smoky = tar && st.wet < 0.45;
+      const rate = smoky ? (roll * 0.05 + clamp((slide - 0.25) * 1.6, 0, 1) * 1.1 * spread) * 52 : (roll * (w.front ? 0.2 : 0.62) + slide * 1.15 * spread) * 52;
       this.due[i] = Math.min(this.due[i] + rate * dt, 6);
       while (this.due[i] >= 1) {
         this.due[i] -= 1;
-        this.throwUp(car, w.contact, onRoad, snow, mud, st, slide, speed, sand);
+        this.throwUp(car, w.contact, onRoad, snow, mud, st, slide, speed, sand, smoky);
       }
     });
   }
 
-  private throwUp(car: Car, contact: Vector3, onRoad: boolean, snow: number, mud: number, st: RoadState, slide: number, speed: number, sand: boolean) {
+  private throwUp(car: Car, contact: Vector3, onRoad: boolean, snow: number, mud: number, st: RoadState, slide: number, speed: number, sand: boolean, smoky: boolean) {
     const r = Math.random;
     this.at.copy(contact);
     this.at.x += (r() - 0.5) * 0.3;
@@ -150,6 +157,12 @@ export class Effects {
     if (onRoad && st.leaves > 0.4 && r() < 0.16) {
       this.v.y += 1.6;
       this.hard.spawn(this.at, this.v, LEAVES[Math.floor(r() * 3)], 0.13, 0, 1.6, 2.6, 1.6);
+      return;
+    }
+    if (smoky) {
+      // White smoke that stays low and spreads; without a slide only a little dust.
+      if (slide > 0.25) this.puffs.spawn(this.at, this.v.multiplyScalar(0.55), c.copy(SMOKE), 0.34 + r() * 0.2, lerp(3.2, 5, slide), 1.1 + r() * 0.9, -0.5, 1.9, lerp(0.3, 0.62, slide));
+      else this.puffs.spawn(this.at, this.v, c.lerp(DUST, 0.3), 0.22, 2.6, 0.8, -0.2, 1.5, 0.22);
       return;
     }
     if (snow > 0.4) {

@@ -18,14 +18,16 @@ export interface Bird {
   /** 0 = sitting on the ground. */
   up: number;
   stretch: number;
-  /** One of PARROTS or GULL; without it the bird is black. */
+  /** One of PARROTS, GULL or PIGEON; without it the bird is black. */
   hue?: number;
 }
 
 export const PARROTS = [0xe8372c, 0x2f7fe0, 0x38b04a, 0xf6b81e].map((c) => new Color(c));
-/** Number for a gull instead of a parrot. */
+/** Numbers for birds that are no parrots: every third of them wears the second colour. */
 export const GULL = 9;
+export const PIGEON = 10;
 const GULLS = [0xf2f5f6, 0xc4ced4].map((c) => new Color(c));
+const PIGEONS = [0x8b97a3, 0x5f6b7a].map((c) => new Color(c));
 /** Bats: pale enough to be seen in the light of the lamps, dark against the sky. */
 const FUR = new Color(0xc9b39e);
 const DUSK = new Color(0x3a302b);
@@ -149,7 +151,7 @@ export class Birds extends Troupe {
       const turn = b.up > 0 ? Math.atan2(b.vx, b.vz) : (b.x * 7.3) % 6.28;
       this.m.compose(this.p.set(b.x - this.base.x, b.y, b.z - this.base.z), this.q.setFromEuler(this.e.set(0, turn, 0)), this.s.setScalar(parrot ? 1.25 : 1));
       mesh.setMatrixAt(n, this.m);
-      if (b.hue === GULL) mesh.setColorAt(n, GULLS[n % 3 ? 0 : 1]);
+      if (b.hue === GULL || b.hue === PIGEON) mesh.setColorAt(n, (b.hue === GULL ? GULLS : PIGEONS)[n % 3 ? 0 : 1]);
       else if (parrot) mesh.setColorAt(n, PARROTS[(b.hue! + (n % 5 === 0 ? 1 : 0)) % PARROTS.length]);
     }
     const s = this.world.routeAt(car.position.z);

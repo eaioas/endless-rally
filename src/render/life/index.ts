@@ -9,7 +9,7 @@ import { newSample } from '../../world/terrain';
 import type { World } from '../../world/world';
 import { Animals, type Animal } from './animals';
 import { Balloons } from './balloons';
-import { Birds, GULL, PARROTS } from './birds';
+import { Birds, GULL, PARROTS, PIGEON } from './birds';
 import { Crowd, SHIRTS, type Person } from './crowd';
 import { Fireworks } from './fireworks';
 import { Railway } from './railway';
@@ -132,7 +132,7 @@ export class Life {
     const x = road.x[i] + Math.cos(h) * u;
     const z = road.z[i] - Math.sin(h) * u;
     const g = this.world.locate(x, z, this.g);
-    return { x, z, ok: g.water < g.y && g.d > g.halfWidth + room && !this.world.terrain.canyon.barren(x, z, g.s, g.d) && !this.world.terrain.deeds?.taken(x, z, g.s, g.d) };
+    return { x, z, ok: !this.world.terrain.city.taken(x, z, i * 2, 1.5) && g.water < g.y && g.d > g.halfWidth + room && !this.world.terrain.canyon.barren(x, z, g.s, g.d) && !this.world.terrain.deeds?.taken(x, z, g.s, g.d) };
   }
 
   /** The hot countries: camels at rest, elephants and monkeys at the edge of the woods, parrots that rise in a cloud of colours. */
@@ -197,6 +197,27 @@ export class Life {
     }
   }
 
+  /** An empty town belongs to pigeons, crows and whoever comes out of the woods to graze between the houses. */
+  private settleTown(k: number, add: (kind: SpeciesName, i: number, side: number, u: number, tame: boolean) => void) {
+    const { terrain } = this.world;
+    const { road } = terrain;
+    const green = terrain.lands.look((k + 0.5) * STRETCH * 2).city === 'green';
+    const first = k * STRETCH;
+    const rng = mulberry32(hashInts(this.world.seed, 819, k));
+    const spot = () => first + 8 + Math.floor(rng() * (STRETCH - 16));
+    for (const side of [1, -1]) {
+      const [flock, i, u] = [rng(), spot(), 3.4 + rng() * 3];
+      if (flock < (green ? 0.42 : 0.3)) {
+        const place = this.place(i, side * (road.halfWidth[i] + u), 1.5);
+        const hue = rng() < (green ? 0.8 : 0.35) ? PIGEON : undefined;
+        for (let n = 5 + Math.floor(rng() * 8); n > 0 && place.ok; n--) this.birds.list.push({ x: place.x + rng() * 3 - 1.5, z: place.z + rng() * 3 - 1.5, y: 0, vx: 0, vy: 0, vz: 0, up: 0, stretch: k, hue });
+      }
+      const [roll, at] = [rng(), spot()];
+      if (green && roll < 0.2) for (let n = 1 + Math.floor(rng() * 3); n > 0; n--) add('deer', at + n * 2, side, 4 + rng() * 4, false);
+      else if (roll < 0.32) add('fox', at, side, 3.5 + rng() * 4, false);
+    }
+  }
+
   /** Goats stand on the first ledge of a canyon and look down at the road. */
   private settleLedges(k: number) {
     const { road, canyon } = this.world.terrain;
@@ -248,8 +269,10 @@ export class Life {
     };
     const country = terrain.lands.hotAt((first + STRETCH / 2) * 2);
     const sea = terrain.sea.share((first + STRETCH / 2) * 2);
-    const strange = terrain.lands.value((first + STRETCH / 2) * 2, HOT) > 0.5 || sea > 0.3;
+    const strange = terrain.lands.value((first + STRETCH / 2) * 2, HOT) > 0.5 || sea > 0.3 || terrain.city.share((first + STRETCH / 2) * 2) === 1;
     if (sea === 1) this.settleSea(k);
+    const town = terrain.city.share((first + STRETCH / 2) * 2);
+    if (town === 1) this.settleTown(k, add);
     if (country && k > 1) this.settleHot(country, k, add);
     if (terrain.canyon.share((first + STRETCH / 2) * 2) === 1) this.settleLedges(k);
     for (const side of [1, -1]) {

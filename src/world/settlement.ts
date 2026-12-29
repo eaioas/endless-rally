@@ -20,6 +20,8 @@ const PLANS: Record<LandName, Plan[]> = {
   // Nobody lives at the bottom.
   canyon: ['street'],
   sea: ['station'],
+  // Only empty houses, see city.ts.
+  city: ['street'],
 };
 
 /** The one thing every place is proud of, and the name it got from it. */

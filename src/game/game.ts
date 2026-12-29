@@ -568,8 +568,8 @@ export class Game {
       this.hud.update(car, metres, timed !== null, this.place, this.surface);
       this.callNotes(world.terrain.road, notes);
       const input = this.autopilot ? this.pilot.input : this.controls.state;
-      const { canyon } = world.terrain;
-      this.feedback.hum(car, input, this.surface, weather, world.climate.winter(this.s), life.cheer, canyon.share(this.s), canyon.roof(this.s));
+      const { canyon, city } = world.terrain;
+      this.feedback.hum(car, input, this.surface, weather, world.climate.winter(this.s), life.cheer, Math.max(canyon.share(this.s), 0.45 * city.share(this.s)), canyon.roof(this.s));
     } else this.sound.update(null);
     this.sound.sit(this.chase.view === 'hood' && this.state === 'drive' ? 'cabin' : 'behind');
     this.listened += dt;

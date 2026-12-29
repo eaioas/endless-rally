@@ -29,7 +29,11 @@ export interface Surroundings {
   wreck: number;
   steel: boolean;
   seals: number;
-  /** Summer up there. */
+  /** An empty town, 0..1, and whether it is a works; how near its big wheel stands. */
+  town: number;
+  works: boolean;
+  ferris: number;
+  /** Summer on the frozen sea. */
   melt: number;
   pasture: number;
   /** Speed of the car, m/s: sounds slide past, and the wind in the ears hides the quiet ones. */
@@ -67,7 +71,7 @@ const CALLERS: Caller[] = [
   { voice: 'swallow', often: (p) => 9 * day(p) * p.village * warm(p), from: 15, to: 80, level: 0.4 },
   { voice: 'nightingale', often: (p) => 9 * p.dark * (0.3 + p.forest) * (p.season.spring + p.season.summer * 0.35), from: 50, to: 220, level: 0.6 },
   { voice: 'owl', real: ['owl'], often: (p) => 2.4 * p.dark * p.forest * (0.5 + p.season.autumn + p.season.winter * 0.8), from: 90, to: 260, level: 0.7 },
-  { voice: 'crow', often: (p) => 5 * day(p) * (p.season.autumn * 1.1 + p.season.winter + p.village * 0.3), from: 80, to: 400, level: 0.55 },
+  { voice: 'crow', often: (p) => 5 * day(p) * Math.max(p.season.autumn * 1.1 + p.season.winter + p.village * 0.3, p.town * 0.9), from: 80, to: 400, level: 0.55 },
   { voice: 'chickadee', often: (p) => 7 * day(p) * p.forest * (p.season.winter + p.season.autumn * 0.7), from: 20, to: 90, level: 0.42 },
   { voice: 'cranes', real: ['cranes'], often: (p) => 1.6 * day(p) * p.season.autumn * (1 - p.forest * 0.5), from: 150, to: 300, level: 0.8 },
   { real: ['goose', 'goose2'], often: (p) => 5 * day(p) * (p.season.autumn * 0.7 + p.water * (p.season.spring + p.season.autumn)), from: 70, to: 240, level: 0.65 },
@@ -93,6 +97,11 @@ const CALLERS: Caller[] = [
   { anywhere: true, voice: 'bear', often: (p) => 0.35 * p.sea * (1 - p.village), from: 90, to: 300, level: 0.7 },
   { anywhere: true, voice: 'timber', often: (p) => (p.steel ? 0 : 15 * p.wreck), from: 15, to: 60, level: 0.5 },
   { anywhere: true, voice: 'iron', often: (p) => (p.steel ? 12 * p.wreck : 0), from: 15, to: 70, level: 0.6 },
+  { voice: 'pigeon', often: (p) => (p.works ? 3 : 7) * p.town * day(p), from: 12, to: 90, level: 0.36 },
+  { voice: 'sheet', often: (p) => (p.works ? 5 : 1.4) * p.town * (0.4 + p.wind), from: 40, to: 220, level: 0.6 },
+  { voice: 'casement', often: (p) => (p.works ? 0.8 : 4) * p.town * (0.4 + p.wind), from: 20, to: 120, level: 0.5 },
+  { voice: 'swingset', often: (p) => (p.works ? 0 : 2.2 * p.town), from: 20, to: 110, level: 0.4 },
+  { voice: 'iron', often: (p) => 11 * p.ferris + (p.works ? 1.8 * p.town : 0), from: 30, to: 140, level: 0.55 },
   { voice: 'bell', often: (p) => 1.6 * p.village * day(p), from: 300, to: 600, level: 0.9 },
 ];
 /** Different individuals of each kind. */
@@ -302,7 +311,7 @@ export class Ambience {
     set(b.leavesR.gain.gain, 0.055 * w * green * (0.25 + p.forest) * other ** 2 * (1 + p.season.autumn * 0.7));
     set(b.leavesL.filter.frequency, lerp(3000, 4800, p.season.autumn));
     // Winter wind sings in bare branches and wires.
-    const howl = p.season.winter * clamp(p.wind * 1.3, 0.12, 1) * (1 - 0.45 * p.sea);
+    const howl = p.season.winter * clamp(p.wind * 1.3, 0.12, 1) * (1 - 0.45 * p.sea) + p.town * (1 - p.season.winter) * clamp(0.1 + p.wind * 0.7, 0, 0.6);
     set(b.whistle.gain.gain, 0.5 * howl * gust ** 2);
     set(b.whistle2.gain.gain, 0.32 * howl * other ** 2);
     set(b.whistle.filter.frequency, 480 + 330 * gust, 0.7);

@@ -5,7 +5,7 @@ import type { World } from '../world/world';
 import type { Touch } from '../world/year';
 import type { Air } from './air';
 
-const around: Surroundings = { season: { summer: 0, autumn: 0, winter: 0, spring: 0 }, dark: 0, early: 0, rain: 0, wind: 0, forest: 0, field: 0, water: 0, stream: 0, village: 0, desert: 0, jungle: 0, sea: 0, glass: 0, wreck: 0, steel: false, seals: 0, melt: 0, pasture: 0, speed: 0 };
+const around: Surroundings = { season: { summer: 0, autumn: 0, winter: 0, spring: 0 }, dark: 0, early: 0, rain: 0, wind: 0, forest: 0, field: 0, water: 0, stream: 0, village: 0, desert: 0, jungle: 0, sea: 0, glass: 0, wreck: 0, steel: false, seals: 0, town: 0, works: false, ferris: 0, melt: 0, pasture: 0, speed: 0 };
 
 const touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0 };
 
@@ -43,6 +43,16 @@ export function surroundings(world: World, air: Air, x: number, z: number, s: nu
       const hole = n >= 0 ? terrain.sea.holeOn(n, STRETCH) : null;
       if (hole) around.seals = Math.max(around.seals, clamp(1.3 - Math.hypot(hole.x - x, hole.z - z) / 90, 0, 1));
     }
+  }
+  // Between empty houses the wood is far away, and the wind finds every open window.
+  const town = terrain.city.share(s);
+  around.town = town;
+  around.ferris = 0;
+  if (town > 0) {
+    around.works = terrain.lands.look(s).city === 'works';
+    around.forest *= 1 - (around.works ? 0.8 : 0.45) * town;
+    const mark = terrain.city.landmark(s);
+    if (mark?.kind === 'ferris') around.ferris = clamp(1.3 - Math.hypot(mark.x - x, mark.z - z) / 110, 0, 1);
   }
   // In a tunnel the country falls silent.
   const open = 1 - terrain.canyon.roof(s);

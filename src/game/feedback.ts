@@ -76,6 +76,7 @@ export class Feedback {
       grounded: car.grounded,
       soft: SOFT.includes(surface) ? 0.7 : winter,
       ice: surface === 'seaIce' ? 1 : 0,
+      tar: surface === 'asphalt' ? 1 : 0,
       rain: weather.fall * (1 - winter),
       wind: weather.wind,
       boost: car.drivetrain.boost,

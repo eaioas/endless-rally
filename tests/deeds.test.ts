@@ -53,7 +53,8 @@ describe('события в дороге', () => {
       expect(b.list).toEqual(a.list);
       expect(a.list.length).toBeGreaterThan(18);
       const kinds = new Set(a.list.map((d) => d.kind));
-      expect(kinds.size).toBeGreaterThan(6);
+      // Where a town stands there are fewer kinds, and thirty kilometres may hold two of them.
+      expect(kinds.size).toBeGreaterThan(5);
       for (const kind of kinds) all.add(kind);
       expect(b.finds).toEqual(a.finds);
       a.ensure(130_000);
@@ -73,10 +74,13 @@ describe('события в дороге', () => {
     const count = new Map<string, number>();
     let finds = 0;
     let villages = 0;
+    /** Metres of road through empty towns, where nobody lives. */
+    let empty = 0;
     const seeds = [1, 2, 3, 4];
     const long = 200_000;
     for (const seed of seeds) {
-      const { deeds, land } = free(seed).terrain;
+      const { deeds, land, lands } = free(seed).terrain;
+      for (let s = 0; s < long; s += 200) if (lands.at(s) === 'city') empty += 200;
       deeds!.ensure(long);
       for (const d of deeds!.list) count.set(d.kind, (count.get(d.kind) ?? 0) + 1);
       finds += deeds!.finds.length;
@@ -90,8 +94,9 @@ describe('события в дороге', () => {
     for (const kind of ['traffic', 'jump', 'drift']) expect(every(count.get(kind)!)).toBeLessThan(9);
     expect(every(finds)).toBeGreaterThan(6.5);
     expect(every(finds)).toBeLessThan(10);
-    expect(every(villages)).toBeGreaterThan(8);
-    expect(every(villages)).toBeLessThan(13);
+    const settled = every(villages) * (1 - empty / (long * seeds.length));
+    expect(settled).toBeGreaterThan(8);
+    expect(settled).toBeLessThan(13);
   });
 
   it('участок заноса длинный, каждый раз другой, и поворотов на нём хватает', () => {

@@ -19,6 +19,8 @@ export interface SoundFrame {
   soft: number;
   /** 1 = bare ice of the sea: no stones, a thin hiss, and a scraping sound in a slide. */
   ice: number;
+  /** 1 = asphalt: a low hum instead of stones, and tyres that scream in a slide. */
+  tar: number;
   rain: number;
   wind: number;
   boost: number;
@@ -50,6 +52,8 @@ export class Sound {
   private road!: Voice;
   private stones!: Voice;
   private skid!: Voice;
+  private squeal!: Voice;
+  private squeal2!: Voice;
   private air!: Voice;
   private rain!: Voice;
   private crowd!: Voice;
@@ -158,6 +162,8 @@ export class Sound {
     this.road = this.hiss('lowpass', 260, 0.7);
     this.stones = this.hiss('bandpass', 1900, 0.9);
     this.skid = this.hiss('bandpass', 800, 0.8);
+    this.squeal = this.hiss('bandpass', 1150, 26);
+    this.squeal2 = this.hiss('bandpass', 1720, 30);
     this.air = this.hiss('lowpass', 500, 0.5);
     this.rain = this.hiss('highpass', 2600, 0.4);
     this.crowd = this.hiss('bandpass', 950, 1.6);
@@ -189,7 +195,7 @@ export class Sound {
     const set = (p: AudioParam, v: number, time = 0.04) => p.setTargetAtTime(v, t, time);
     if (!f) {
       set(this.engine.out.gain, 0, 0.12);
-      for (const v of [this.road, this.stones, this.skid, this.air, this.rain, this.crowd]) set(v.gain.gain, 0, 0.12);
+      for (const v of [this.road, this.stones, this.skid, this.squeal, this.squeal2, this.air, this.rain, this.crowd]) set(v.gain.gain, 0, 0.12);
       this.echo.set(0, 0);
       return;
     }
@@ -202,9 +208,16 @@ export class Sound {
     const touch = f.grounded ? 1 : 0;
     set(this.road.gain.gain, touch * v * 0.5);
     set(this.road.filter.frequency, 150 + v * 420);
-    set(this.stones.gain.gain, touch * v * (0.16 * (1 - f.soft * 0.85) * (1 - f.ice) + 0.05 * f.ice));
+    set(this.stones.gain.gain, touch * v * (0.16 * (1 - f.soft * 0.85) * (1 - f.ice) * (1 - 0.88 * f.tar) + 0.05 * f.ice));
     set(this.stones.filter.frequency, lerp(1900, 4300, f.ice), 0.2);
-    set(this.skid.gain.gain, touch * f.slide * clamp(f.speed / 8, 0, 1) * lerp(lerp(0.3, 0.2, f.soft), 0.24, f.ice));
+    set(this.skid.gain.gain, touch * f.slide * clamp(f.speed / 8, 0, 1) * lerp(lerp(lerp(0.3, 0.2, f.soft), 0.24, f.ice), 0.12, f.tar));
+    // Rubber on asphalt sings: two tones that climb with the slide and tremble. Water makes it slip in silence.
+    const sing = touch * f.tar * f.slide ** 1.4 * clamp(f.speed / 7, 0, 1) * (1 - 0.8 * Math.min(1, f.rain * 1.6));
+    const waver = 1 + 0.03 * Math.sin(t * 31) + 0.05 * Math.sin(t * 7.3);
+    set(this.squeal.gain.gain, sing * 1.5, 0.05);
+    set(this.squeal2.gain.gain, sing * 0.8, 0.05);
+    set(this.squeal.filter.frequency, (980 + 260 * f.slide + 180 * v) * waver, 0.05);
+    set(this.squeal2.filter.frequency, (1480 + 380 * f.slide + 260 * v) * waver, 0.05);
     set(this.skid.filter.frequency, lerp(lerp(950, 480, f.soft), 1750, f.ice) + v * lerp(300, 900, f.ice));
     set(this.air.gain.gain, v * v * 0.22 + f.wind * 0.12 * open, 0.2);
     set(this.air.filter.frequency, 300 + v * 900 + f.wind * 200, 0.2);

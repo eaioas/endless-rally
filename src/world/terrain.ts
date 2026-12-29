@@ -1,6 +1,7 @@
 import { createNoise2D } from 'simplex-noise';
 import { hashInts, lerp, mulberry32, smoothstep } from '../core/rng';
 import { Canyon, DEPTH } from './canyon';
+import { City } from './city';
 import { DeedPlan } from './deeds';
 import { Land } from './land';
 import { Lands, landMix, type LandLook } from './lands';
@@ -12,6 +13,7 @@ import { Sea } from './sea';
 export const ROAD_REACH = 62;
 const SCAN = 4;
 const SANDY = landMix({ desert: 1 });
+const BUILT = landMix({ city: 1 });
 
 export interface GroundSample extends RoadHit {
   y: number;
@@ -31,6 +33,7 @@ export class Terrain {
   readonly lands: Lands;
   readonly canyon: Canyon;
   readonly sea: Sea;
+  readonly city: City;
   readonly deeds: DeedPlan | null;
   readonly relief: RoadRelief;
   private readonly wet = { level: -Infinity };
@@ -50,10 +53,14 @@ export class Terrain {
     this.lands = new Lands(seed, varied);
     this.noise = createNoise2D(mulberry32(hashInts(seed, 7)));
     this.noise2 = createNoise2D(mulberry32(hashInts(seed, 8)));
-    this.road = varied ? new Road(seed, (x, z, s) => Sea.lower(this.hills(x, z), this.lands.coast(s)), (s) => this.lands.coast(s)) : new Road(seed, (x, z) => this.hills(x, z));
+    const town = (s: number) => this.lands.value(Math.max(0, s), BUILT);
+    this.road = varied
+      ? new Road(seed, (x, z, s) => Sea.lower(City.level(this.hills(x, z), town(s)), this.lands.coast(s)), (s) => Math.max(this.lands.coast(s), town(s)))
+      : new Road(seed, (x, z) => this.hills(x, z));
     this.land = new Land(seed, this.road, this.lands);
     this.canyon = new Canyon(seed, this.road, this.land, this.lands, this.noise, this.noise2);
     this.sea = new Sea(seed, this.road, this.land, this.lands, this.noise, this.noise2);
+    this.city = new City(seed, this.road, this.lands, this.noise);
     this.deeds = eventful ? new DeedPlan(seed, this.road, this.land, this.lands, this.canyon, (x, z) => this.natural(x, z)) : null;
     this.relief = new RoadRelief(seed, this.noise, this.noise2, RELIEFS[relief]);
   }
@@ -72,6 +79,8 @@ export class Terrain {
     const s = this.road.indexAtZ(z) * ROAD_STEP;
     const coast = this.lands.coast(s);
     if (coast > 0) return Sea.lower(y, coast) + this.sea.swell(x, z, this.lands.look(s).sea) * this.sea.share(s);
+    const town = this.city.share(s);
+    if (town > 0) return City.level(y, town);
     const sand = this.lands.value(s, SANDY);
     return sand > 0 ? y + this.dunes(x, z, this.lands.look(s).desert) * sand : y;
   }
@@ -88,7 +97,7 @@ export class Terrain {
 
   /** How much of the ruts, holes and stones a road has here: none at a ford, few on the ice. */
   uneven(s: number): number {
-    return this.land.dry(s) * (1 - 0.85 * this.sea.share(s));
+    return this.land.dry(s) * (1 - 0.85 * this.sea.share(s)) * (1 - 0.4 * this.city.share(s));
   }
 
   /** Distance along the road judged by Z alone, to ask in which country a place lies. */
@@ -163,18 +172,19 @@ export class Terrain {
     const hw = lerp(road.halfWidth[i], road.halfWidth[i + 1], t);
     out.halfWidth = hw;
     const ice = this.sea.share(out.s);
+    const town = this.city.share(out.s);
 
     let y = sum / weights;
     if (out.d < 16) {
       const k = lerp(road.curvature[i], road.curvature[i + 1], t);
       // Corners lean towards the inside, straights follow the hillside.
-      const lean = this.relief.lean(k, lerp(road.hillside[i], road.hillside[i + 1], t)) * (1 - 0.9 * ice);
+      const lean = this.relief.lean(k, lerp(road.hillside[i], road.hillside[i + 1], t)) * (1 - 0.9 * ice) * (1 - 0.6 * town);
       const surface = lerp(road.y[i], road.y[i + 1], t) + lean * out.u * smoothstep(16, hw + 1, out.d) + (out.d < hw + 0.1 ? this.relief.at(out.s, out.u, hw) * this.uneven(out.s) + (this.deeds ? this.deeds.surface(out.s, out.u, hw) : 0) : 0);
       y = lerp(surface, y, smoothstep(9, 16, out.d));
     }
     // A shallow ditch marks the edge of the road.
     const edge = out.d - hw;
-    if (edge > 0.3 && edge < 4) y -= 0.26 * smoothstep(0.3, 1.6, edge) * smoothstep(4, 2, edge) * (1 - ice);
+    if (edge > 0.3 && edge < 4) y -= 0.26 * smoothstep(0.3, 1.6, edge) * smoothstep(4, 2, edge) * (1 - ice) * (1 - town);
     if (ice > 0) y += ice * this.sea.bank(out.s, out.u, edge, this.lands.look(out.s).sea);
 
     // On the road itself the wild hills do not matter.

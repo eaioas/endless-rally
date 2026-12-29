@@ -16,7 +16,7 @@ import { DT, IDLE, pad, run } from '../tests/helpers';
  *   npm run drive -- spark '{"turnIn":3.6}'       one car before and after a change
  */
 const DEG = 180 / Math.PI;
-const SURFACES: [SurfaceName, string][] = [['gravel', 'гравий'], ['snow', 'снег'], ['seaIce', 'морской лёд']];
+const SURFACES: [SurfaceName, string][] = [['gravel', 'гравий'], ['snow', 'снег'], ['seaIce', 'морской лёд'], ['asphalt', 'асфальт']];
 const PEDALS: [string, Partial<CarInput>][] = [['газ', { throttle: 1 }], ['накат', {}], ['тормоз', { brake: 0.5 }]];
 
 function rolling(spec: CarSpec, config: CarConfig, surface: SurfaceName, kmh: number): Car {
@@ -49,17 +49,17 @@ function calm(car: Car): string {
   return `${t.toFixed(2)} с`;
 }
 
-type Where = 'summer' | 'winter' | 'sea';
-/** Roads that soon lead onto a frozen sea. */
-const SEAS = ['лёд 5', 'море 2', 'шхуна 5'];
+type Where = 'summer' | 'winter' | 'sea' | 'city';
+/** Roads that soon lead onto a frozen sea or into an empty town. */
+const ROADS = { sea: ['лёд 5', 'море 2', 'шхуна 5'], city: ['город 2', 'город 4', 'город 6'] };
 
 /** Drives like a person with a keyboard: keys are only on or off, eyes look ahead, reactions take a tenth of a second. */
 function player(spec: CarSpec, config: CarConfig, where: Where, seed: number, pace: number) {
-  const sea = where === 'sea';
-  const world = new World(sea ? hashString(SEAS[seed % 3]) : seed, { season: sea ? 'winter' : where, weather: 'clear', lively: sea });
+  const far = where === 'sea' || where === 'city' ? where : null;
+  const world = new World(far ? hashString(ROADS[far][seed % 3]) : seed, { season: where === 'sea' ? 'winter' : where === 'city' ? 'summer' : where, weather: 'clear', lively: far !== null });
   const { road, lands } = world.terrain;
   let start = 40;
-  if (sea) while (!lands.seaAt(start)) start += 100;
+  if (far) while (!(far === 'sea' ? lands.seaAt(start) : lands.townAt(start))) start += 100;
   const car = new Car(world, config, spec.engine);
   const put = (s: number) => car.place(road.at(road.x, s), road.at(road.z, s), road.at(road.heading, s));
   put(start);
@@ -67,7 +67,7 @@ function player(spec: CarSpec, config: CarConfig, where: Where, seed: number, pa
   const keys: Keys = { steer: 0, gas: false, brake: false, hand: false };
   const spot = newSample();
   let [s, time, off, stuck, still, slide] = [start, 0, 0, 0, 0, 0];
-  const end = sea ? start + 2000 : 3500;
+  const end = far ? start + 2000 : 3500;
   for (let i = 0; s < end && time < 260; i++) {
     if (i % 10 === 0) {
       world.locate(car.position.x, car.position.z, spot);
@@ -119,7 +119,7 @@ function report(title: string, spec: CarSpec, config: CarConfig) {
     console.log(`    ${name}: успокаивается за ${calm(rolling(spec, config, surface, 70))}`);
   }
   console.log('  Игрок на клавиатуре, 3,5 км, среднее по трём дорогам');
-  for (const [where, title] of [['summer', 'лето'], ['winter', 'зима'], ['sea', 'море, 2 км']] as const) {
+  for (const [where, title] of [['summer', 'лето'], ['winter', 'зима'], ['sea', 'море, 2 км'], ['city', 'город, 2 км']] as const) {
     for (const [pace, name] of [[0.7, 'спокойно'], [0.9, 'быстро']] as const) {
       console.log(`    ${title}, ${name}: ${trip(spec, config, where, pace)}`);
     }

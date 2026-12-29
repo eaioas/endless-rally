@@ -197,7 +197,7 @@ export class Grass {
     const route = world.routeAt(oz + PATCH / 2);
     const mix = world.climate.mix(route, this.mix);
     const touch = world.climate.touch(route, this.touch);
-    const { red, steppe, desert, jungle, canyon, sea } = t.lands.mix(route, this.lands);
+    const { red, steppe, desert, jungle, canyon, sea, city } = t.lands.mix(route, this.lands);
     const sandstone = canyon > 0 && t.lands.look(route).canyon === 'red' ? canyon : 0;
     let n = 0;
     let low = Infinity;
@@ -217,7 +217,10 @@ export class Grass {
       const [a, b, c] = [rng(), rng(), rng()];
       t.sample(x, z, g);
       const gap = g.d - g.halfWidth;
-      if (gap < 0.25 || g.water > g.y + 0.35) continue;
+      // In an empty town it comes up through the edges of the asphalt, and along the middle where no wheel went.
+      const creeps = city > 0.5 && gap < 0.25 && (gap > -1.1 ? a < 0.4 * (1 + gap / 1.1) : g.d < 0.32 && a < 0.5 && t.noise(g.s / 11, 90) > 0.05);
+      if ((gap < 0.25 && !creeps) || g.water > g.y + 0.35) continue;
+      if (city > 0 && gap > 4 && t.city.taken(x, z, g.d < 60 ? g.s : route)) continue;
       if (t.deeds && gap > 0.5 && t.deeds.trodden(x, z, g.s) > 0.25) continue;
       if (canyon > 0.4 && t.canyon.barren(x, z, g.d < 60 ? g.s : route, g.d)) continue;
       const plot = t.land.plotAt(g);
@@ -231,6 +234,7 @@ export class Grass {
       if (green < 1 && c * 0.96 + 0.02 > green) continue;
       if (sea > 0 && (c * 7.3) % 1 < sea * 1.8) continue;
       let scale = lerp(0.65, 1.35, b) * (0.7 + lush * 0.5) * (1 + 0.4 * steppe + 0.45 * jungle);
+      if (creeps) scale *= 0.62;
       let flower = 0;
       this.groundColor(x, z, tint);
 

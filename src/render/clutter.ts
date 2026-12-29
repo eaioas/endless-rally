@@ -168,7 +168,7 @@ export class Clutter {
     const [ox, oz] = [ix * PATCH, iz * PATCH];
     const route = world.routeAt(oz + PATCH / 2);
     const mix = world.climate.mix(route, this.mix);
-    const { desert, jungle, sea, canyon, red, steppe } = t.lands.mix(route, this.lands);
+    const { desert, jungle, sea, canyon, red, steppe, city } = t.lands.mix(route, this.lands);
     const { share } = LEVELS[this.quality];
     const stony = desert > 0.5 ? SAND_STONES : sea > 0.5 ? ICE_STONES : STONES;
     const heap = new Heap();
@@ -191,7 +191,8 @@ export class Clutter {
       const forest = t.noise(x / 230 + 90, z / 230) > 0 && plot === 'wild';
       if (kind < 0.3) {
         // Clear ice is drawn by its shader: a hump of another make would lie on it like a mat.
-        if (sea > 0.2) continue;
+        // Nor does turf lie on what was a pavement.
+        if (sea > 0.2 || (city > 0.2 && gap < 6)) continue;
         paint.wild(x, z, 0, tone);
         heap.lump(rng, lerp(0.35, 0.95, size), lerp(0.06, 0.14, size), 7, tone, true);
       } else if (kind < 0.5 + 0.2 * (canyon + desert)) {

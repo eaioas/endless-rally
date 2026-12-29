@@ -1,6 +1,7 @@
 import type { Obstacle } from '../physics/car';
 import { clamp, hashInts, lerp, mulberry32, smoothstep } from '../core/rng';
 import { RING } from './canyon';
+import { HOUSES, type HouseKind } from './city';
 import type { FindKind } from './deeds';
 import { PLOT_FROM } from './land';
 import { landMix, type LandLook, type LandMix } from './lands';
@@ -16,6 +17,8 @@ export type PropKind =
   | 'palm' | 'kapok' | 'treefern' | 'banana' | 'hibiscus' | 'cactus' | 'pear' | 'agave' | 'bones'
   | 'mouth' | 'ring' | 'boulder'
   | 'toros' | 'berg' | 'bergGate' | 'schooner' | 'icebreaker' | 'wand' | 'sprig' | 'hole'
+  | 'panel5' | 'ruin5' | 'panel9' | 'cinema' | 'store' | 'factory' | 'depot' | 'tank' | 'stack' | 'cooler' | 'ferris'
+  | 'lastLight' | 'lantern' | 'lanternBent' | 'curb' | 'pavement' | 'sedan' | 'estate' | 'tram' | 'slabFence' | 'slabFallen' | 'swing' | 'rocketSlide' | 'pipes' | 'pipeGate' | 'crates' | 'gantry' | 'scrap'
   | 'module' | 'radome' | 'aerial' | 'crawler' | 'axis'
   | 'adobe' | 'domed' | 'windTower' | 'hut' | 'longhouse' | 'totem'
   | 'rock' | 'bush' | 'stump' | 'mushroom' | 'haystack'
@@ -50,10 +53,10 @@ const CELL = 8;
 export const tileKey = (ix: number, iz: number) => `${ix},${iz}`;
 
 /** Habits of every country: how much wood there is, which trees prefer it, how many and how big the stones are. */
-const WOODS: LandMix = { forest: 1, steppe: 0.2, lakes: 0.78, taiga: 1.4, red: 0.07, desert: 0.1, jungle: 1.5, canyon: 0.35, sea: 0 };
-const NORTHERN: LandMix = { forest: 0, steppe: -0.45, lakes: -0.12, taiga: 0.55, red: 0.1, desert: 0, jungle: 0, canyon: 0.35, sea: 0 };
-const STONY: LandMix = { forest: 0.035, steppe: 0.015, lakes: 0.035, taiga: 0.06, red: 0.11, desert: 0.02, jungle: 0.015, canyon: 0.09, sea: 0 };
-const BOULDERS: LandMix = { forest: 1, steppe: 0.8, lakes: 1, taiga: 1.3, red: 2.3, desert: 1.5, jungle: 1.2, canyon: 1.5, sea: 1 };
+const WOODS: LandMix = { forest: 1, steppe: 0.2, lakes: 0.78, taiga: 1.4, red: 0.07, desert: 0.1, jungle: 1.5, canyon: 0.35, sea: 0, city: 0.72 };
+const NORTHERN: LandMix = { forest: 0, steppe: -0.45, lakes: -0.12, taiga: 0.55, red: 0.1, desert: 0, jungle: 0, canyon: 0.35, sea: 0, city: -0.3 };
+const STONY: LandMix = { forest: 0.035, steppe: 0.015, lakes: 0.035, taiga: 0.06, red: 0.11, desert: 0.02, jungle: 0.015, canyon: 0.09, sea: 0, city: 0.01 };
+const BOULDERS: LandMix = { forest: 1, steppe: 0.8, lakes: 1, taiga: 1.3, red: 2.3, desert: 1.5, jungle: 1.2, canyon: 1.5, sea: 1, city: 0.6 };
 const ONLY_RED = landMix({ red: 1 });
 
 /** Some trees of the four old kinds become others. The place and size stay, so the world does not shift. */
@@ -109,6 +112,7 @@ function* hotGrowth(terrain: Terrain, ix: number, iz: number, share: { desert: n
 function* undergrowth(terrain: Terrain, ix: number, iz: number, props: Prop[]): Generator<void, void> {
   const country = terrain.lands.at(terrain.routeAt((iz + 0.5) * TILE));
   if (country === 'desert' || country === 'jungle' || country === 'sea') return;
+  const town = country === 'city';
   const rng = mulberry32(hashInts(terrain.seed, 403, ix, iz));
   const g: GroundSample = newSample();
   for (let n = 0; n < 90; n++) {
@@ -126,6 +130,7 @@ function* undergrowth(terrain: Terrain, ix: number, iz: number, props: Prop[]): 
     terrain.sample(x, z, g);
     const gap = g.d - g.halfWidth;
     if (country === 'canyon' && (terrain.canyon.barren(x, z, g.s, g.d) || (tint > 0.3 && terrain.lands.look(g.s).canyon === 'red'))) continue;
+    if (town && terrain.city.taken(x, z, g.d < ROAD_REACH ? g.s : terrain.routeAt(z), 1)) continue;
     if (gap < (kind === 'log' ? 6 : kind === 'juniper' ? 3.4 : 2.2) || g.water > g.y - 0.25 || terrain.land.plotAt(g) !== 'wild' || terrain.deeds?.taken(x, z, g.s, g.d)) continue;
     const scale = lerp(0.75, 1.3, size);
     props.push({ x, y: g.y, z, turn, tint, broken: false, kind, scale, radius: 0.5 * scale, height: 0.7 * scale, type: 'soft' });
@@ -195,6 +200,97 @@ const nearHole = (terrain: Terrain, x: number, z: number, s: number, room = 6) =
   return false;
 };
 
+/** Blocks behind the ones along the avenue: too far to reach, but they make the town. */
+function skyline(terrain: Terrain, ix: number, iz: number, s: number, props: Prop[]) {
+  if (terrain.city.share(s) < 0.95) return;
+  const rng = mulberry32(hashInts(terrain.seed, 413, ix, iz));
+  const [roll, pick, turn, tint] = [rng(), rng(), rng(), rng()];
+  const x = (ix + 0.36 + rng() * 0.28) * TILE;
+  const z = (iz + 0.36 + rng() * 0.28) * TILE;
+  const g = terrain.sample(x, z, newSample());
+  if (roll > 0.72 || g.d < 82) return;
+  const green = terrain.lands.look(s).city === 'green';
+  const kinds: HouseKind[] = green ? ['panel9', 'panel5', 'panel9', 'panel5', 'ruin5'] : ['factory', 'stack', 'depot', 'tank', 'stack'];
+  const kind = !green && pick < 0.09 ? 'cooler' : kinds[Math.floor(pick * kinds.length)];
+  const [half, , high] = HOUSES[kind];
+  if (terrain.city.taken(x, z, s, half + 4)) return;
+  // Streets run at right angles.
+  props.push({ x, y: g.y, z, kind, scale: 1, turn: Math.floor(turn * 4) * (Math.PI / 2) + 0.12, tint, radius: half * 0.8, height: high, type: 'solid', broken: false });
+}
+
+/** The houses of an empty town and what stands along its street. */
+function cityProps(terrain: Terrain, first: number, props: Prop[]) {
+  const { road, city } = terrain;
+  const middle = (first + STRETCH / 2) * ROAD_STEP;
+  if (city.share(middle - 64) + city.share(middle + 64) <= 0) return;
+  const green = terrain.lands.look(middle).city === 'green';
+  const rng = mulberry32(hashInts(terrain.seed, 643, first));
+  const g: GroundSample = newSample();
+  const put = (x: number, z: number, kind: PropKind, turn: number, radius: number, height: number, type: Prop['type'], tint = rng()) => props.push({ x, y: terrain.sample(x, z, g).y, z, kind, scale: 1, turn, tint, radius, height, type, broken: false });
+  for (const h of city.houses(first / STRETCH)) {
+    const [half, deep, high] = HOUSES[h.kind];
+    put(h.x, h.z, h.kind, h.turn, 0.01, 1, 'soft', h.tint);
+    // One runs into a row of pillars as thick as the house is deep.
+    const n = Math.max(1, Math.ceil(half / deep));
+    for (let k = 0; k < n; k++) {
+      const l = n === 1 ? 0 : (-1 + (2 * k) / (n - 1)) * (half - deep * 0.9);
+      put(h.x + Math.cos(h.turn) * l, h.z - Math.sin(h.turn) * l, 'leg', h.turn, deep * 0.96, high, 'solid', 0.5);
+    }
+  }
+  const lit = city.light(middle);
+  if (lit && city.houses(first / STRETCH).includes(lit.house)) {
+    const { house, x, y, z } = lit;
+    props.push({ x, y: terrain.sample(house.x, house.z, g).y + y, z, kind: 'lastLight', scale: 1, turn: house.turn, tint: 0.95, radius: 0.01, height: 1, type: 'soft', broken: false });
+  }
+  /** Beside the road: i = road point, u = metres from its edge. Nothing where a house stands or the road comes back. */
+  const beside = (i: number, side: number, u: number, kind: PropKind, turn: number, radius: number, height: number, type: Prop['type'], room = radius) => {
+    const h = road.heading[i];
+    const across = side * (road.halfWidth[i] + u);
+    const [x, z] = [road.x[i] + Math.cos(h) * across, road.z[i] - Math.sin(h) * across];
+    terrain.sample(x, z, g);
+    if (g.d - g.halfWidth < u - 0.6 || city.taken(x, z, i * ROAD_STEP, room)) return false;
+    put(x, z, kind, h + turn, radius, height, type);
+    return true;
+  };
+  const inTown = (i: number) => city.share(i * ROAD_STEP) > 0.55 + 0.4 * (((i * 7) % 10) / 10);
+  const fence = rng() < 0.5 ? 1 : -1;
+  const line = rng() < 0.75 ? -fence : 0;
+  for (let n = 0; n < STRETCH; n++) {
+    const i = first + n;
+    if (!inTown(i)) continue;
+    const straight = Math.abs(road.curvature[i]) < 1 / 60;
+    for (const side of [1, -1]) {
+      if (n % 2 === 0 && rng() < 0.86) beside(i, side, 0.3, 'curb', 0, 0.01, 0.2, 'soft');
+      if (green && n % 3 === 0 && rng() < 0.74) beside(i, side, 1.75, 'pavement', side > 0 ? 0 : Math.PI, 0.01, 0.1, 'soft');
+      if (!green && side === fence && n % 2 === 0 && straight) beside(i, side, 5.4, rng() < 0.84 ? 'slabFence' : 'slabFallen', Math.PI / 2, 0.9, 2.2, 'solid', 0.3);
+    }
+    if (i % 18 === 4) beside(i, i % 36 === 4 ? 1 : -1, 3.1, rng() < 0.62 ? 'lantern' : 'lanternBent', i % 36 === 4 ? -Math.PI / 2 : Math.PI / 2, 0.2, 7, 'solid');
+    if (!green && line && n % 8 === 4 && straight) beside(i, line, 5.6, 'pipes', Math.PI / 2, 0.3, 5, 'solid', 0.4);
+  }
+  const spot = () => first + 5 + Math.floor(rng() * (STRETCH - 10));
+  for (let n = green ? 3 : 2; n > 0; n--) {
+    const [i, side] = [spot(), rng() < 0.5 ? 1 : -1];
+    if (inTown(i) && rng() < 0.75) beside(i, side, 1.9 + rng() * 0.8, rng() < 0.55 ? 'sedan' : 'estate', (rng() - 0.5) * 0.5 + (rng() < 0.5 ? Math.PI : 0), 1.35, 1.4, 'solid', 1);
+  }
+  const [i, side] = [spot(), rng() < 0.5 ? 1 : -1];
+  if (!inTown(i)) return;
+  if (green) {
+    if (rng() < 0.3) beside(i, side, 3.6, 'tram', (rng() - 0.5) * 0.12, 1.9, 3, 'solid', 3);
+    const yard = spot();
+    if (rng() < 0.7) beside(yard, -side, 26 + rng() * 5, rng() < 0.5 ? 'swing' : 'rocketSlide', rng() * 6, 1.4, 3, 'solid', 3);
+  } else {
+    if (rng() < 0.75) beside(i, side, 11 + rng() * 5, 'crates', Math.PI / 2 + (rng() - 0.5) * 0.5, 3, 5, 'solid', 4);
+    if (rng() < 0.8) beside(spot(), -side, 8 + rng() * 6, 'scrap', rng() * 6, 2.4, 1.6, 'solid', 3);
+    if (rng() < 0.4) beside(spot(), side, 20 + rng() * 6, 'gantry', rng() * 6, 7, 11, 'solid', 9);
+    const over = spot();
+    if (rng() < 0.3 && inTown(over) && Math.abs(road.curvature[over]) < 1 / 110) {
+      const h = road.heading[over];
+      put(road.x[over], road.z[over], 'pipeGate', h, 0.01, 1, 'soft');
+      for (const s of [1, -1]) put(road.x[over] + Math.cos(h) * s * 7.9, road.z[over] - Math.sin(h) * s * 7.9, 'leg', h, 1.1, 8, 'solid');
+    }
+  }
+}
+
 /** The ship, and what one runs into instead of its picture. */
 function wreckProps(terrain: Terrain, first: number, props: Prop[]) {
   const [a, b] = [first * ROAD_STEP, (first + STRETCH) * ROAD_STEP];
@@ -218,7 +314,10 @@ export function* scatterTile(terrain: Terrain, ix: number, iz: number, props: Pr
   const { lands } = terrain;
   const s = terrain.routeAt((iz + 0.5) * TILE);
   const [woods, northern, stony, boulders] = [WOODS, NORTHERN, STONY, BOULDERS].map((table) => lands.value(s, table));
-  if (lands.varied) mesas(terrain, ix, iz, s, props);
+  if (lands.varied) {
+    mesas(terrain, ix, iz, s, props);
+    skyline(terrain, ix, iz, s, props);
+  }
   const mixed = lands.varied ? lands.mix(s, landMix()) : null;
   // The first strangers stand where the last snow has gone.
   const share = { desert: smoothstep(0.9, 1, mixed?.desert ?? 0), jungle: smoothstep(0.9, 1, mixed?.jungle ?? 0) };
@@ -226,6 +325,7 @@ export function* scatterTile(terrain: Terrain, ix: number, iz: number, props: Pr
   const look = lands.look(s);
   const gorge = (mixed?.canyon ?? 0) > 0.6;
   const ice = mixed?.sea ?? 0;
+  const town = mixed?.city ?? 0;
   for (let cz = 0; cz < TILE; cz += CELL) {
     yield;
     for (let cx = 0; cx < TILE; cx += CELL) {
@@ -247,6 +347,8 @@ export function* scatterTile(terrain: Terrain, ix: number, iz: number, props: Pr
       if (roll > forest * 0.84 + 0.26) continue;
       // Trees and bushes end at the shore.
       if (ice > 0 && tint < ice * 1.7) continue;
+      // Trees have come back everywhere but into the houses; between the works only a few.
+      if (town > 0 && ((look.city === 'works' && tint < town * 0.66) || terrain.city.taken(x, z, terrain.routeAt(z), 1.6))) continue;
       terrain.sample(x, z, g);
       if (g.water > g.y - 0.25) continue;
       const gap = g.d - g.halfWidth;
@@ -323,7 +425,7 @@ export const POLE_STEP = 18;
 /** Side of the road that carries the power line at this point, 0 = none. Runs last about 800 m. */
 export function polesAt(terrain: Terrain, i: number): number {
   // No line leads through the rock or over the ice.
-  if (terrain.canyon.share(i * ROAD_STEP) > 0 || terrain.sea.share(i * ROAD_STEP) > 0) return 0;
+  if (terrain.canyon.share(i * ROAD_STEP) > 0 || terrain.sea.share(i * ROAD_STEP) > 0 || terrain.city.share(i * ROAD_STEP) > 0) return 0;
   const roll = mulberry32(hashInts(terrain.seed, 311, Math.floor(i / 396)))();
   return roll < 0.28 ? 1 : roll < 0.56 ? -1 : 0;
 }
@@ -337,7 +439,7 @@ export interface Crowd {
 
 /** Where people come to watch: slow corners and jumps. At a timed rally there are many more of them. */
 export function crowdSpot(terrain: Terrain, stretch: number, rally: boolean): Crowd | null {
-  if (stretch < 1 || terrain.sea.share((stretch + 0.5) * STRETCH * ROAD_STEP) > 0) return null;
+  if (stretch < 1 || terrain.sea.share((stretch + 0.5) * STRETCH * ROAD_STEP) > 0 || terrain.city.share((stretch + 0.5) * STRETCH * ROAD_STEP) > 0) return null;
   const { road, land } = terrain;
   const first = stretch * STRETCH;
   road.ensureLength((first + STRETCH + 24) * ROAD_STEP);
@@ -515,7 +617,7 @@ export function roadsideProps(terrain: Terrain, stretch: number, rally = false, 
   };
 
   const country = terrain.lands.at(first * ROAD_STEP);
-  const fenced = rng() < 0.2 && country !== 'desert' && country !== 'jungle' && country !== 'canyon' && country !== 'sea';
+  const fenced = rng() < 0.2 && country !== 'desert' && country !== 'jungle' && country !== 'canyon' && country !== 'sea' && country !== 'city';
   const fenceSide = rng() < 0.5 ? 1 : -1;
   const { land } = terrain;
   const plots = { left: land.plot(stretch, 1), right: land.plot(stretch, -1) };
@@ -528,7 +630,7 @@ export function roadsideProps(terrain: Terrain, stretch: number, rally = false, 
     const sharp = Math.abs(k) > 1 / 62;
     if (sharp && i % 5 === 0) {
       add(i, outside * (hw + 2.3), 'arrow', road.heading[i] + (k > 0 ? 0 : Math.PI), 0.35, 1.3);
-    } else if (!sharp && i % 14 === 0) {
+    } else if (!sharp && i % 14 === 0 && terrain.city.share(i * ROAD_STEP) < 0.6) {
       // Over the ice it is marked so that it can be found in a blizzard.
       const ice = terrain.sea.share(i * ROAD_STEP) > 0.6;
       const kind = !ice ? 'post' : terrain.lands.look(i * ROAD_STEP).sea === 'glass' ? 'sprig' : 'wand';
@@ -560,6 +662,7 @@ export function roadsideProps(terrain: Terrain, stretch: number, rally = false, 
   if (terrain.lands.varied) {
     tunnelProps(terrain, first, props);
     wreckProps(terrain, first, props);
+    cityProps(terrain, first, props);
   }
   if (terrain.deeds) deedProps(terrain, first, props);
   if (crowd) {
