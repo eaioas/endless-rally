@@ -1,5 +1,7 @@
 import { clamp, lerp, mulberry32 } from '../core/rng';
 import type { SeasonMix } from '../world/climate';
+import NatureWorker from './nature.worker?worker';
+import type { VoiceOrder, VoiceReady } from './nature.worker';
 import { natureVoice, type NatureVoice } from './natureVoices';
 import type { RecordingName, Recordings } from './recordings';
 
@@ -106,6 +108,10 @@ export class Ambience {
   readonly out: GainNode;
   private readonly send: GainNode;
   private readonly bank = new Map<string, AudioBuffer>();
+  /** Draws new voices beside the game. Null where that is not possible: then they are drawn on the spot. */
+  private painter: Worker | null = null;
+  /** Voices that are being drawn, and what to do with them. */
+  private readonly asked = new Map<string, (sound: AudioBuffer) => void>();
   private readonly rng = mulberry32(77);
   private readonly next = new Map<Caller, number>();
   /** Recordings that sound all the time, each with its own loudness. */
@@ -120,6 +126,8 @@ export class Ambience {
     this.out.connect(target);
     this.send = ctx.createGain();
     this.send.gain.value = 0.8;
+    // A check that renders sound faster than it plays cannot wait for anybody.
+    if (typeof Worker !== 'undefined' && ctx instanceof AudioContext) this.hire();
     const valley = ctx.createConvolver();
     valley.buffer = this.valley();
     this.send.connect(valley).connect(this.out);
@@ -179,16 +187,42 @@ export class Ambience {
     return b;
   }
 
-  private drawn(voice: NatureVoice): AudioBuffer {
-    const who = Math.floor(this.rng() * SINGERS);
-    let sound = this.bank.get(voice + who);
-    if (!sound) {
-      const data = natureVoice(voice, this.ctx.sampleRate, 11 + who * 97);
-      sound = this.ctx.createBuffer(1, data.length, this.ctx.sampleRate);
-      sound.getChannelData(0).set(data);
-      this.bank.set(voice + who, sound);
+  private hire() {
+    try {
+      const painter = (this.painter = new NatureWorker());
+      painter.onmessage = (e: MessageEvent<VoiceReady>) => {
+        const { key, data } = e.data;
+        const play = this.asked.get(key);
+        this.asked.delete(key);
+        play?.(this.keep(key, data));
+      };
+      painter.onerror = () => {
+        this.painter = null;
+        this.asked.clear();
+      };
+    } catch {
+      this.painter = null;
     }
+  }
+
+  private keep(key: string, data: Float32Array<ArrayBuffer>): AudioBuffer {
+    const sound = this.ctx.createBuffer(1, data.length, this.ctx.sampleRate);
+    sound.copyToChannel(data, 0);
+    this.bank.set(key, sound);
     return sound;
+  }
+
+  /** Plays one of the singers. The first time his voice has to be drawn: he starts a moment later, and the picture does not wait for him. */
+  private drawn(voice: NatureVoice, play: (sound: AudioBuffer) => void) {
+    const who = Math.floor(this.rng() * SINGERS);
+    const key = voice + who;
+    const known = this.bank.get(key);
+    if (known) return play(known);
+    const order: VoiceOrder = { key, voice, rate: this.ctx.sampleRate, seed: 11 + who * 97 };
+    if (!this.painter) return play(this.keep(key, natureVoice(voice, order.rate, order.seed) as Float32Array<ArrayBuffer>));
+    if (this.asked.has(key)) return;
+    this.asked.set(key, play);
+    this.painter.postMessage(order);
   }
 
   /** Starts a recorded background as soon as it is there. Returns false while the drawn one has to do. */
@@ -211,11 +245,16 @@ export class Ambience {
     return true;
   }
 
-  private call(c: Caller, at: number, speed: number) {
-    const { ctx, rng } = this;
+  private call(c: Caller, speed: number) {
     const taped = c.real?.map((name) => this.recordings?.get(name)).filter((b) => b !== undefined) ?? [];
-    const sound = taped.length ? taped[Math.floor(rng() * taped.length)] : c.voice && this.drawn(c.voice);
-    if (!sound) return;
+    if (taped.length) this.place(c, taped[Math.floor(this.rng() * taped.length)], speed);
+    else if (c.voice) this.drawn(c.voice, (sound) => this.place(c, sound, speed));
+  }
+
+  /** Lets a voice sound from somewhere around the car. */
+  private place(c: Caller, sound: AudioBuffer, speed: number) {
+    const { ctx, rng } = this;
+    const at = ctx.currentTime + 0.05;
     const far = lerp(c.from, c.to, rng());
     const src = ctx.createBufferSource();
     src.buffer = sound;
@@ -286,7 +325,7 @@ export class Ambience {
       if (rate <= 0.002) this.next.delete(c);
       else if (due === undefined) this.next.set(c, s + this.rng() / rate);
       else if (s >= due) {
-        this.call(c, t + 0.05, p.speed);
+        this.call(c, p.speed);
         this.next.set(c, s + (0.35 + 1.3 * this.rng()) / rate);
       }
     }

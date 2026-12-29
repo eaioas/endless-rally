@@ -186,7 +186,9 @@ export class Dev {
     await new Promise<void>((done) => {
       let last = 0;
       let first = 0;
-      const tick = (now: number) => {
+      const tick = () => {
+        // The clock, not the time the browser hands over: that one stays even when a frame is late.
+        const now = performance.now();
         first ||= now;
         // What was done since the last tick belongs to the frame that is shown now.
         if (last) frames.push({ gap: now - last, gpu: game.timer.last, spent: { ...spent } });

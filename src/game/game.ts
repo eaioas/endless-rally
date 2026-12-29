@@ -104,6 +104,8 @@ export class Game {
   private ticks = 0;
   clock = 0;
   private last = 0;
+  /** When the work on the frame before really began. */
+  private began = 0;
   /** Seconds since the background sounds were last asked about the place. */
   private listened = 0;
   private place = '';
@@ -650,6 +652,9 @@ export class Game {
     requestAnimationFrame((t) => this.frame(t));
     const start = performance.now();
     const gap = now - this.last;
+    // The browser's own times stay even when a frame is late, so jerks are judged by the clock.
+    const waited = start - this.began;
+    this.began = start;
     // After a pause or a slow frame, slow down for a moment instead of jumping ahead.
     const dt = clamp(gap / 1000, 0, 0.08);
     this.watchSpeed(gap / 1000);
@@ -671,6 +676,6 @@ export class Game {
     if (this.meter.full) this.timer.begin();
     this.draw(running ? dt : 0, 4);
     if (this.meter.full) this.timer.end();
-    if (this.state === 'drive') this.meter.frame(now, gap, performance.now() - start, this.timer.last);
+    if (this.state === 'drive') this.meter.frame(now, waited, performance.now() - start, this.timer.last);
   }
 }
