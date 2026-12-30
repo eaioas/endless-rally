@@ -84,6 +84,7 @@ export class Feedback {
     for (const w of car.wheels) if (w.grounded) slip = Math.max(slip, w.slip);
     this.sound.update({
       rpm: car.drivetrain.rpm,
+      redline: car.drivetrain.rpm > car.drivetrain.spec.maxRpm,
       // The gearbox lifts the throttle for a moment while it changes.
       throttle: car.drivetrain.shiftTimer > 0 ? 0 : car.reversing ? input.brake : input.throttle,
       speed: car.velocity.length(),

@@ -12,10 +12,10 @@ export type EngineOrder = { seat: EngineSeat } | { bang: number } | { stop: true
 /** Runs the engine model in the audio thread, so a slow frame never makes it stutter. */
 class EngineProcessor extends AudioWorkletProcessor {
   static get parameterDescriptors() {
-    return ['rpm', 'load', 'boost', 'shaft'].map((name) => ({ name, defaultValue: name === 'rpm' ? 950 : 0, automationRate: 'k-rate' }));
+    return ['rpm', 'load', 'boost', 'shaft', 'limit'].map((name) => ({ name, defaultValue: name === 'rpm' ? 950 : 0, automationRate: 'k-rate' }));
   }
   private readonly voice: EngineVoice;
-  private readonly state = { rpm: 950, load: 0, boost: 0, shaft: 0 };
+  private readonly state = { rpm: 950, load: 0, boost: 0, shaft: 0, limit: false };
   private alive = true;
 
   constructor(options: { processorOptions: { car: string; seat: EngineSeat } }) {
@@ -29,12 +29,13 @@ class EngineProcessor extends AudioWorkletProcessor {
     };
   }
 
-  process(_: Float32Array[][], [out]: Float32Array[][], p: Record<'rpm' | 'load' | 'boost' | 'shaft', Float32Array>): boolean {
+  process(_: Float32Array[][], [out]: Float32Array[][], p: Record<'rpm' | 'load' | 'boost' | 'shaft' | 'limit', Float32Array>): boolean {
     const { state } = this;
     state.rpm = p.rpm[0];
     state.load = p.load[0];
     state.boost = p.boost[0];
     state.shaft = p.shaft[0];
+    state.limit = p.limit[0] > 0.5;
     this.voice.render(out[0], out[1], state);
     return this.alive;
   }

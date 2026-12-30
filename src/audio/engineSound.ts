@@ -32,7 +32,7 @@ export class EngineSound {
     this.spare?.node.disconnect();
     const node = this.ctx.createScriptProcessor(1024, 0, 2);
     const voice = new EngineVoice(ENGINE_TONES[this.car] ?? ENGINE_TONES.spark, ENGINE_SEATS[this.seat], this.ctx.sampleRate);
-    const state = { rpm: 950, load: 0, boost: 0, shaft: 0 };
+    const state = { rpm: 950, load: 0, boost: 0, shaft: 0, limit: false };
     node.onaudioprocess = (e) => voice.render(e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1), state);
     node.connect(this.out);
     this.spare = { node, voice, state };
@@ -57,8 +57,8 @@ export class EngineSound {
     this.spare?.voice.bang(strength);
   }
 
-  set(rpm: number, load: number, boost: number, shaft: number) {
-    if (this.spare) Object.assign(this.spare.state, { rpm, load, boost, shaft });
+  set(rpm: number, load: number, boost: number, shaft: number, limit: boolean) {
+    if (this.spare) Object.assign(this.spare.state, { rpm, load, boost, shaft, limit });
     if (!this.node) return;
     const t = this.ctx.currentTime;
     const p = this.node.parameters;
@@ -66,5 +66,6 @@ export class EngineSound {
     p.get('load')!.setTargetAtTime(load, t, 0.02);
     p.get('boost')!.setTargetAtTime(boost, t, 0.05);
     p.get('shaft')!.setTargetAtTime(shaft, t, 0.05);
+    p.get('limit')!.setValueAtTime(limit ? 1 : 0, t);
   }
 }

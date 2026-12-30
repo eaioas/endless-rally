@@ -11,6 +11,8 @@ import { Recordings } from './recordings';
 
 export interface SoundFrame {
   rpm: number;
+  /** The engine turns as fast as it can. */
+  redline: boolean;
   throttle: number;
   speed: number;
   /** 0..1, how much the tyres are sliding. */
@@ -219,7 +221,7 @@ export class Sound {
       this.echo.set(0, 0);
       return;
     }
-    this.engine.set(f.rpm, f.throttle, f.boost, f.shaft);
+    this.engine.set(f.rpm, f.throttle, f.boost, f.shaft, f.redline && f.throttle > 0.5);
     set(this.engine.out.gain, 0.62);
     this.echo.set(f.canyon, f.tunnel);
     const open = 1 - f.tunnel;

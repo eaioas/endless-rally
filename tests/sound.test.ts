@@ -7,7 +7,7 @@ const RATE = 24_000;
 function play(car: string, state: Partial<EngineState>, seconds = 0.5): Float32Array {
   const voice = new EngineVoice(ENGINE_TONES[car], ENGINE_SEATS.behind, RATE);
   const [l, r] = [new Float32Array(RATE * seconds), new Float32Array(RATE * seconds)];
-  const full = { rpm: 5000, load: 1, boost: 0, shaft: 0, ...state };
+  const full = { rpm: 5000, load: 1, boost: 0, shaft: 0, limit: false, ...state };
   voice.render(l, r, full);
   voice.render(l, r, full);
   return l;
@@ -31,6 +31,78 @@ describe('мотор', () => {
       expect(pull).toBeGreaterThan(coast * 1.6);
       expect(coast).toBeGreaterThan(0.01);
     }
+  });
+
+  it('удары цилиндров не сплющены в ровный гул', () => {
+    for (const { id } of CARS) {
+      const x = play(id, {});
+      expect(Math.max(...x.map(Math.abs)) / loudness(x), id).toBeGreaterThan(1.5);
+    }
+  });
+
+  it('ни одну пару машин не спутать', () => {
+    /** Loudness in dB of each third of an octave from 80 Hz up. */
+    const colour = (x: Float32Array) => {
+      const parts = Array.from({ length: 18 }, (_, i) => {
+        const from = 80 * 2 ** (i / 3);
+        let power = 0;
+        for (let k = 0; k < 6; k++) {
+          const c = 2 * Math.cos((2 * Math.PI * from * 2 ** (k / 18)) / RATE);
+          for (let start = 0; start + 1200 <= x.length; start += 1200) {
+            let [a, b] = [0, 0];
+            for (let n = start; n < start + 1200; n++) [a, b] = [x[n] + c * a - b, a];
+            power += a * a + b * b - c * a * b;
+          }
+        }
+        return power;
+      });
+      const all = parts.reduce((n, v) => n + v, 0);
+      return parts.map((v) => Math.max(-35, 10 * Math.log10(v / all)));
+    };
+    const heard = CARS.map(({ id }) => [3000, 6000].flatMap((rpm) => colour(play(id, { rpm, boost: 0.8, shaft: rpm / 200 }, 0.4))));
+    for (let i = 0; i < CARS.length; i++) {
+      for (let k = i + 1; k < CARS.length; k++) {
+        const apart = heard[i].reduce((n, v, b) => n + Math.abs(v - heard[k][b]), 0) / heard[i].length;
+        expect(apart, `${CARS[i].id} и ${CARS[k].id}`).toBeGreaterThan(1.5);
+      }
+    }
+  });
+
+  it('анти-лаг хлопает после сброса газа и скоро стихает', () => {
+    const voice = new EngineVoice(ENGINE_TONES.evo, ENGINE_SEATS.behind, RATE);
+    const state: EngineState = { rpm: 6000, load: 1, boost: 1, shaft: 0, limit: false };
+    const second = () => {
+      const x = new Float32Array(RATE);
+      voice.render(x, new Float32Array(RATE), state);
+      return loudness(x);
+    };
+    second();
+    state.load = 0;
+    const early = second();
+    for (let i = 0; i < 3; i++) second();
+    expect(early).toBeGreaterThan(second() * 1.3);
+  });
+
+  it('на максимуме оборотов отсекает зажигание, а если держать долго, только подрагивает', () => {
+    const voice = new EngineVoice(ENGINE_TONES.evo, ENGINE_SEATS.behind, RATE);
+    const state: EngineState = { rpm: 7600, load: 1, boost: 1, shaft: 0, limit: false };
+    /** How much the loudness jumps within a second, 0 = even. */
+    const flutter = () => {
+      const x = new Float32Array(RATE);
+      voice.render(x, new Float32Array(RATE), state);
+      const step = RATE / 50;
+      const parts = Array.from({ length: 50 }, (_, i) => loudness(x.subarray(i * step, (i + 1) * step)));
+      const mean = parts.reduce((n, v) => n + v, 0) / parts.length;
+      return Math.sqrt(parts.reduce((n, v) => n + (v - mean) ** 2, 0) / parts.length) / mean;
+    };
+    flutter();
+    const even = flutter();
+    state.limit = true;
+    const hard = flutter();
+    for (let i = 0; i < 3; i++) flutter();
+    const soft = flutter();
+    expect(hard).toBeGreaterThan(even * 2);
+    expect(soft).toBeLessThan(hard / 2);
   });
 });
 
