@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_GRADE, MIN_RADIUS, ROAD_STEP } from '../src/world/road';
-import { scatterTile, type Prop } from '../src/world/props';
+import { BODILESS, roadsideProps, scatterTile, type Prop } from '../src/world/props';
 import { Terrain, newSample, type GroundSample } from '../src/world/terrain';
 import { World } from '../src/world/world';
 
@@ -81,6 +81,22 @@ describe('рельеф', () => {
         }
       }
     }
+  });
+
+  it('арки, гирлянды, ворота и бордюры только видно: машину они не держат', () => {
+    const over = new Set<string>();
+    for (const seed of [1, 2, 3]) {
+      const world = new World(seed, { season: 'summer', weather: 'clear', lively: true, deeds: true });
+      for (let k = 2; k < 460; k++) {
+        for (const p of roadsideProps(world.terrain, k)) {
+          const g = world.locate(p.x, p.z, sample());
+          if (p.radius >= BODILESS || g.d > g.halfWidth + 1) continue;
+          over.add(p.kind);
+          for (const o of world.obstacles(p.x, p.z)) expect(o.radius).toBeGreaterThanOrEqual(BODILESS);
+        }
+      }
+    }
+    for (const kind of ['ring', 'mouth', 'archStart', 'archEnd', 'festoon', 'pipeGate', 'curb']) expect(over).toContain(kind);
   });
 
   it('память не растёт: пройденные участки забываются', () => {

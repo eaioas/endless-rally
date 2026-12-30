@@ -48,6 +48,11 @@ export interface Prop extends Obstacle {
   fallTurn?: number;
 }
 
+/**
+ * Anything thinner than this, metres, is only a picture: an arch, a ring of a tunnel, lamps across a street, a curb. A car drives over the point where
+ * it stands, and what one runs into beside it are pillars of their own.
+ */
+export const BODILESS = 0.05;
 export const TILE = 96;
 /** Points per stretch of road: 128 m. */
 export const STRETCH = 64;

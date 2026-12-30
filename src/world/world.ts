@@ -3,7 +3,7 @@ import { lerp, smoothstep } from '../core/rng';
 import type { Ground, Obstacle } from '../physics/car';
 import { SURFACES, mixSurface, type Surface, type SurfaceName } from '../physics/surfaces';
 import { Climate, groundSnow, roadState, type ClimateOptions, type RoadState } from './climate';
-import { STRETCH, TILE, roadsideProps, scatterTile, tileKey, type Prop } from './props';
+import { BODILESS, STRETCH, TILE, roadsideProps, scatterTile, tileKey, type Prop } from './props';
 import type { ReliefName } from './relief';
 import { ROAD_STEP } from './road';
 import { Terrain, newSample, type GroundSample } from './terrain';
@@ -241,7 +241,7 @@ export class World implements Ground {
     return false;
   }
 
-  /** Solid things close to a point. Refreshed every few metres of travel. */
+  /** Things close to a point that a car can feel. Refreshed every few metres of travel. */
   obstacles(x: number, z: number): readonly Obstacle[] {
     if (Math.abs(x - this.nearX) > 6 || Math.abs(z - this.nearZ) > 6) {
       this.nearX = x;
@@ -249,7 +249,8 @@ export class World implements Ground {
       this.nearby = [];
       const R = 17;
       const take = (p: Obstacle) => {
-        if (Math.abs(p.x - x) < R && Math.abs(p.z - z) < R) this.nearby.push(p);
+        // A point under the car would hold it like a bush does, and in a tunnel there is one every four metres.
+        if (p.radius >= BODILESS && Math.abs(p.x - x) < R && Math.abs(p.z - z) < R) this.nearby.push(p);
       };
       for (let iz = Math.floor((z - R) / TILE); iz <= Math.floor((z + R) / TILE); iz++)
         for (let ix = Math.floor((x - R) / TILE); ix <= Math.floor((x + R) / TILE); ix++)

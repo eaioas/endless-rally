@@ -14,6 +14,20 @@ function dustAt(world: World, s: number): number {
   return storm ? smoothstep(storm.from - 40, storm.from + 90, s) * smoothstep(storm.to + 10, storm.to - 110, s) : 0;
 }
 
+/** So far in front of the car its headlights fall on the road, metres. */
+const THROW = 24;
+/** The dark stones of a tunnel swallow light: there they burn brighter than at night, where snow would dazzle. */
+const IN_TUNNEL = 1.8;
+
+/**
+ * How bright the headlights are: 0 = off, 1 = at night. By day they burn only in a tunnel and go out before they would light up the road in the sun behind it.
+ * along = 1 when the car looks along the road, -1 when it looks back.
+ */
+export function headlights(dark: number, world: World, s: number, along: number): number {
+  const { canyon } = world.terrain;
+  return Math.max(clamp((dark - 0.3) * 2.2, 0, 1), IN_TUNNEL * Math.min(canyon.roof(s), canyon.roof(s + THROW * along)));
+}
+
 /** Time of day, weather and lightning at the place where the car is, boiled down to one mood. */
 export class Air {
   hour = 9;

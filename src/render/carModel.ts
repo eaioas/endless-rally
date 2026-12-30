@@ -90,7 +90,8 @@ export class CarModel {
   private readonly dirtMap: DataTexture | null;
   private readonly films = [0, 1, 2, 3].map(() => ({ value: new Vector4() }));
   private sincePrint = 1;
-  private readonly beam = new SpotLight(0xffefcf, 0, 130, 0.64, 0.85, 0.9);
+  /** Wide and weak, and it hardly fades with distance: a strong one burned a glowing spot into the road before the car. */
+  private readonly beam = new SpotLight(0xffefcf, 0, 130, 0.95, 1, 0.4);
   private readonly glow: Mesh[] = [];
   private readonly turns: number[] = [];
 
@@ -149,7 +150,7 @@ export class CarModel {
 
     // Higher than the real lamps: from bumper height the light only grazes the road and vanishes.
     this.beam.position.set(0, 2.7, 2.1);
-    this.beam.target.position.set(0, -0.6, 23);
+    this.beam.target.position.set(0, -0.2, 23);
     this.root.add(this.beam, this.beam.target);
     const lit = new MeshBasicMaterial({ color: 0xfff1bd });
     const shine = (g: BufferGeometry, x: number, py: number, z: number) => {
@@ -210,9 +211,9 @@ export class CarModel {
     dirt.wheels.forEach((w, i) => this.films[i].value.set(w.r, w.g, w.b, w.a));
   }
 
-  /** 0 = off, 1 = full beam. */
+  /** 0 = off, 1 = full beam at night, more in a tunnel. */
   setLights(level: number) {
-    this.beam.intensity = level * 230;
+    this.beam.intensity = level * 18;
     for (const g of this.glow) g.visible = level > 0.25;
   }
 

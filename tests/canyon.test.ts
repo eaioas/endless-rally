@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pipe } from '../src/audio/echo';
+import { headlights } from '../src/game/air';
 import { Autopilot } from '../src/modes/autopilot';
 import { Car } from '../src/physics/car';
 import { Life } from '../src/render/life';
@@ -87,6 +88,39 @@ describe('каньон', () => {
     expect(roadsideProps(new World(1).terrain, 30, false).length / STRETCH).toBeGreaterThan(0);
   });
 
+  it('в тоннеле машину ничто не держит', () => {
+    let tunnels = 0;
+    for (const seed of [1, 2, 3]) {
+      const w = free(seed);
+      const { road, canyon } = w.terrain;
+      let left = 2;
+      for (const t of canyon.near(1000, 60_000)) {
+        if (left-- === 0) break;
+        tunnels++;
+        const car = new Car(w);
+        const pilot = new Autopilot();
+        pilot.pace = 1;
+        const from = t.from - 60;
+        road.ensureLength(t.to + 300);
+        const h = road.at(road.heading, from);
+        car.place(road.at(road.x, from), road.at(road.z, from), h);
+        car.velocity.set(Math.sin(h) * 28, 0, Math.cos(h) * 28);
+        for (const wheel of car.wheels) wheel.omega = 28 / car.config.wheelRadius;
+        let slowest = Infinity;
+        let s = from;
+        for (let i = 0; s < t.to && i < 30 / DT; i++) {
+          if (i % 4 === 0) pilot.update(car, w);
+          car.step(DT, pilot.input);
+          s = w.progress(car.position.x, car.position.z);
+          if (s > t.from) slowest = Math.min(slowest, car.speed * 3.6);
+        }
+        expect(s).toBeGreaterThanOrEqual(t.to);
+        expect(slowest).toBeGreaterThan(60);
+      }
+    }
+    expect(tunnels).toBeGreaterThan(4);
+  });
+
   it('под крышей темно и сухо, а в заездах на время каньонов нет', () => {
     const w = free(2);
     const t = w.terrain.canyon.near(1000, 200_000).next().value!;
@@ -103,6 +137,23 @@ describe('каньон', () => {
     const timed = new World(2, { season: 'summer', weather: 'clear' }).terrain.canyon;
     expect(timed.near(0, 100_000).next().value).toBeUndefined();
     expect(timed.share(50_000)).toBe(0);
+  });
+
+  it('днём фары горят только в глубине тоннеля и гаснут до выезда на солнце', () => {
+    const w = free(1);
+    const t = [...w.terrain.canyon.near(1000, 60_000)].find((it) => it.to - it.from > 60)!;
+    const middle = (t.from + t.to) / 2;
+    expect(headlights(0, w, middle - 5, 1)).toBeGreaterThan(0.5);
+    for (const s of [t.from - 30, t.from, t.to - 24, t.to - 5, t.to + 5]) expect(headlights(0, w, s, 1)).toBe(0);
+    // Whoever has turned round drives out at the other end.
+    expect(headlights(0, w, middle + 5, -1)).toBeGreaterThan(0.5);
+    expect(headlights(0, w, t.from + 15, -1)).toBe(0);
+    for (const s of [t.from - 30, t.to - 5]) expect(headlights(1, w, s, 1)).toBe(1);
+    expect(headlights(1, w, middle - 5, 1)).toBeGreaterThanOrEqual(1);
+    // Under a cliff with a waterfall one side is open, and it is light enough.
+    const cliff = w.terrain.crossings!.ledgesBetween(0, 300_000).next().value!;
+    expect(w.roof((cliff.from + cliff.to) / 2)).toBe(1);
+    expect(headlights(0, w, (cliff.from + cliff.to) / 2, 1)).toBe(0);
   });
 
   it('козы стоят на уступах, и до дороги им далеко', () => {

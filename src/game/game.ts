@@ -31,7 +31,7 @@ import { STRETCH } from '../world/props';
 import { ROAD_STEP, type Road } from '../world/road';
 import { festive, settlementAt } from '../world/settlement';
 import { newSample, type GroundSample } from '../world/terrain';
-import { Air } from './air';
+import { Air, headlights } from './air';
 import { Feedback, type Way } from './feedback';
 import { FreeRun } from './freeRun';
 import { Photographer } from './photo';
@@ -526,8 +526,9 @@ export class Game {
     const clockRuns = settings.time === 'cycle' && !this.session.timed && driving;
     if (air.update(dt, this.session.world, this.s, clockRuns) && driving) this.sound.thunder(0.5 + Math.random() * 1.8);
     stage.apply(air.mood, this.clock, dt, air.weather.wind, this.shown.position);
-    const inside = this.session.world.roof(this.s);
-    this.model.setLights(Math.max(clamp((air.mood.dark - 0.3) * 2.2, 0, 1), inside * 0.6));
+    const { world, car } = this.session;
+    const { road } = world.terrain;
+    this.model.setLights(headlights(air.mood.dark, world, this.s, Math.cos(car.heading - road.at(road.heading, this.s))));
   }
 
   /** The menu looks at the car from the side; the garage comes close and walks around it. */
