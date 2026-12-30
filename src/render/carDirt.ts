@@ -79,6 +79,7 @@ export function dirtShape(id: string): DirtShape {
   const { plan: p, art } = designOf(id);
   const mid = shiftOf(id);
   const { cab } = p;
+  const side = art.panes;
   const pane = (z: number, x: number, z0: number, z1: number) => {
     if (z < Math.min(z0, z1) || z > Math.max(z0, z1)) return false;
     return Math.abs(x) < lerp(cab.low(z0) - 0.075, cab.high(z1) - 0.045, (z - z0) / (z1 - z0));
@@ -97,7 +98,7 @@ export function dirtShape(id: string): DirtShape {
     glass(face, a, b) {
       if (face === 'tail' || face === 'nose') return 0;
       const z = a - mid;
-      if (face !== 'top') return z > art.glassEnd && z < cab.front - 0.16 && b > cabinBase(p, z) + 0.04 && b < cab.roof(z) - 0.055 ? 1 : 0;
+      if (face !== 'top') return side.some(([from, to]) => z < from && z > to) && b > cabinBase(p, z) + 0.04 && b < cab.roof(z) - 0.055 ? 1 : 0;
       if (pane(z, b, cab.back + 0.05, cab.roofBack - 0.06)) return 1;
       if (!pane(z, b, foot, head)) return 0;
       // Two blades that swing together, each around a point at the foot of the glass.

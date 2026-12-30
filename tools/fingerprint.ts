@@ -5,8 +5,7 @@ import { Autopilot } from '../src/modes/autopilot';
 import { STAGES } from '../src/modes/stage';
 import { Car } from '../src/physics/car';
 import { CARS } from '../src/physics/cars';
-import { shellOf, trimOf } from '../src/render/carBodies';
-import { LIVERIES } from '../src/render/carPaint';
+import { lookOf, shellOf, trimOf } from '../src/render/carBodies';
 import { Life } from '../src/render/life';
 import { WorldView } from '../src/render/worldView';
 import { World } from '../src/world/world';
@@ -89,8 +88,8 @@ function measure(): Record<string, string> {
   }
   for (const spec of CARS) {
     const h = new Hash();
-    for (const g of [shellOf(spec.id), trimOf(spec.id, LIVERIES[0])]) h.all(g.attributes.position.array);
-    out[`кузов «${spec.name}»`] = h.toString();
+    for (const g of [shellOf(spec.id), trimOf(spec.id, lookOf(spec.id, 0))]) h.all(g.attributes.position.array);
+    out[`кузов ${spec.id}`] = h.toString();
     const world = new World(77, { season: 'cycle', weather: 'auto' });
     const { road } = world.terrain;
     const car = new Car(world, { ...spec.config }, spec.engine);
@@ -102,7 +101,7 @@ function measure(): Record<string, string> {
       car.step(1 / 120, pilot.input);
       if (i % 240 === 0) d.all([car.position.x, car.position.y, car.position.z, car.speed]);
     }
-    out[`езда «${spec.name}»`] = d.toString();
+    out[`езда ${spec.id}`] = d.toString();
   }
   return out;
 }

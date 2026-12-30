@@ -318,10 +318,72 @@ export const ENGINE_TONES: Record<string, EngineTone> = {
     fire: [0, 108, 240, 348, 480, 588], runners: [0.48, 0.52, 0.46, 0.54, 0.5, 0.56], pipe: 1.5, echo: 0.5, open: 0.9, rough: 0.4,
     intake: 1, turbo: 0, blower: 0, gears: 0.7, body: [[140, 5], [700, 5], [2200, 4]],
   },
+  // Four lying flat, two long pipes and two short ones: the pulses arrive in pairs and burble.
+  impreza: {
+    fire: [0, 180, 360, 540], runners: [0.42, 1.12, 0.48, 1.2], pipe: 2.3, echo: 0.6, open: 0.68, rough: 0.75,
+    intake: 0.45, turbo: 0.8, blower: 0, gears: 0.6, body: [[88, 7], [260, 5], [1100, 3]],
+  },
+  // An iron four with a big turbo that never sleeps: hard, metallic, straight-cut gears on top.
+  evo: {
+    fire: [0, 180, 360, 540], runners: [0.4, 0.44, 0.41, 0.46], pipe: 1.9, echo: 0.5, open: 0.82, rough: 0.6,
+    intake: 0.55, turbo: 1, blower: 0, gears: 0.95, body: [[125, 5], [480, 6], [2100, 5]],
+  },
+  // A smooth big four, deeper and better silenced than the other two.
+  celica: {
+    fire: [0, 180, 360, 540], runners: [0.66, 0.7, 0.68, 0.74], pipe: 2.7, echo: 0.55, open: 0.6, rough: 0.35,
+    intake: 0.6, turbo: 0.7, blower: 0, gears: 0.5, body: [[100, 6], [360, 4], [1500, 3]],
+  },
+  // Three in line: a gap where the fourth would fire, so it thrums and growls.
+  yaris: {
+    fire: [0, 240, 480], runners: [0.44, 0.5, 0.46], pipe: 2.0, echo: 0.52, open: 0.72, rough: 0.55,
+    intake: 0.6, turbo: 0.75, blower: 0, gears: 0.75, body: [[110, 6], [390, 6], [1600, 4]],
+  },
+  // A small four spun hard, hardly any silencer: a sharp tearing note over loud gears.
+  i20: {
+    fire: [0, 180, 360, 540], runners: [0.36, 0.4, 0.37, 0.41], pipe: 1.5, echo: 0.46, open: 0.9, rough: 0.5,
+    intake: 0.5, turbo: 0.9, blower: 0, gears: 1, body: [[160, 4], [640, 6], [2700, 5]],
+  },
+  // The same kind of four, and an electric motor beside it that sings higher and higher.
+  puma: {
+    fire: [0, 180, 360, 540], runners: [0.38, 0.46, 0.4, 0.5], pipe: 1.6, echo: 0.5, open: 0.92, rough: 0.7,
+    intake: 0.45, turbo: 0.8, blower: 0.6, gears: 0.9, body: [[130, 6], [540, 5], [2300, 5]],
+  },
+  // Six in a vee standing right behind the seats, free-breathing: even beats that melt into a howl.
+  stratos: {
+    fire: [0, 120, 240, 360, 480, 600], runners: [0.56, 0.6, 0.57, 0.62, 0.58, 0.63], pipe: 1.25, echo: 0.48, open: 0.88, rough: 0.28,
+    intake: 1, turbo: 0, blower: 0, gears: 0.65, body: [[150, 5], [820, 6], [2400, 4]],
+  },
+  // A tiny iron four on two carburettors, and gears that share its oil and whine.
+  mini: {
+    fire: [0, 180, 360, 540], runners: [0.3, 0.33, 0.33, 0.3], pipe: 1.9, echo: 0.42, open: 0.62, rough: 0.7,
+    intake: 0.75, turbo: 0, blower: 0, gears: 1, body: [[190, 5], [560, 5], [1700, 4]],
+  },
+  // Twin cams and a long side pipe: dry, ringing, it wants to be revved.
+  escort: {
+    fire: [0, 180, 360, 540], runners: [0.72, 0.76, 0.74, 0.78], pipe: 2.2, echo: 0.55, open: 0.9, rough: 0.42,
+    intake: 1, turbo: 0, blower: 0, gears: 0.8, body: [[115, 5], [740, 6], [2900, 5]],
+  },
+  // An honest four on two big carburettors with next to no silencer: a coarse bark that ends in a rattle.
+  vfts: {
+    fire: [0, 180, 360, 540], runners: [0.48, 0.6, 0.52, 0.64], pipe: 2.4, echo: 0.52, open: 0.86, rough: 0.72,
+    intake: 0.9, turbo: 0, blower: 0, gears: 0.7, body: [[108, 6], [500, 5], [2000, 5]],
+  },
+  // The same kind of four turning slowly behind a silencer, and a transfer box that hums louder than it.
+  niva: {
+    fire: [0, 180, 360, 540], runners: [0.6, 0.66, 0.62, 0.68], pipe: 2.9, echo: 0.5, open: 0.5, rough: 0.6,
+    intake: 0.55, turbo: 0, blower: 0, gears: 1, body: [[92, 6], [340, 5], [1200, 3]],
+  },
+  // Six lying flat and cooled by air: a hollow rasp, and the fan that sings along.
+  p911: {
+    fire: [0, 120, 240, 360, 480, 600], runners: [0.5, 0.72, 0.52, 0.75, 0.54, 0.78], pipe: 1.1, echo: 0.55, open: 0.82, rough: 0.45,
+    intake: 0.8, turbo: 0, blower: 0.3, gears: 0.6, body: [[125, 6], [430, 6], [1800, 5]],
+  },
 };
 
-export type EngineSeat = 'cabin' | 'behind' | 'roadside';
+export type EngineSeat = 'inside' | 'cabin' | 'behind' | 'roadside';
 export const ENGINE_SEATS: Record<EngineSeat, EngineMix> = {
+  // Behind the windscreen: more gears and less of the exhaust than on the bonnet.
+  inside: { exhaust: 0.52, intake: 0.95, gears: 1.7, space: 0.22, dull: 2300 },
   cabin: { exhaust: 0.6, intake: 1.25, gears: 1.5, space: 0.35, dull: 3400 },
   behind: { exhaust: 1, intake: 0.8, gears: 0.8, space: 0.75, dull: 8500 },
   roadside: { exhaust: 1.25, intake: 0.45, gears: 0.35, space: 1.35, dull: 11000 },

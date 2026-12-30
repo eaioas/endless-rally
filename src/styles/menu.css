@@ -164,8 +164,45 @@ b {
 #menu .hint {
   margin-top: 8px;
 }
+#menu.garage {
+  width: min(500px, 100vw);
+  overflow: hidden;
+}
+#menu.garage header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#menu.garage header .plain {
+  align-self: center;
+  min-height: 42px;
+}
+#menu.garage .list {
+  display: grid;
+  gap: 12px;
+  min-height: 90px;
+  padding-bottom: 16px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ink-3) var(--ink);
+  overscroll-behavior: contain;
+  /* What lies further down shows through the edge. */
+  mask-image: linear-gradient(#000 calc(100% - 22px), transparent);
+}
+#menu.garage section {
+  gap: 6px;
+}
+#menu.garage h4 {
+  margin: 0;
+}
+#menu.garage footer {
+  display: grid;
+  flex: none;
+  gap: 14px;
+}
 #menu .paints {
   display: flex;
+  align-items: center;
   gap: 10px;
 }
 #menu .paint {
@@ -173,44 +210,42 @@ b {
   height: 40px;
   clip-path: var(--notch);
   background: linear-gradient(90deg, var(--a) 0 46%, var(--b) 46% 62%, var(--c) 62% 78%, var(--a) 78%);
+  /* A dark car would melt into the panel. */
+  box-shadow: inset 0 0 0 3px rgba(181, 202, 200, 0.4);
 }
 #menu .paint:hover {
   background: linear-gradient(90deg, var(--a) 0 40%, var(--b) 40% 62%, var(--c) 62% 84%, var(--a) 84%);
 }
 #menu .paint[aria-pressed='true'] {
   background: linear-gradient(90deg, var(--a) 0 46%, var(--b) 46% 62%, var(--c) 62% 78%, var(--a) 78%);
-  box-shadow: inset 0 -8px 0 var(--yellow);
+  box-shadow: inset 0 0 0 3px var(--yellow), inset 0 -8px 0 var(--yellow);
 }
 #menu .cars {
   display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 6px;
 }
 #menu .car {
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 0 12px;
-  padding: 8px 16px 10px;
+  padding: 7px 12px 8px;
   clip-path: var(--notch);
   text-align: left;
 }
+/* The longest name still fits on one line. */
 #menu .car b {
-  font-size: 26px;
+  font-size: min(22px, 4.7vw);
   line-height: 1.15;
+  white-space: nowrap;
 }
 #menu .car em {
-  align-self: center;
+  font-size: 18px;
+  line-height: 1.2;
   font-style: normal;
+  opacity: 0.85;
 }
-#menu .car span {
-  grid-column: 1 / -1;
-  opacity: 0.8;
-}
+/* As high as the longest text, so that nothing jumps from car to car. */
 #menu .about {
-  min-height: 2.5em;
-}
-/* Low windows show it here instead of on every card. */
-#menu .about .layout {
-  display: none;
+  min-height: 3.75em;
 }
 #menu .stages {
   display: grid;

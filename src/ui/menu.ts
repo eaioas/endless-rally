@@ -3,8 +3,8 @@ import { freshLayout, loadAlbum, loadPhoto, loadRecord, type Settings, type Stat
 import { MAX_SIZE, MIN_SIZE, type ControlId, type TouchControls, type TouchScheme } from '../core/touch';
 import { ALBUM, GROUPS, type AlbumGroup } from '../modes/album';
 import { MEDAL_LABELS, STAGES, STAGE_START, formatTime, medalTimes, routeMap, type Medal, type StageDef } from '../modes/stage';
-import { CARS, carById } from '../physics/cars';
-import { LIVERIES } from '../render/carPaint';
+import { CAR_GROUPS, carById } from '../physics/cars';
+import { looksOf } from '../render/carBodies';
 import { SEASON_LABELS, type Season } from '../world/climate';
 import { Terrain } from '../world/terrain';
 
@@ -178,15 +178,23 @@ export class Menu {
       else if (t.name === 'size' && this.touch.picked) this.touch.resize(this.touch.picked, Number(t.value) / 100);
       if (t.name !== 'size') this.on.changed();
     });
+    this.root.addEventListener('keydown', (e) => {
+      const card = (e.target as HTMLElement).closest<HTMLElement>('.car');
+      const next = card && this.beside(card, e.key);
+      if (!next) return;
+      e.preventDefault();
+      this.act('car', next.dataset.value!);
+    });
     this.root.addEventListener('submit', (e) => {
       e.preventDefault();
       this.on.startFree();
     });
   }
 
-  /** Pixels of the window covered by the open screen, 0 when nothing is open. */
-  get width(): number {
-    return this.root.offsetWidth;
+  /** Pixels of the window covered by the open screen: from the left, or from below where it lies under the car. */
+  get cover(): { left: number; below: number } {
+    const { offsetWidth, offsetHeight, offsetTop } = this.root;
+    return offsetTop > 0 && this.inGarage ? { left: 0, below: offsetHeight } : { left: offsetWidth, below: 0 };
   }
 
   get inGarage(): boolean {
@@ -233,6 +241,38 @@ export class Menu {
     this.root.scrollTop = 0;
     this.on.opened();
     this.root.querySelector<HTMLElement>('[data-first]')?.focus({ preventScroll: true });
+    this.reveal(true);
+  }
+
+  /** The card one comes to with an arrow key. */
+  private beside(card: HTMLElement, key: string): HTMLElement | null {
+    const cards = [...this.root.querySelectorAll<HTMLElement>('.car')];
+    const at = cards.indexOf(card);
+    if (key === 'ArrowLeft' || key === 'ArrowRight') return cards[at + (key === 'ArrowLeft' ? -1 : 1)] ?? null;
+    if (key !== 'ArrowUp' && key !== 'ArrowDown') return null;
+    const way = key === 'ArrowUp' ? -1 : 1;
+    const from = card.getBoundingClientRect();
+    // The nearest row that way, and in it the nearest card.
+    const far = (c: HTMLElement) => {
+      const to = c.getBoundingClientRect();
+      return (to.top - from.top) * way * 10 + Math.abs(to.left - from.left);
+    };
+    const there = cards.filter((c) => (c.getBoundingClientRect().top - from.top) * way > 4);
+    return there.sort((a, b) => far(a) - far(b))[0] ?? null;
+  }
+
+  /** Scrolls the list of the garage to the chosen car: to the middle of it, or only as far as needed. */
+  reveal(middle: boolean) {
+    const list = this.root.querySelector<HTMLElement>('.list');
+    const card = list?.querySelector<HTMLElement>('.car[aria-pressed="true"]');
+    if (!list || !card) return;
+    const [view, box] = [list.getBoundingClientRect(), card.getBoundingClientRect()];
+    // Room for the heading above it and for a part of the next row below it.
+    const above = box.top - view.top - 36;
+    const below = box.bottom - view.bottom + 28;
+    if (middle) list.scrollTop += (box.top + box.bottom - view.top - view.bottom) / 2;
+    else if (above < 0) list.scrollTop += above;
+    else if (below > 0) list.scrollTop += below;
   }
 
   private act(what: string, value: string) {
@@ -322,6 +362,8 @@ export class Menu {
         settings.pixels = Number(value);
         break;
       case 'car':
+        // Every car has its own paint schemes, so the choice starts anew.
+        if (value !== settings.car) settings.livery = 0;
         settings.car = value;
         break;
       case 'quality':
@@ -340,10 +382,13 @@ export class Menu {
 
   /** Redraws the current screen and keeps the keyboard focus on the same control. */
   private refresh(what: string, value: string) {
-    const y = this.root.scrollTop;
+    const list = () => this.root.querySelector('.list');
+    const [y, inner] = [this.root.scrollTop, list()?.scrollTop ?? 0];
     this.root.innerHTML = this.html(this.screen!);
     this.root.scrollTop = y;
+    if (list()) list()!.scrollTop = inner;
     this.root.querySelector<HTMLElement>(`button[data-do="${what}"][data-value="${value}"]`)?.focus({ preventScroll: true });
+    if (what === 'car') this.reveal(false);
   }
 
   private randomStage(): StageDef {
@@ -445,21 +490,26 @@ export class Menu {
       <button class="plain" data-do="back" data-first>Назад</button>`;
   }
 
+  /** Only the list in the middle scrolls: what the car is like, its paints and the way back stay in sight. */
   private garageHtml(): string {
     const { settings } = this;
-    const cars = CARS.map(
-      (c) => `<button type="button" class="car" data-do="car" data-value="${c.id}" aria-pressed="${c.id === settings.car}">
-        <b>${c.name}</b><em>${c.power} л. с., ${c.config.mass} кг</em><span>${c.layout}</span></button>`,
-    ).join('');
-    const paints = LIVERIES.map(
+    const chosen = carById(settings.car);
+    const card = (id: string) => {
+      const c = carById(id);
+      const on = c === chosen;
+      return `<button type="button" class="car" data-do="car" data-value="${id}" aria-pressed="${on}" ${on ? 'data-first' : ''}><b>${c.name}</b><em>${c.power} л. с., ${c.config.mass} кг</em></button>`;
+    };
+    const groups = CAR_GROUPS.map((g, i) => `<section aria-labelledby="cars-${i}"><h4 id="cars-${i}">${g.title}</h4><div class="cars">${g.cars.map(card).join('')}</div></section>`).join('');
+    const looks = looksOf(settings.car);
+    const worn = looks[settings.livery] ? settings.livery : 0;
+    const paints = looks.map(
       (l, i) =>
-        `<button type="button" class="paint" data-do="livery" data-value="${i}" aria-pressed="${i === settings.livery}" aria-label="${l.name}" title="${l.name}" style="--a:${css(l.paint)};--b:${css(l.stripe)};--c:${css(l.second)}"></button>`,
+        `<button type="button" class="paint" data-do="livery" data-value="${i}" aria-pressed="${i === worn}" aria-label="${l.name}" title="${l.name}" style="--a:${css(l.paint)};--b:${css(l.stripe)};--c:${css(l.second)}"></button>`,
     ).join('');
-    return `<h2>Гараж</h2>
-      <div class="cars">${cars}</div>
-      <p class="about"><span class="layout">${carById(settings.car).layout}. </span>${carById(settings.car).about}</p>
-      <fieldset><legend>Раскраска</legend><div class="paints">${paints}</div></fieldset>
-      <button class="plain" data-do="back" data-first>Назад</button>`;
+    return `<header><h2>Гараж</h2><button class="plain" data-do="back">Назад</button></header>
+      <div class="list">${groups}</div>
+      <footer><p class="about">${chosen.layout}. ${chosen.about}</p>
+      <div class="paints" role="group" aria-label="Раскраска">${paints}<span>${looks[worn].name}</span></div></footer>`;
   }
 
   private freeHtml(): string {

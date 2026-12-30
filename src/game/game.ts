@@ -11,14 +11,14 @@ import { CoDriver, signAhead } from '../modes/codriver';
 import type { PaceNotes } from '../modes/paceNotes';
 import { RESET_PENALTY, STAGE_START, type StageDef } from '../modes/stage';
 import { withAssists, withDrift } from '../physics/assists';
-import type { CarInput } from '../physics/car';
+import { Car, type CarInput } from '../physics/car';
 import type { CarConfig } from '../physics/carConfig';
 import { carById, type CarSpec } from '../physics/cars';
 import type { SurfaceName } from '../physics/surfaces';
 import { ChaseCamera } from '../render/camera';
 import { GpuTimer } from '../render/gpuTimer';
 import { CarModel } from '../render/carModel';
-import { LIVERIES } from '../render/carPaint';
+import { lookOf } from '../render/carBodies';
 import { Stage } from '../render/stage';
 import { REACHES } from '../render/worldView';
 import { Hud } from '../ui/hud';
@@ -155,7 +155,7 @@ export class Game {
         this.passTuning();
         if (this.spec.id !== carById(this.settings.car).id) {
           this.takeCar();
-          this.rebuildDemo();
+          this.swapCar();
         }
         if (paved !== this.settings.relief) {
           paved = this.settings.relief;
@@ -163,7 +163,7 @@ export class Game {
         }
         if (painted !== this.settings.livery) {
           painted = this.settings.livery;
-          this.model.repaint(LIVERIES[painted] ?? LIVERIES[0]);
+          this.model.repaint(lookOf(this.spec.id, painted));
         }
         saveSettings(this.settings);
       },
@@ -199,7 +199,10 @@ export class Game {
     this.tuned = loadTuning(this.spec);
     this.config = this.handling();
     (this.model as CarModel | undefined)?.dispose();
-    this.model = new CarModel(this.spec.id, LIVERIES[this.settings.livery] ?? LIVERIES[0]);
+    this.model = new CarModel(this.spec.id, lookOf(this.spec.id, this.settings.livery));
+    this.model.simplify(this.quality === 'low');
+    this.chase.seat.copy(this.model.eye);
+    this.chase.bonnet.copy(this.model.bonnet);
     this.stage.root.add(this.model.root);
     this.sound.setEngine(this.spec.id);
     (this.tuning as TuningPanel | undefined)?.dispose();
@@ -293,6 +296,13 @@ export class Game {
     this.enter('menu');
   }
 
+  /** Another car on the same spot: the world around it stays, so one can leaf through the garage without waiting. */
+  private swapCar() {
+    this.session.car = new Car(this.session.world, this.config, this.spec.engine);
+    this.putOnRoad(this.s);
+    this.stage.warm(this.chase.camera);
+  }
+
   /** The drive shown behind the menu. */
   private rebuildDemo() {
     this.build({ seed: this.settings.road || 'rally', climate: { season: this.settings.season, weather: 'auto', lively: true, deeds: this.settings.events }, start: DEMO_START, relief: this.settings.relief });
@@ -383,6 +393,7 @@ export class Game {
 
   private setQuality(quality: Quality) {
     this.quality = quality;
+    this.model.simplify(quality === 'low');
     this.stage.setQuality(quality, REACHES[quality].land, this.state === 'drive');
     (this.session as Session | undefined)?.view.setQuality(quality);
     this.resize();
@@ -507,6 +518,7 @@ export class Game {
     this.stage.resize(this.chase.camera);
     this.touch.apply();
     this.shiftView();
+    this.menu.reveal(true);
   }
 
   /** Beside an open menu the car is shown in the middle of the free part of the window. */
@@ -514,10 +526,10 @@ export class Game {
     const cam = this.chase.camera;
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const panel = this.menu.width;
-    // On an upright phone the menu takes the whole window, so there is nowhere to move the car.
-    if (this.state === 'drive' || w - panel < 120) cam.clearViewOffset();
-    else cam.setViewOffset(w, h, -panel / 2, 0, w, h);
+    const { left, below } = this.menu.cover;
+    // On an upright phone most screens take the whole window, so there is nowhere to move the car; only the garage leaves it room above.
+    if (this.state === 'drive' || w - left < 120) cam.clearViewOffset();
+    else cam.setViewOffset(w, h, -left / 2, below / 2, w, h);
   }
 
   private light(dt: number) {
@@ -552,7 +564,8 @@ export class Game {
     shown.rotation.slerpQuaternions(this.before.rotation, car.rotation, t);
     model.root.position.copy(shown.position);
     model.root.quaternion.copy(shown.rotation);
-    model.update(car, dt);
+    model.sit(this.chase.view === 'cabin' && this.state !== 'menu');
+    model.update(car, dt, this.autopilot ? this.pilot.input.handbrake : this.controls.state.handbrake);
     this.film(dt);
     this.light(dt);
 
@@ -586,7 +599,7 @@ export class Game {
       this.way.soaked = crossings?.veilAt(this.way.s) != null && !world.frozen(shown.position.z);
       this.feedback.hum(car, input, this.surface, weather, world.climate.winter(this.s), life.cheer, Math.max(canyon.share(this.s), 0.45 * city.share(this.s), 0.8 * ledge), Math.max(canyon.roof(this.s), 0.4 * ledge), this.way);
     } else this.sound.update(null);
-    this.sound.sit(this.chase.view === 'hood' && this.state === 'drive' ? 'cabin' : 'behind');
+    this.sound.sit(this.state !== 'drive' ? 'behind' : this.chase.view === 'cabin' ? 'inside' : this.chase.view === 'hood' ? 'cabin' : 'behind');
     this.listened += dt;
     if (this.listened > 0.12) {
       this.sound.listen(this.listened, surroundings(world, air, shown.position.x, shown.position.z, this.s, this.state === 'drive' ? car.velocity.length() : 0));

@@ -1,6 +1,7 @@
 import { Matrix4, Vector3 } from 'three';
 import type { AssistLevel } from '../physics/assists';
 import type { CarInput } from '../physics/car';
+import { CARS } from '../physics/cars';
 import { air } from '../render/atmosphere';
 import type { View } from '../render/camera';
 import { does, type Doing } from '../render/life';
@@ -308,7 +309,7 @@ export class Dev {
     const { memory } = this.game.stage.renderer.info;
     const out: string[] = [];
     for (let i = 0; i < rounds; i++) {
-      this.scene({ seed: `leak${i % 2}`, drive: 0.2, car: ['spark', 'granite', 'swift', 'arrow', 'hedgehog'][i % 5], rally: i % 2 === 1 });
+      this.scene({ seed: `leak${i % 2}`, drive: 0.2, car: CARS[i % CARS.length].id, view: 'cabin', rally: i % 2 === 1 });
       out.push(`${memory.geometries}/${memory.textures}`);
     }
     return out;

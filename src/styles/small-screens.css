@@ -10,18 +10,39 @@
   #menu.on.stages:not(.arrange) {
     width: min(620px, 76vw);
   }
-  #menu.garage .cars {
-    grid-template-columns: 1fr 1fr;
+  #menu.on.garage:not(.arrange) {
+    padding-block: 12px calc(12px + env(safe-area-inset-bottom));
   }
-  /* One line per card: the panel stays narrow, the car beside it stays in sight. */
-  #menu.garage .car {
-    padding: 7px 12px 8px;
+  /* The paints stand beside the text, the list keeps the height. */
+  #menu.garage footer {
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 12px;
   }
-  #menu.garage .car span {
+  #menu.garage .paints {
+    order: -1;
+    gap: 6px;
+  }
+  #menu.garage .paints span {
     display: none;
   }
-  #menu.garage .about .layout {
-    display: inline;
+  #menu.garage .paint {
+    width: 46px;
+    height: 44px;
+  }
+  #menu.garage .about {
+    min-height: 4.6em;
+    font-size: 16px;
+    line-height: 1.15;
+  }
+  #menu.garage .list {
+    gap: 8px;
+  }
+  #menu .car b {
+    font-size: 20px;
+  }
+  #menu .car em {
+    font-size: 16px;
   }
   #menu h1 {
     font-size: 31px !important;
@@ -49,7 +70,6 @@
   #menu .board b {
     font-size: 22px;
   }
-  #menu .car b,
   #menu .stage b {
     font-size: 20px;
   }
@@ -72,6 +92,44 @@
   }
   .note + .note + .note {
     display: none;
+  }
+}
+/* On an upright phone or tablet the garage lies under the car instead of over it. */
+@media (max-width: 900px) and (orientation: portrait) {
+  #menu.on.garage:not(.arrange) {
+    inset: auto 0 0 0;
+    gap: 12px;
+    width: 100vw;
+    height: 64%;
+    padding: 16px 20px calc(16px + env(safe-area-inset-bottom));
+  }
+  #menu.garage h2 {
+    font-size: 36px;
+  }
+  #menu.garage .list {
+    flex: 1;
+    align-content: start;
+  }
+  #menu .cars {
+    grid-template-columns: repeat(auto-fill, minmax(min(190px, 45%), 1fr));
+  }
+  #menu.garage .car {
+    padding: 7px 8px 8px;
+  }
+  #menu.garage .about {
+    min-height: 3.6em;
+    font-size: 18px;
+    line-height: 1.2;
+  }
+  #menu.garage footer {
+    gap: 10px;
+  }
+  #menu.garage .paints span {
+    font-size: 18px;
+    line-height: 1.1;
+  }
+  #menu.garage .paint {
+    height: 44px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

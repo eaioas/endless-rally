@@ -152,9 +152,9 @@ export function slideAssist(
   return clamp((path + side * change - yawRate) * 11, -13, 13);
 }
 
-/** Straight ahead a rear-drive car is kept in line; turning the wheel is a request to slide. */
+/** Straight ahead a rear-drive car is kept in line; turning the wheel is a request to slide. Driven front wheels must not spin in a turn: they would stop steering. */
 export function tractionScale(slipRatio: number, steer: number, cfg: CarConfig): number {
-  const from = cfg.tractionFrom + (1.4 - cfg.tractionFrom) * Math.abs(steer);
+  const from = cfg.tractionFrom + ((cfg.driveFront >= 1 ? 0.5 : 1.4) - cfg.tractionFrom) * Math.abs(steer);
   return 1 - cfg.assistTraction * clamp((slipRatio - from) / ((from * 8) / 7), 0, 1);
 }
 
