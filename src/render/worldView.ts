@@ -1,11 +1,11 @@
-import { BufferAttribute, BufferGeometry, Color, Group, Mesh, MeshLambertMaterial, Vector3 } from 'three';
+import { BufferAttribute, BufferGeometry, Color, Group, Mesh, MeshDepthMaterial, MeshLambertMaterial, Vector3 } from 'three';
 import { clamp } from '../core/rng';
 import type { Quality } from '../core/save';
 import { STRETCH, TILE, tileKey } from '../world/props';
 import { newSample, type GroundSample } from '../world/terrain';
 import type { RoadState } from '../world/climate';
 import type { World } from '../world/world';
-import { FACET, ICE, TAR, WET, weave } from './atmosphere';
+import { FACET, ICE, TAR, WET, air, weave } from './atmosphere';
 import { Builder, type Job, type Task } from './builder';
 import { Clutter } from './clutter';
 import { Grass } from './grass';
@@ -55,6 +55,12 @@ const COLUMNS: { u: number; edge?: boolean }[] = [];
   COLUMNS.push(...half, { u: 0 }, ...[...half].reverse().map((c) => ({ ...c, side: -1 })));
 }
 const AHEAD = new Vector3(0, 0, 1);
+/**
+ * How land flows into its coarser version. Far levels flow late and quickly: the finer tile that comes next knows only the level itself, not one that
+ * is half way to the next. Six metres early at the end, because the plan of work is made only every six metres.
+ */
+const FLOW = `float settle = smoothstep(plain.y - (plain.y < 100.0 ? 26.0 : 18.0), plain.y - 6.0, distance((modelMatrix * vec4(position, 1.0)).xz, uCar.xz));
+      transformed.y = mix(transformed.y, plain.x, settle);`;
 const CENTER = (COLUMNS.length - 1) / 2;
 /** The first column of the road itself, counted from either side. */
 const EDGE = 6;
@@ -113,14 +119,13 @@ export class WorldView {
         float seam = smoothstep(0.0, 0.14, fract(level)) * smoothstep(1.0, 0.9, fract(level));
         diffuseColor.rgb *= mix(1.0, (0.74 + 0.52 * tone) * mix(0.72, 1.0, seam), vRock.x);
       }${FACET.fragmentColor(0.13)}${ICE.fragmentColor}`,
-    // Far levels flow late and quickly: the finer tile that comes next knows only the level itself, not one that is half way to the next.
-    // Six metres early at the end, because the plan of work is made only every six metres.
-    vertexBody: `float settle = smoothstep(plain.y - (plain.y < 100.0 ? 26.0 : 18.0), plain.y - 6.0, distance((modelMatrix * vec4(position, 1.0)).xz, uCar.xz));
-      transformed.y = mix(transformed.y, plain.x, settle);
+    vertexBody: `${FLOW}
       vColor.rgb = mix(vColor.rgb, plainColor, settle);
       vec3 stone = (modelMatrix * vec4(transformed, 1.0)).xyz;
       vRock = vec3(mix(rock.x, rock.y, settle), stone.y, stone.x + stone.z);${ICE.vertexBody}${FACET.vertexBody}`,
   });
+  /** The shadow of land flows together with it, otherwise a wall would change its shadow at once with every finer tile. */
+  private readonly landShadow = new MeshDepthMaterial();
   private readonly builder = new Builder();
   /** Where the plan of work was made last, and whether anything of it is left. */
   private planX = Infinity;
@@ -140,6 +145,12 @@ export class WorldView {
   private readonly state: RoadState = { dirt: 0, mud: 0, wet: 0, snow: 0, ice: 0, leaves: 0 };
 
   constructor(private readonly world: World) {
+    this.landShadow.onBeforeCompile = (shader) => {
+      shader.uniforms.uCar = air.uCar;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute vec2 plain;\nuniform vec3 uCar;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\n${FLOW}`);
+    };
     this.paint = new GroundPaint(world);
     this.props = new PropField(world);
     this.grass = new Grass(world, (x, z, out) => this.paint.wild(x, z, 0, out));
@@ -171,6 +182,7 @@ export class WorldView {
     this.clutter.dispose();
     this.ground.dispose();
     this.land.dispose();
+    this.landShadow.dispose();
     this.root.removeFromParent();
   }
 
@@ -439,8 +451,9 @@ export class WorldView {
     // Without rock there is no such attribute, and the shader reads 0.
     if (rock.some((r) => r > 0)) mesh.geometry.setAttribute('rock', new BufferAttribute(rock, 2));
     if (ice.some((k) => k > 0)) mesh.geometry.setAttribute('ice', new BufferAttribute(ice, 3));
-    // Only walls like these are high enough to throw a shadow on the road.
-    mesh.castShadow = level === 0 && rock.some((r) => r > 0.5);
+    // Only walls like these are high enough to throw a shadow on the road. The next level throws one as well, so that no shadow appears at once.
+    mesh.castShadow = level <= 1 && rock.some((r) => r > (level === 0 ? 0.5 : 0.25));
+    mesh.customDepthMaterial = this.landShadow;
     const key = tileKey(ix, iz);
     const old = this.tiles.get(key);
     if (old) {

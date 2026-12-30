@@ -97,6 +97,24 @@ describe('пустыня и джунгли', () => {
     expect(strangers).toBeGreaterThan(200);
   });
 
+  it('снег кончается задолго до первой дюны и первой пальмы, а на табло там уже лето', () => {
+    let borders = 0;
+    for (const seed of [1, 2, 3, 4]) {
+      const { climate, terrain } = free(seed, 'winter');
+      const hot = (s: number) => ['desert', 'jungle'].includes(terrain.lands.at(s));
+      for (let s = 3000; s < 160_000; s += 100) {
+        if (hot(s) === hot(s + 100)) continue;
+        // Outwards from the border, whichever side the hot country is on.
+        const way = hot(s) ? 1 : -1;
+        if (terrain.lands.coast(s + way * 350) > 0) continue;
+        borders++;
+        for (let q = 0; q <= 300; q += 20) expect(climate.winter(s + way * q), `${seed} ${s} ${q}`).toBeLessThan(0.03);
+        if (terrain.lands.at(s + way * 350) !== 'savanna') expect(climate.labelAt(s + way * 350)).toBe('Лето');
+      }
+    }
+    expect(borders).toBeGreaterThan(8);
+  });
+
   it('под колёсами песок и глина, а за дорогой песок глубокий', () => {
     const w = free(5);
     const { road } = w.terrain;

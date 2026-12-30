@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { lerp } from '../core/rng';
 import type { Company } from '../modes/company';
 import type { Life } from '../render/life';
+import type { SpeciesName } from '../render/life/species';
 import type { Mood } from '../render/mood';
 import type { Weather } from '../world/climate';
 import type { FindKind } from '../world/deeds';
@@ -26,6 +27,30 @@ const ROOM: Record<FindKind, number> = { oldBus: 12, stones: 15, beacon: 20, bip
 /** Heights to aim at. */
 const MIDDLE: Partial<Record<FindKind, number>> = { beacon: 5.4, treeHouse: 5, chair: 3.6, piano: 1.2, door: 1.5 };
 
+/** How an animal is photographed: its page, metres between it and the lens, height to aim at, how near it has to be, the opening of the lens, and how high above it the lens is: over reeds and fences one has to look down. */
+type Shot = [page: string, distance: number, aim: number, near: number, lens?: number, above?: number];
+export const SHOTS: Partial<Record<SpeciesName, Shot>> = {
+  boar: ['boar', 5.2, 0.5, 34], hedgehog: ['hedgehog', 1.7, 0.2, 17, 40], squirrel: ['squirrel', 2.1, 0.15, 24, 38], badger: ['badger', 3, 0.35, 30], stork: ['stork', 4.6, 0.5, 38], deer: ['deer', 6.5, 1.1, 40], fox: ['fox', 3.2, 0.4, 32], hare: ['hare', 2.2, 0.3, 24],
+  saiga: ['saiga', 6, 0.6, 46], marmot: ['marmot', 2.8, 0.35, 34, 40], bustard: ['bustard', 4, 0.7, 40], horse: ['horse', 8.5, 1.1, 44],
+  swan: ['swan', 5, 0.55, 70], duck: ['duck', 3, 0.25, 60], drake: ['duck', 3, 0.25, 60], goose: ['wildGoose', 3.4, 0.4, 40], heron: ['heron', 4, 0.75, 60, 46, 1.6], beaver: ['beaver', 3.6, 0.35, 60],
+  moose: ['moose', 7, 1.4, 46], moosecow: ['moose', 7, 1.3, 46], brownbear: ['brownbear', 5.6, 0.7, 42], wolf: ['wolf', 4.6, 0.6, 44], lynx: ['lynx', 3.4, 0.45, 36], grouse: ['grouse', 2.6, 0.45, 28],
+  bison: ['bison', 7.5, 1, 46], coyote: ['coyote', 3.6, 0.45, 40], lizard: ['lizard', 1.7, 0.15, 20, 40],
+  camel: ['camel', 9, 1.4, 44], meerkat: ['meerkat', 2.4, 0.35, 28, 40], fennec: ['fennec', 2.4, 0.3, 28], monitor: ['monitor', 3.2, 0.25, 28],
+  tiger: ['tiger', 4.6, 0.5, 40], crocodile: ['crocodile', 5, 0.3, 74, 46, 3.4], elephant: ['elephant', 11, 1.8, 46], monkey: ['monkey', 3, 0.5, 26],
+  ostrich: ['ostrich', 7.5, 1.3, 46], hippo: ['hippo', 7.5, 1.35, 96, 46, 3], rhino: ['rhino', 7.5, 0.9, 46], warthog: ['warthog', 4.6, 0.45, 38], flamingo: ['flamingo', 6, 0.8, 90, 46, 2.2], zebra: ['zebra', 6.5, 1.1, 46], antelope: ['antelope', 5.5, 0.9, 44],
+  goat: ['goat', 5, 0.8, 64], snowleopard: ['snowleopard', 4.6, 0.5, 66], puma: ['puma', 4.6, 0.5, 66],
+  walrus: ['walrus', 8, 0.8, 46], seal: ['seal', 3.8, 0.35, 34], arcticfox: ['arcticfox', 2.8, 0.3, 32], snowowl: ['snowowl', 2.2, 0.42, 28, 40], husky: ['husky', 3.8, 0.4, 42],
+  hen: ['hen', 2.6, 0.25, 26], rooster: ['hen', 2.6, 0.3, 26], whitegoose: ['whiteGoose', 3.4, 0.4, 32], dog: ['dog', 3.6, 0.4, 36], cat: ['cat', 2.8, 0.25, 28], cow: ['cow', 6.5, 1, 40], sheep: ['sheep', 4.4, 0.6, 36],
+};
+/** In an empty town they are others than in a village. */
+const IN_TOWN: Partial<Record<SpeciesName, string>> = { cat: 'cityCat', dog: 'cityDogs' };
+/** Pages without a body of four legs: these are swarms. */
+export const SWARMS = ['parrot', 'butterfly'] as const;
+/** After dark only those who live by night are worth a picture. */
+const NOCTURNAL = ['wolf', 'hedgehog', 'badger', 'coyote', 'lynx', 'fennec', 'tiger', 'crocodile', 'hippo', 'cityCat'];
+/** Seconds between two pictures of animals: there are many of them, and the shutter must not become a drum. */
+const PAUSE = 40;
+
 /** Looks around while one drives and notices what is not in the album yet. */
 export class Scout {
   private readonly target = new Vector3();
@@ -33,6 +58,8 @@ export class Scout {
   private readonly stand = new Vector3();
   private wait = 0;
   private patience = 0;
+  /** Until the next picture of an animal; the first one may come soon. */
+  private pause = 6;
   private pride: { stretch: number; kind: string; x: number; y: number; z: number } | null = null;
 
   constructor(
@@ -48,6 +75,7 @@ export class Scout {
     // A falling star does not wait for the next look.
     if (this.wait > 0 && !star) return null;
     this.wait = 0.15;
+    this.pause -= 0.15;
     const { world, target } = this;
     const flat = Math.hypot(look.x, look.z) || 1;
     const [lx, lz] = [look.x / flat, look.z / flat];
@@ -94,6 +122,33 @@ export class Scout {
     if (!this.known.has('baobab') && terrain.lands.hotAt(s) === 'savanna' && terrain.lands.look(s).savanna === 'baobab') {
       const [cx, cz] = [Math.floor(eye.x / TILE), Math.floor(eye.z / TILE)];
       for (const [ix, iz] of [[cx, cz], [cx - 1, cz], [cx + 1, cz], [cx, cz + 1]]) for (const p of world.tileProps(ix, iz)) if (p.kind === 'baobab' && p.scale > 1.05 && ahead(p.x, p.z, 0.72) < 40) return found('baobab', p.x, p.y + 5.6, p.z, 21);
+    }
+    if (this.pause <= 0) {
+      const town = terrain.city.share(s) > 0.5;
+      for (const a of life.cast) {
+        const shot = SHOTS[a.kind];
+        if (!shot || a.gone || a.size < 0.7) continue;
+        const page = (town && IN_TOWN[a.kind]) || shot[0];
+        if (this.known.has(page) || (mood.dark > 0.5 && !NOCTURNAL.includes(page))) continue;
+        // Not on its way down a hole, not from behind a wing.
+        if (a.habit && (a.habit.up > 0 || a.habit.sunk > 0 || a.habit.asleep)) continue;
+        // What swims on a lake is seen from the side, and from further away.
+        const d = ahead(a.x, a.z, shot[5] ? 0.6 : 0.74);
+        // Marmots are only themselves while they stand; when it is too late for that, better a running one than none.
+        if (a.kind === 'marmot' && a.habit!.rear < 0.6 && d > 15) continue;
+        if (d > shot[3] || d < shot[1] + 1.5) continue;
+        this.pause = PAUSE;
+        const sight = found(page, a.x, a.y + shot[2] * a.size, a.z, shot[1] * Math.max(0.8, a.size), shot[4]);
+        if (shot[5]) sight.from = this.stand.set(a.x + ((eye.x - a.x) / d) * shot[1], target.y + shot[5], a.z + ((eye.z - a.z) / d) * shot[1]);
+        return sight;
+      }
+    }
+    if (this.pause <= 0 && mood.dark < 0.5) for (const page of SWARMS) {
+      if (this.known.has(page)) continue;
+      const one = page === 'parrot' ? life.parrot(eye.x, eye.z) : life.butterfly(eye.x, eye.z);
+      if (!one || ahead(one.x, one.z, 0.72) > (page === 'parrot' ? 34 : 13)) continue;
+      this.pause = PAUSE;
+      return found(page, one.x, one.y + 0.2, one.z, page === 'parrot' ? 3.2 : 1.9, 44);
     }
     if (company?.herd?.walking && !this.known.has('herd')) {
       const b = company.herd.beasts[Math.floor(company.herd.beasts.length / 2)];

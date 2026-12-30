@@ -276,11 +276,19 @@ export class Ambience {
     else if (c.voice) this.drawn(c.voice, (sound) => this.place(c, sound, speed));
   }
 
+  /** Somebody one can see: far = metres, pan = -1 left to 1 right. */
+  cry(voice: NatureVoice, far: number, pan: number, level: number, speed: number) {
+    const taped = voice === 'honk' ? (['goose', 'goose2'] as const).map((name) => this.recordings?.get(name)).filter((b) => b !== undefined) : [];
+    const from = { level };
+    if (taped.length) this.place(from, taped[Math.floor(this.rng() * taped.length)], speed, far, pan);
+    else this.drawn(voice, (sound) => this.place(from, sound, speed, far, pan));
+  }
+
   /** Lets a voice sound from somewhere around the car. */
-  private place(c: Caller, sound: AudioBuffer, speed: number) {
+  private place(c: { level: number; from?: number; to?: number }, sound: AudioBuffer, speed: number, far?: number, pan?: number) {
     const { ctx, rng } = this;
     const at = ctx.currentTime + 0.05;
-    const far = lerp(c.from, c.to, rng());
+    far = Math.max(4, far ?? lerp(c.from ?? 30, c.to ?? 200, rng()));
     const src = ctx.createBufferSource();
     src.buffer = sound;
     src.playbackRate.value = 0.96 + rng() * 0.08;
@@ -293,7 +301,7 @@ export class Ambience {
     const echo = ctx.createGain();
     echo.gain.value = clamp(far / 90, 0.25, 2.2);
     const side = ctx.createStereoPanner();
-    const pan = rng() * 1.8 - 0.9;
+    pan ??= rng() * 1.8 - 0.9;
     side.pan.setValueAtTime(pan, at);
     // The car drives past: near voices slide behind.
     side.pan.linearRampToValueAtTime(clamp(pan * (1 + (speed / far) * sound.duration), -1, 1), at + sound.duration);

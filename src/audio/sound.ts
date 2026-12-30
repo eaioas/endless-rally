@@ -1,5 +1,6 @@
 import { clamp, lerp } from '../core/rng';
 import { Ambience, type Surroundings } from './ambience';
+import type { NatureVoice } from './natureVoices';
 import type { Clip } from '../modes/codriver';
 import type { VoiceName } from '../core/save';
 import { CoDriverVoice } from './coDriverVoice';
@@ -115,6 +116,11 @@ export class Sound {
   /** For the settings: a word from the chosen one. */
   tryCoDriver() {
     if (this.ctx) this.coDriver.sample(['L3', 'R5+']);
+  }
+
+  /** An animal beside the road says something. far = metres, pan = -1 left to 1 right. */
+  cry(voice: NatureVoice, far: number, pan: number, level: number, speed: number) {
+    if (this.ctx) this.nature.cry(voice, far, pan, level, speed);
   }
 
   /** The co-driver speaks; everything else steps back meanwhile. */

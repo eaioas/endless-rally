@@ -425,16 +425,19 @@ export class Menu {
     const page = (group: AlbumGroup) => {
       const list = ALBUM.filter((e) => e.group === group);
       // Photos first, so that the page does not begin with empty frames.
-      const cards = [...list]
+      const cards = (part?: string) => list
+        .filter((e) => e.part === part)
         .sort((a, b) => Number(found.has(b.id)) - Number(found.has(a.id)))
         .map((e) => {
           const photo = found.has(e.id) ? loadPhoto(e.id) : '';
           const picture = photo ? `<img src="${photo}" alt="" />` : `<i aria-hidden="true">${found.has(e.id) ? '✓' : '?'}</i>`;
           // A place keeps its name to itself until somebody has been there.
-          return `<li class="${found.has(e.id) ? 'found' : ''}">${picture}<b>${found.has(e.id) || group === 'wonders' ? e.name : 'Не найдено'}</b><span>${found.has(e.id) || group === 'wonders' ? e.hint : ''}</span></li>`;
+          const told = found.has(e.id) || group === 'wonders' || group === 'beasts';
+          return `<li class="${found.has(e.id) ? 'found' : ''}">${picture}<b>${told ? e.name : 'Не найдено'}</b><span>${told ? e.hint : ''}</span></li>`;
         })
         .join('');
-      return `<section><h3>${GROUPS[group].title} <em>${list.filter((e) => found.has(e.id)).length} из ${list.length}</em></h3><p class="hint">${GROUPS[group].hint}</p><ul class="photos">${cards}</ul></section>`;
+      const parts = [...new Set(list.map((e) => e.part))];
+      return `<section><h3>${GROUPS[group].title} <em>${list.filter((e) => found.has(e.id)).length} из ${list.length}</em></h3><p class="hint">${GROUPS[group].hint}</p>${parts.map((p) => `${p ? `<h4>${p}</h4>` : ''}<ul class="photos">${cards(p)}</ul>`).join('')}</section>`;
     };
     return `<h2>Альбом</h2>
       <p>Фотографии появляются сами, когда в свободной езде вы находите что-то новое.</p>

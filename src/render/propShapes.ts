@@ -2,6 +2,7 @@ import { BufferAttribute, ConeGeometry, CylinderGeometry, DodecahedronGeometry, 
 import type { PropKind } from '../world/props';
 import { canyonParts } from './canyonShapes';
 import { deedParts } from './deedShapes';
+import { denParts } from './denShapes';
 import { hotParts } from './hotShapes';
 import { cityParts } from './cityShapes';
 import { savannaParts } from './savannaShapes';
@@ -274,6 +275,7 @@ export function propParts(): Part[] {
     ...cityParts(),
     ...villageParts(),
     ...deedParts(),
+    ...denParts(),
   ];
   // Every part needs the same attributes, whichever way it was made.
   for (const p of parts) if (!p.geometry.attributes.normal) p.geometry.setAttribute('normal', new BufferAttribute(new Float32Array(p.geometry.attributes.position.count * 3), 3));

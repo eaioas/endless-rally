@@ -172,7 +172,8 @@ export class DeedRun {
       const first = Math.ceil((s - MAIL_ROOM - MAIL_AT) / PLACE);
       if (first !== this.asked) {
         this.asked = first;
-        this.post = mailAfter(this.terrain, first - 1);
+        // Only the next one matters here: to look for one ten kilometres away would cost a frame.
+        this.post = mailAfter(this.terrain, first - 1, 5);
       }
     }
     const mail = parcel ? parcel.to : this.post;

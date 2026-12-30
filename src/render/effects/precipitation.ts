@@ -1,6 +1,7 @@
 import { BufferAttribute, BufferGeometry, Color, Group, Points, ShaderMaterial, Vector3, type PerspectiveCamera } from 'three';
 import { clamp } from '../../core/rng';
 import type { Weather } from '../../world/climate';
+import { DRY, type Shelter } from './shelter';
 
 const BOX = new Vector3(34, 18, 34);
 const DUST = new Color(0xd9a566);
@@ -14,16 +15,18 @@ export class Precipitation {
   private readonly fallen = new Vector3();
   private readonly speed = new Vector3();
 
-  constructor() {
+  constructor(shelter: Shelter) {
     const g = new BufferGeometry();
     g.setAttribute('position', new BufferAttribute(Float32Array.from({ length: FLAKES * 3 }, () => Math.random()), 3));
-    const uniforms = { box: { value: BOX }, shift: { value: new Vector3() }, color: { value: new Color() }, dot: { value: 2 } };
+    const uniforms = { ...shelter.uniforms, box: { value: BOX }, shift: { value: new Vector3() }, color: { value: new Color() }, dot: { value: 2 } };
     const vertexShader = /* glsl */ `
       uniform vec3 box; uniform vec3 shift; uniform float dot;
+      ${DRY}
       void main() {
-        vec4 v = modelViewMatrix * vec4(mod(position * box + shift, box) - box * 0.5, 1.0);
+        vec3 p = mod(position * box + shift, box) - box * 0.5;
+        vec4 v = modelViewMatrix * vec4(p, 1.0);
         gl_PointSize = clamp(dot * 9.0 / -v.z, 1.0, dot * 2.5);
-        gl_Position = projectionMatrix * v;
+        gl_Position = open_(p) > 0.5 ? projectionMatrix * v : vec4(2.0, 2.0, 2.0, 1.0);
       }`;
     const fragmentShader = 'uniform vec3 color; void main() { gl_FragColor = vec4(color, 0.95);\n#include <colorspace_fragment>\n}';
     this.snow = new Points(g, new ShaderMaterial({ uniforms, vertexShader, fragmentShader, transparent: true, depthWrite: false }));

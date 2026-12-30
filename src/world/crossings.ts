@@ -272,7 +272,7 @@ export class Crossings {
     if (road.jumps.some((j) => j.s > a - 40 && j.s < b + 40)) return false;
     for (const f of land.fordsNear((a + b) / 2, 260)) if (Math.abs(f.s - (a + b) / 2) < 130) return false;
     for (const l of land.lakesNear((a + b) / 2, 500)) if (Math.hypot(l.x - road.at(road.x, (a + b) / 2), l.z - road.at(road.z, (a + b) / 2)) < l.radius * 3.4 + 70) return false;
-    for (let k = Math.floor((a - 60) / PLOT_LENGTH); k <= Math.floor((b + 60) / PLOT_LENGTH); k++) if (land.plot(k, 1) === 'village' || land.plot(k, -1) === 'village') return false;
+    for (let k = Math.floor((a - 60) / PLOT_LENGTH); k <= Math.floor((b + 60) / PLOT_LENGTH); k++) if (land.origin(k, 1) === 'village' || land.origin(k, -1) === 'village') return false;
     for (const _ of this.canyon.near(a - 60, b + 60)) return false;
     return true;
   }

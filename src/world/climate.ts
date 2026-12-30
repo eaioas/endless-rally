@@ -66,7 +66,7 @@ const OWN_CHANCES: Partial<Record<LandName, [WeatherKind, number][]>> = {
 /** In the savanna the cold half of the year is the wet one. */
 const RAINY: [WeatherKind, number][] = [['clear', 0.42], ['cloudy', 0.18], ['rain', 0.18], ['storm', 0.22]];
 const SAVANNA = landMix({ savanna: 1 });
-/** The last snow lies this many metres away from a savanna. */
+/** The last snow lies this many metres away from a hot country. */
 const THAW = 620;
 const DRY = landMix({ desert: 1 });
 const WET = landMix({ jungle: 1 });
@@ -102,8 +102,8 @@ export class Climate {
   private hot(s: number): number {
     if (!this.year || !this.lands) return 0;
     const own = this.lands.value(Math.max(0, s), HOT);
-    // Acacias are seen from far away: there must be no snow in the picture with them.
-    return own === 1 ? 1 : Math.max(own, this.lands.value(Math.max(0, s + THAW), SAVANNA), this.lands.value(Math.max(0, s - THAW), SAVANNA));
+    // Dunes, palms and acacias are seen from far away: there must be no snow in the picture with them.
+    return own === 1 ? 1 : Math.max(own, this.lands.value(Math.max(0, s + THAW), HOT), this.lands.value(Math.max(0, s - THAW), HOT));
   }
 
   /** The rainy season, 0..1. */
@@ -149,6 +149,13 @@ export class Climate {
     return out;
   }
 
+  /** The colder half of the year. Where there is no winter it brings the rains, or cold nights: `seasonAt` does not know that. */
+  coldHalf(s: number): boolean {
+    if (!this.year) return this.seasonAt(s) === 'autumn' || this.seasonAt(s) === 'winter';
+    const { season } = PERIODS[this.year.at(Math.max(0, s))];
+    return season === 'autumn' || season === 'winter';
+  }
+
   /** Name of the time of year for the display. */
   labelAt(s: number): string {
     if (!this.year) return SEASON_LABELS[this.seasonAt(s)];
@@ -158,7 +165,7 @@ export class Climate {
     if (land === 'desert') return cold ? 'Холодные ночи' : 'Сухой сезон';
     if (land === 'savanna') return cold ? 'Сезон дождей' : 'Сухой сезон';
     if (land === 'jungle') return cold ? 'Сезон дождей' : 'Влажное лето';
-    // Before a savanna the winter is over long before one gets there.
+    // Before a hot country the winter is over long before one gets there.
     if (cold && this.hot(s) > 0.5) return PERIODS.summer.label;
     if (land === 'sea') return period.season === 'summer' ? 'Полярное лето' : 'Полярная зима';
     if (period === PERIODS.heat && (this.lands?.coast(Math.max(0, s)) ?? 0) > 0.4) return PERIODS.summer.label;

@@ -1,4 +1,4 @@
-import { Color, DynamicDrawUsage, Euler, Group, InstancedMesh, Matrix4, MeshLambertMaterial, Quaternion, Vector3, type BufferGeometry } from 'three';
+import { Color, DynamicDrawUsage, Euler, Group, InstancedMesh, Matrix4, MeshLambertMaterial, type MeshBasicMaterial, Quaternion, Vector3, type BufferGeometry } from 'three';
 import type { World } from '../../world/world';
 import { weave } from '../atmosphere';
 
@@ -20,7 +20,7 @@ export abstract class Troupe {
     protected readonly base: Vector3,
   ) {}
 
-  protected make(geometry: BufferGeometry, limit: number, material: MeshLambertMaterial = this.hard, shadow = true): InstancedMesh {
+  protected make(geometry: BufferGeometry, limit: number, material: MeshLambertMaterial | MeshBasicMaterial = this.hard, shadow = true): InstancedMesh {
     const mesh = new InstancedMesh(geometry, material, limit);
     mesh.instanceMatrix.setUsage(DynamicDrawUsage);
     mesh.setColorAt(0, new Color(1, 1, 1));

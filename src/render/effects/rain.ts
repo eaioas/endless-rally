@@ -16,6 +16,7 @@ import { clamp, lerp, smoothstep } from '../../core/rng';
 import type { RainName } from '../../core/save';
 import type { Car } from '../../physics/car';
 import type { World } from '../../world/world';
+import { DRY, type Shelter } from './shelter';
 
 const wrap = (value: number, size: number) => ((value % size) + size) % size;
 
@@ -80,7 +81,10 @@ export class Rain {
   private due = 0;
   private dueOnCar = 0;
 
-  constructor(private readonly world: World) {
+  constructor(
+    private readonly world: World,
+    private readonly shelter: Shelter,
+  ) {
     this.strokes = this.makeStrokes();
     this.ground = this.splashes(SPLASHES);
     this.body = this.splashes(ON_CAR);
@@ -103,6 +107,7 @@ export class Rain {
         side: DoubleSide,
         uniforms: {
           ...this.shared,
+          ...this.shelter.uniforms,
           box: { value: BOXES.map(([w, h]) => new Vector3(w, h, w)) },
           shift: { value: BOXES.map(() => new Vector3()) },
           middle: { value: BOXES.map(() => new Vector3()) },
@@ -121,6 +126,7 @@ export class Rain {
           uniform vec3 way; uniform float stretch; uniform float width; uniform vec2 open; uniform float pixel; uniform float clear; uniform vec2 ahead; uniform vec2 car;
           attribute vec4 seed; attribute float ring;
           varying vec2 vQ; varying float vA;
+          ${DRY}
           void main() {
             int k = int(ring + 0.5);
             vec3 size = box[k];
@@ -131,6 +137,7 @@ export class Rain {
             // Drops leave their box unseen.
             vec3 rim = 0.5 - abs(q) / size;
             vA = smoothstep(0.0, 0.1, min(rim.x, min(rim.y, rim.z))) * smoothstep(1.6, 4.5, far) * mix(1.0, 0.6, smoothstep(15.0, 90.0, far));
+            vA *= open_(q + middle[k]);
             float reach = (0.34 + far * 0.02) * (0.75 + 0.5 * seed.w) * stretch;
             vec4 tail = modelViewMatrix * vec4(q + middle[k] - way * reach, 1.0);
             if (vA <= 0.0 || tail.z > -0.5) {
@@ -227,10 +234,10 @@ export class Rain {
   }
 
   /**
-   * fall 0..1. lines = height of the picture in pixels as it is really drawn.
+   * fall 0..1. roof = how much rock there is over the car. lines = height of the picture in pixels as it is really drawn.
    * position and car belong together: where the car is shown in this frame.
    */
-  update(dt: number, camera: PerspectiveCamera, position: Vector3, car: Car, fall: number, light: Color, lines: number) {
+  update(dt: number, camera: PerspectiveCamera, position: Vector3, car: Car, fall: number, roof: number, light: Color, lines: number) {
     this.root.visible = fall > 0.02;
     if (!this.root.visible) return;
     const { shared, strokes, moved, pace, before, point } = this;
@@ -277,7 +284,7 @@ export class Rain {
     this.project(point.copy(car.forwardAxis as Vector3).multiplyScalar(48).add(position), camera, high, u.ahead.value);
     this.project(point.copy(position), camera, high, u.car.value);
 
-    this.land(dt, position, car, fall * kind.splashes);
+    this.land(dt, position, car, fall * kind.splashes, roof);
   }
 
   /** Where a point of the world is in the picture, from -1 to 1. Points behind the camera change nothing. */
@@ -287,7 +294,7 @@ export class Rain {
   }
 
   /** New splashes on the ground ahead and on the roof of the car. */
-  private land(dt: number, position: Vector3, car: Car, much: number) {
+  private land(dt: number, position: Vector3, car: Car, much: number, roof: number) {
     const { road } = this.world.terrain;
     const now = this.shared.time.value;
     const spots = this.ground.geometry.attributes.spot as InstancedBufferAttribute;
@@ -297,7 +304,7 @@ export class Rain {
       this.due -= 1;
       // Most of them on the road, where they are seen; the others beside it.
       const at = Math.max(4, s - 4 + Math.random() ** 1.5 * 26);
-      if (this.world.terrain.canyon.inside(at) > 0) continue;
+      if (this.world.roof(at) > 0) continue;
       const hw = road.at(road.halfWidth, at);
       const u = Math.random() < 0.8 ? (Math.random() * 2 - 1) * hw : (Math.random() < 0.5 ? 1 : -1) * (hw + Math.random() * 4);
       const h = road.at(road.heading, at);
@@ -312,7 +319,7 @@ export class Rain {
     this.ground.material.uniforms.size.value = 1;
 
     const own = this.body.geometry.attributes.spot as InstancedBufferAttribute;
-    this.dueOnCar = Math.min(this.dueOnCar + dt * much * 90, 6);
+    this.dueOnCar = Math.min(this.dueOnCar + dt * much * (1 - roof) * 90, 6);
     const { bodyRoof, bodyHalf } = car.config;
     while (this.dueOnCar >= 1) {
       this.dueOnCar -= 1;

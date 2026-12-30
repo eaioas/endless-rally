@@ -36,6 +36,8 @@ export type Plot = 'wild' | 'meadow' | 'wheat' | 'sunflower' | 'pasture' | 'hay'
 const REGION = 40;
 /** The nearest it comes to the end of its region, so that two of them never stand side by side. */
 const APART = 6;
+/** The same for one that makes up for an empty region: so far from the next one, in pairs of plots of 256 m. */
+const CLOSE = 9;
 
 const LAKE_BLOCK = 900;
 const FORD_BLOCK = 1300;
@@ -81,6 +83,17 @@ export class Land {
   private readonly lakes = new Map<number, Lake | null>();
   private readonly fords = new Map<number, Ford | null>();
   private readonly plots = new Map<number, Plot>();
+  /** The same without the settlements that came later. */
+  private readonly origins = new Map<number, Plot>();
+  /** The settlement that came later to each region, or -1 where nothing is missing or nothing fits. */
+  private readonly latecomers = new Map<number, number>();
+  /** The one that makes up for a region before that has none at all. */
+  private readonly strays = new Map<number, number>();
+  /**
+   * Is there room for houses between two places along the road: no bridge, no slide, no find? Set by the terrain, which knows them.
+   * They were there first: whoever asks for this must have decided about them without the later settlements.
+   */
+  vacant: (a: number, b: number) => boolean = () => true;
   private readonly parts = new Map<number, { lakes: Lake[]; fords: Ford[] }>();
   private lastPart = NaN;
   private last: { lakes: Lake[]; fords: Ford[] } = { lakes: [], fords: [] };
@@ -223,8 +236,61 @@ export class Land {
   plot(index: number, side: number): Plot {
     const key = index * 2 + (side > 0 ? 1 : 0);
     let plot = this.plots.get(key);
-    if (!plot) this.plots.set(key, (plot = this.choosePlot(index, side)));
+    if (!plot) this.plots.set(key, (plot = this.came(index >> 1) ? 'village' : this.origin(index, side)));
     return plot;
+  }
+
+  /** The same before the later settlements were founded. Events and bridges only know this: so they stay where they have always been. */
+  origin(index: number, side: number): Plot {
+    const key = index * 2 + (side > 0 ? 1 : 0);
+    let plot = this.origins.get(key);
+    if (!plot) this.origins.set(key, (plot = this.choosePlot(index, side)));
+    return plot;
+  }
+
+  /** Did a settlement come to this pair of plots later than the others? */
+  came(twin: number): boolean {
+    if (!this.lands.varied || twin < 1) return false;
+    const region = Math.floor(twin / REGION);
+    const first = this.firstPlace(region);
+    if (twin < first) return twin === this.stray(region, first, twin);
+    return twin >= first + APART && twin === this.latecomer(region, first, twin);
+  }
+
+  /**
+   * Where the first six places of a region were canyon, water or a dead town, the next good one is taken. Again nobody looks further
+   * ahead than `upTo`; -1 = none so far.
+   */
+  private latecomer(region: number, first: number, upTo: number): number {
+    const known = this.latecomers.get(region);
+    if (known !== undefined) return known;
+    for (let t = first; t < first + APART; t++) if (this.roomy(t)) return this.keep(this.latecomers, region, -1);
+    return this.search(this.latecomers, region, first + APART, (region + 1) * REGION - 1, upTo);
+  }
+
+  /** In a region without any settlement the next one makes up for it, as long as its own is not too close. */
+  private stray(region: number, first: number, upTo: number): number {
+    const known = this.strays.get(region);
+    if (known !== undefined) return known;
+    if (region === 0) return -1;
+    const before = this.firstPlace(region - 1);
+    for (let t = before; t < before + APART; t++) if (this.roomy(t)) return this.keep(this.strays, region, -1);
+    if (this.latecomer(region - 1, before, region * REGION - 1) >= 0) return this.keep(this.strays, region, -1);
+    return this.search(this.strays, region, region * REGION, first - CLOSE, upTo);
+  }
+
+  private search(kept: Map<number, number>, region: number, from: number, to: number, upTo: number): number {
+    for (let t = from; t <= Math.min(to, upTo); t++) if (this.roomy(t) && this.vacant(t * 2 * PLOT_LENGTH, (t + 1) * 2 * PLOT_LENGTH)) return this.keep(kept, region, t);
+    return upTo >= to ? this.keep(kept, region, -1) : -1;
+  }
+
+  private keep(kept: Map<number, number>, region: number, seat: number): number {
+    kept.set(region, seat);
+    return seat;
+  }
+
+  private firstPlace(region: number): number {
+    return region * REGION + APART + Math.floor(mulberry32(hashInts(this.seed, 605, region))() * (REGION - APART * 2));
   }
 
   /** The plot under a point given by its position relative to the road. */
@@ -239,8 +305,7 @@ export class Land {
    * Only what lies behind that place is looked at: to ask further ahead would lay kilometres of road at once.
    */
   private settled(twin: number): boolean {
-    const region = Math.floor(twin / REGION);
-    const first = region * REGION + APART + Math.floor(mulberry32(hashInts(this.seed, 605, region))() * (REGION - APART * 2));
+    const first = this.firstPlace(Math.floor(twin / REGION));
     if (twin < first || twin >= first + APART) return false;
     for (let t = first; t < twin; t++) if (this.roomy(t)) return false;
     return this.roomy(twin);

@@ -55,6 +55,8 @@ export class RoadDetail {
     vertexHead: `attribute vec2 dent; uniform float uTrack; ${WET.vertexHead}${ICE.vertexHead}${TAR.vertexHead}`,
     vertexBody: `${WET.vertexBody}${ICE.vertexBody}${TAR.vertexBody} float settle = smoothstep(uTrack * 0.5, uTrack * 0.9, distance((modelMatrix * vec4(position, 1.0)).xz, uCar.xz));
       transformed.y = mix(transformed.y, dent.y, settle);
+      // Stones and cracks, the only ones without a place in wetness, come up out of the road: a handful of them would appear at once.
+      if (wetness.x == 0.0 && wetness.y == 0.0) transformed.y -= 0.3 * settle;
       vColor.rgb *= mix(dent.x, 1.0, settle);`,
   });
 

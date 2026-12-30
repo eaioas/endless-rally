@@ -2,6 +2,7 @@ import type { Obstacle } from '../physics/car';
 import { clamp, hashInts, lerp, mulberry32, smoothstep } from '../core/rng';
 import { RING } from './canyon';
 import { HOUSES, type HouseKind } from './city';
+import { denProps } from './dens';
 import type { FindKind } from './deeds';
 import { PLOT_FROM } from './land';
 import { landMix, type HotLand, type LandLook, type LandMix } from './lands';
@@ -17,6 +18,7 @@ export type PropKind =
   | 'palm' | 'kapok' | 'treefern' | 'banana' | 'hibiscus' | 'cactus' | 'pear' | 'agave' | 'bones'
   | 'acacia' | 'baobab' | 'kopje' | 'termite' | 'aloe' | 'rondavel' | 'granary' | 'boma' | 'pots'
   | 'mouth' | 'ring' | 'boulder'
+  | 'nest' | 'burrow' | 'lodge' | 'gnawed'
   | 'toros' | 'berg' | 'bergGate' | 'schooner' | 'icebreaker' | 'wand' | 'sprig' | 'hole'
   | 'panel5' | 'ruin5' | 'panel9' | 'cinema' | 'store' | 'factory' | 'depot' | 'tank' | 'stack' | 'cooler' | 'ferris'
   | 'lastLight' | 'lantern' | 'lanternBent' | 'curb' | 'pavement' | 'sedan' | 'estate' | 'tram' | 'slabFence' | 'slabFallen' | 'swing' | 'rocketSlide' | 'pipes' | 'pipeGate' | 'crates' | 'gantry' | 'scrap'
@@ -726,5 +728,7 @@ export function roadsideProps(terrain: Terrain, stretch: number, rally = false, 
     add(index - 8, side * (hw + 11.5), 'tent', road.heading[index] - (Math.PI / 2) * side, 1.7, 2.6, 'solid', 5);
     add(index + 7, side * (hw + 6.2), 'banner', road.heading[index], 0.5, 2.4, 'breakable', 2);
   }
+  // Last of all: a nest needs a pole, and nobody digs under a house.
+  if (terrain.lands.varied) denProps(terrain, first, STRETCH, props);
   return props;
 }

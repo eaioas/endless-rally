@@ -12,6 +12,7 @@ import type { GroundPaint } from '../groundPaint';
 import { Debris } from './debris';
 import { Precipitation } from './precipitation';
 import { Rain } from './rain';
+import { Shelter } from './shelter';
 import { Motes, Puffs } from './puffs';
 import { Tracks } from './tracks';
 
@@ -35,7 +36,8 @@ export class Effects {
   private readonly sunLight = new Color();
   private readonly fillLight = new Color();
   private readonly tracks = new Tracks();
-  private readonly fall = new Precipitation();
+  private readonly shelter: Shelter;
+  private readonly fall: Precipitation;
   private readonly rain: Rain;
   /** Until when a sample of the rain falls, whatever the weather: somebody is choosing one in the settings. */
   private sampleUntil = 0;
@@ -56,7 +58,9 @@ export class Effects {
     private readonly world: World,
     private readonly paint: GroundPaint,
   ) {
-    this.rain = new Rain(world);
+    this.shelter = new Shelter(world);
+    this.fall = new Precipitation(this.shelter);
+    this.rain = new Rain(world, this.shelter);
     this.root.add(this.rain.root, this.tracks.mesh, this.hard.mesh, this.hot.mesh, this.puffs.mesh, this.motes.points, this.fall.group);
   }
 
@@ -90,11 +94,15 @@ export class Effects {
     }
     const winter = this.world.climate.winter(s);
     const sample = performance.now() < this.sampleUntil;
-    const wet = sample ? 1 : winter <= 0.5 && weather.dust <= 0.03 ? weather.fall * (1 - roof) : 0;
+    // Deep in a tunnel nothing is seen of the weather. From under a cliff one looks out into it, only the car stays dry.
+    const inside = this.world.terrain.canyon.roof(s);
+    const wet = sample ? 1 : winter <= 0.5 && weather.dust <= 0.03 ? weather.fall * (1 - inside) : 0;
+    if (wet > 0.02 || weather.fall > 0.02 || weather.dust > 0.03) this.shelter.update(s, camera.position);
     this.fall.update(dt, camera, weather, winter, light, dot);
-    this.fall.group.visible = this.motes.points.visible = roof < 0.5;
+    this.fall.group.visible = inside < 0.5;
+    this.motes.points.visible = roof < 0.5;
     air.uRain.value = wet;
-    this.rain.update(dt, camera, position, car, wet, light, dot * 190);
+    this.rain.update(dt, camera, position, car, wet, roof, light, dot * 190);
   }
 
   private wheels(dt: number, car: Car, dirt: CarDirt | null) {

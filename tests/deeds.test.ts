@@ -96,7 +96,7 @@ describe('события в дороге', () => {
     expect(every(finds)).toBeLessThan(10);
     const settled = every(villages) * (1 - empty / (long * seeds.length));
     expect(settled).toBeGreaterThan(8);
-    expect(settled).toBeLessThan(13);
+    expect(settled).toBeLessThan(11);
   });
 
   it('участок заноса длинный, каждый раз другой, и поворотов на нём хватает', () => {

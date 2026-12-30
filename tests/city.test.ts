@@ -94,8 +94,8 @@ describe('заброшенный город', () => {
         if (i % 6) continue;
         for (const a of life.cast) {
           kinds.add(a.kind);
-          expect(Math.hypot(a.x - car.position.x, a.z - car.position.z)).toBeGreaterThan(3);
-          expect(city.taken(a.x, a.z, w.routeAt(a.z))).toBe(false);
+          expect(Math.hypot(a.x - car.position.x, a.z - car.position.z), a.kind).toBeGreaterThan(a.habit ? 1.8 : 3);
+          expect(city.taken(a.x, a.z, w.routeAt(a.z)), a.kind).toBe(false);
         }
       }
     }

@@ -1,9 +1,11 @@
+import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { hashString } from '../src/core/rng';
 import { Rescue } from '../src/game/rescue';
 import { Company, VEHICLES } from '../src/modes/company';
 import { Car } from '../src/physics/car';
 import { CARS } from '../src/physics/cars';
+import { Shelter } from '../src/render/effects/shelter';
 import { STRETCH } from '../src/world/props';
 import { ROAD_STEP } from '../src/world/road';
 import { newSample } from '../src/world/terrain';
@@ -166,6 +168,32 @@ describe('мосты и водопады', () => {
     expect(world.roadState(middle, state).mud).toBe(0);
     expect(world.surfaceName(...beside(world, middle, 0))).toBe('planks');
     expect(free('мост 1', 'winter').surfaceName(...beside(world, middle, 0))).toMatch(/snow|ice/);
+  });
+
+  it('дождь не рисуется под скалой ещё до того, как туда заедешь', () => {
+    const world = free('водопад 1', 'summer', 'rain');
+    const { terrain } = world;
+    const l = terrain.crossings!.ledgesBetween(0, FAR).next().value!;
+    const shelter = new Shelter(world);
+    const { dryAt, dryWay, dryHalf } = shelter.uniforms;
+    const camera = new Vector3(12, 5, 7);
+    /** The same question as in the shader. */
+    const dry = (s: number, u: number, up: number) => {
+      const [x, z] = beside(world, s, u);
+      const d = new Vector3(x, terrain.road.at(terrain.road.y, s) + up, z).sub(camera).sub(dryAt.value);
+      const [along, across] = [d.x * dryWay.value.x + d.z * dryWay.value.y, d.x * dryWay.value.y - d.z * dryWay.value.x];
+      return d.y < 0 && Math.abs(along) < dryHalf.value.x && Math.abs(across) < dryHalf.value.y;
+    };
+    // From in front of it, from under it and from behind.
+    for (const s of [l.from - 90, l.from - 20, (l.from + l.to) / 2, l.to + 40]) {
+      shelter.update(s, camera);
+      for (let q = l.from; q <= l.to; q += 4) for (const u of [-4, 0, 4]) expect(dry(q, u, 3), `${s} ${q} ${u}`).toBe(true);
+      for (const q of [l.from - 9, l.to + 9]) expect(dry(q, 0, 3)).toBe(false);
+      // Beyond the falling water it rains.
+      expect(dry((l.from + l.to) / 2, -l.side * 11, 3)).toBe(false);
+    }
+    shelter.update(l.from - 400, camera);
+    expect(dry(l.from + 20, 0, 3)).toBe(false);
   });
 
   it('упавшую в ущелье машину возвращает на дорогу, а езду под гору не трогает', () => {

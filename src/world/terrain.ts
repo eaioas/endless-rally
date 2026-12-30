@@ -68,6 +68,7 @@ export class Terrain {
     this.city = new City(seed, this.road, this.lands, this.noise);
     this.crossings = varied ? new Crossings(seed, this.road, this.land, this.lands, this.canyon, (x, z) => this.hills(x, z), this.noise) : null;
     this.deeds = eventful ? new DeedPlan(seed, this.road, this.land, this.lands, this.canyon, this.crossings, (x, z) => this.natural(x, z)) : null;
+    this.land.vacant = (a, b) => !this.crossings?.busy(a - 60, b + 60) && !this.deeds?.occupied(a, b);
     this.relief = new RoadRelief(seed, this.noise, this.noise2, RELIEFS[relief]);
   }
 

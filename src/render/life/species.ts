@@ -1,7 +1,21 @@
 import { BoxGeometry, ConeGeometry, IcosahedronGeometry, type BufferGeometry } from 'three';
 import { bar, merge, paint, taper } from '../shapes';
+import { coldSpecies, type ColdName } from './coldSpecies';
+import { homeSpecies, type HomeName } from './homeSpecies';
+import { hotSpecies, type HotName } from './hotSpecies';
+import { plainSpecies, type PlainName } from './plainSpecies';
+import { waterSpecies, type WaterName } from './waterSpecies';
+import { woodSpecies, type WoodName } from './woodSpecies';
 
-export type SpeciesName = 'deer' | 'fox' | 'hare' | 'cow' | 'sheep' | 'camel' | 'elephant' | 'monkey' | 'goat' | 'bear' | 'seal' | 'giraffe' | 'zebra' | 'antelope' | 'lion' | 'lioness';
+type OldName = 'deer' | 'fox' | 'hare' | 'cow' | 'sheep' | 'camel' | 'elephant' | 'monkey' | 'goat' | 'bear' | 'seal' | 'giraffe' | 'zebra' | 'antelope' | 'lion' | 'lioness';
+export type SpeciesName = OldName | WoodName | PlainName | WaterName | HotName | ColdName | HomeName;
+
+/** A part that turns by itself. */
+export interface Joint {
+  shape: BufferGeometry;
+  /** Where it is fixed to the body. */
+  at: [number, number, number];
+}
 
 export interface Species {
   body: BufferGeometry;
@@ -13,14 +27,25 @@ export interface Species {
   shy: number;
   /** Bounding gait instead of a trot. */
   leap: number;
+  /** Neck and head; `down` = how far they turn until the mouth is at the ground. */
+  head?: Joint & { down: number };
+  tail?: Joint;
+  /** How deep it lies in the water, metres; without it as deep as its legs are long. */
+  draught?: number;
+  /** The left eye, measured from the neck: those that give the light of a lamp back at night. */
+  shine?: [number, number, number];
+  /** The left wing, spread; the other one is its mirror image. Only seen in flight. */
+  wing?: Joint;
+  /** Colours of the coat, one for each animal. */
+  coats?: number[];
 }
 
 export const box = (w: number, h: number, l: number, x: number, y: number, z: number, c: number) => paint(new BoxGeometry(w, h, l).translate(x, y, z), c);
 const legs = (x: number, y: number, z: number): [number, number, number][] => [[x, y, z], [-x, y, z], [x, y, -z], [-x, y, -z]];
 const leg = (w: number, h: number, c: number, hoof: number) => merge([box(w, h, w, 0, -h / 2, 0, c), box(w * 1.1, h * 0.14, w * 1.2, 0, -h * 0.94, 0.01, hoof)]);
 
-/** Low-poly animals: a body and one leg that is drawn four times and swung. */
-export function makeSpecies(): Record<SpeciesName, Species> {
+/** Low-poly animals: a body and one leg that is drawn four times and swung. Each is made when the first of its kind is met. */
+function oldSpecies(): Record<OldName, () => Species> {
   const deer = 0xa9703f;
   const fox = 0xd9702b;
   const camel = 0xc99a5e;
@@ -43,7 +68,7 @@ export function makeSpecies(): Record<SpeciesName, Species> {
     bar([0.5, 0.1, -1.25], [0.72, 0.12, -1.05], 0.06, 0x5f3a20),
   ];
   return {
-    deer: {
+    deer: () => ({
       body: merge([
         taper(0.82, 1.3, [0.2, 0.55, -0.62], [0.17, 0.5, -0.58], deer),
         box(0.36, 0.1, 1.0, 0, 0.84, 0, 0xe4cda6),
@@ -62,8 +87,8 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 12,
       shy: 34,
       leap: 0.45,
-    },
-    fox: {
+    }),
+    fox: () => ({
       body: merge([
         taper(0.3, 0.52, [0.11, 0.3, -0.32], [0.09, 0.28, -0.3], fox),
         box(0.16, 0.05, 0.5, 0, 0.31, 0, 0xf5ecdd),
@@ -78,8 +103,8 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 9.5,
       shy: 27,
       leap: 0.14,
-    },
-    hare: {
+    }),
+    hare: () => ({
       body: merge([
         paint(new IcosahedronGeometry(0.19, 0).scale(0.8, 0.85, 1.25).translate(0, 0.24, -0.04), 0xffffff),
         paint(new IcosahedronGeometry(0.11, 0).translate(0, 0.38, 0.2), 0xffffff),
@@ -91,8 +116,8 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 8.5,
       shy: 20,
       leap: 0.34,
-    },
-    cow: {
+    }),
+    cow: () => ({
       body: merge([
         taper(0.62, 1.36, [0.34, 0.85, -0.85], [0.3, 0.8, -0.82], 0xf2ece0),
         box(0.64, 0.42, 0.6, 0.01, 1.12, -0.3, 0x3a302b),
@@ -108,8 +133,8 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 4,
       shy: 7,
       leap: 0.03,
-    },
-    sheep: {
+    }),
+    sheep: () => ({
       body: merge([
         paint(new IcosahedronGeometry(0.42, 1).scale(0.85, 0.8, 1.25).translate(0, 0.68, 0), 0xf7f3e8),
         box(0.2, 0.26, 0.3, 0, 0.82, 0.58, 0x3d3632),
@@ -121,8 +146,8 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 5,
       shy: 9,
       leap: 0.1,
-    },
-    camel: {
+    }),
+    camel: () => ({
       body: merge([
         taper(1.25, 1.95, [0.36, 0.95, -0.95], [0.26, 0.85, -0.85], camel),
         ...[0.42, -0.38].map((z) => paint(new IcosahedronGeometry(0.36, 0).scale(0.7, 1.15, 0.85).translate(0, 2.05, z), 0xb98a50)),
@@ -142,8 +167,8 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 5,
       shy: 8,
       leap: 0.05,
-    },
-    elephant: {
+    }),
+    elephant: () => ({
       body: merge([
         taper(1.25, 2.75, [0.72, 1.3, -1.35], [0.52, 1.05, -1.15], grey),
         taper(1.9, 2.95, [0.42, 2.05, 1.2], [0.36, 1.9, 1.15], grey),
@@ -163,8 +188,8 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 5.5,
       shy: 17,
       leap: 0.02,
-    },
-    monkey: {
+    }),
+    monkey: () => ({
       body: merge([
         taper(0.3, 0.72, [0.14, 0.16, -0.2], [0.12, 0.24, -0.06], fur),
         paint(new IcosahedronGeometry(0.17, 0).translate(0, 0.86, 0.14), fur),
@@ -178,8 +203,8 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 7.5,
       shy: 24,
       leap: 0.3,
-    },
-    bear: {
+    }),
+    bear: () => ({
       body: merge([
         // Higher behind than in front, with a long neck: that is how one tells it from a brown one.
         taper(0.72, 1.5, [0.46, 0.35, -1.15], [0.36, 0.25, -0.98], cream),
@@ -196,8 +221,8 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 8,
       shy: 34,
       leap: 0.12,
-    },
-    seal: {
+    }),
+    seal: () => ({
       body: merge([
         // Fat in the middle, thin at both ends, head up.
         taper(0.02, 0.46, [0.3, 0.42, -0.45], [0.2, 0.36, -0.4], 0x9aa3a8),
@@ -212,8 +237,8 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 3,
       shy: 24,
       leap: 0.07,
-    },
-    giraffe: {
+    }),
+    giraffe: () => ({
       body: merge([
         // The back falls away from the shoulders, and the neck is longer than the legs.
         taper(1.95, 2.95, [0.36, 0.8, -0.8], [0.26, 0.78, -0.62], sand),
@@ -234,9 +259,9 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 9,
       shy: 26,
       leap: 0.12,
-    },
+    }),
     // Both lie like the ones in front of old museums. They have seen cars before.
-    lion: {
+    lion: () => ({
       body: merge([
         ...cat(tawny),
         paint(new IcosahedronGeometry(0.42, 1).scale(1, 1.1, 0.72).translate(0, 0.86, 0.56), 0x8a4d26),
@@ -247,16 +272,16 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 0,
       shy: 0,
       leap: 0,
-    },
-    lioness: {
+    }),
+    lioness: () => ({
       body: merge(cat(0xd8ab6a)),
       leg: paw(0xd8ab6a),
       hips: [[0.2, 0.15, 0.7], [-0.2, 0.15, 0.7], [0.31, 0.15, -0.6], [-0.31, 0.15, -0.6]],
       run: 0,
       shy: 0,
       leap: 0,
-    },
-    zebra: {
+    }),
+    zebra: () => ({
       body: merge([
         taper(0.78, 1.42, [0.28, 0.7, -0.72], [0.23, 0.66, -0.68], white),
         taper(1.15, 1.85, [0.15, 0.85, 0.42], [0.1, 1.12, 0.78], white),
@@ -277,8 +302,8 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 11,
       shy: 28,
       leap: 0.22,
-    },
-    antelope: {
+    }),
+    antelope: () => ({
       body: merge([
         taper(0.66, 1.04, [0.15, 0.44, -0.48], [0.13, 0.4, -0.44], impala),
         box(0.27, 0.1, 0.8, 0, 0.67, 0, 0xf6ead2),
@@ -295,8 +320,8 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 13,
       shy: 34,
       leap: 0.75,
-    },
-    goat: {
+    }),
+    goat: () => ({
       body: merge([
         taper(0.5, 0.98, [0.22, 0.48, -0.5], [0.17, 0.42, -0.46], 0xe9e2d2),
         box(0.26, 0.26, 0.5, 0, 0.5, 0.05, 0xd8cdb6),
@@ -312,6 +337,9 @@ export function makeSpecies(): Record<SpeciesName, Species> {
       run: 7,
       shy: 10,
       leap: 0.3,
-    },
+    }),
   };
 }
+
+/** How to make one of every kind. */
+export const SPECIES: Record<SpeciesName, () => Species> = { ...oldSpecies(), ...woodSpecies, ...plainSpecies, ...waterSpecies, ...hotSpecies, ...coldSpecies, ...homeSpecies };

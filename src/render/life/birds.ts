@@ -8,6 +8,7 @@ import { weave } from '../atmosphere';
 import { merge, paint } from '../shapes';
 import { box } from './species';
 import { Troupe } from './troupe';
+import { wildLand } from './wild';
 
 export interface Bird {
   x: number;
@@ -46,6 +47,10 @@ export class Birds extends Troupe {
   private readonly eagles: InstancedMesh;
   private nest = -Infinity;
   private readonly touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0, rains: 0 };
+  /** Geese on their way south or back: where the first one flies, and how long until the next ones come. */
+  private readonly wedge = { x: 0, z: 0, way: 0, left: 0, wait: 25, many: 0 };
+  /** Raised when geese pass overhead: they are heard. */
+  honk: { x: number; z: number } | null = null;
   /** They sleep under the roof of the next tunnel and leave it in front of the car. */
   private colony: Tunnel | null = null;
   private bats: { s: number; u: number; h: number; flown: number; beat: number }[] = [];
@@ -115,6 +120,36 @@ export class Birds extends Troupe {
       this.m.compose(this.p.set(road.at(road.x, b.s) + Math.cos(h) * b.u - this.base.x, road.at(road.y, b.s) + b.h, road.at(road.z, b.s) - Math.sin(h) * b.u - this.base.z), this.q.setFromEuler(this.e.set(0, h, Math.sin(time * 5 + b.beat) * 0.5)), this.s.setScalar(1.35));
       this.bright.flying.setMatrixAt(drawn, this.m);
       this.bright.flying.setColorAt(drawn++, out ? DUSK : FUR);
+    }
+    return drawn;
+  }
+
+  /** In autumn and in spring a wedge of geese crosses the road every other minute, high above it. */
+  private migrate(dt: number, car: Car, time: number, s: number, drawn: number): number {
+    const { wedge: w } = this;
+    const { climate, terrain } = this.world;
+    if (w.left <= 0) {
+      w.wait -= dt;
+      if (w.wait > 0) return drawn;
+      w.wait = 70 + Math.random() * 90;
+      const season = climate.seasonAt(s);
+      if ((season !== 'autumn' && season !== 'spring') || !wildLand(terrain.lands.at(s))) return drawn;
+      // From one side to the other, ahead of the car.
+      const side = Math.random() < 0.5 ? 1 : -1;
+      w.many = 9 + Math.floor(Math.random() * 7);
+      w.way = -side * (Math.PI / 2) + (season === 'autumn' ? -0.5 : 0.5) * side;
+      Object.assign(w, { x: car.position.x + side * 150, z: car.position.z + 70 + car.velocity.length() * 8.5, left: 26 });
+    }
+    w.left -= dt;
+    const [sin, cos] = [Math.sin(w.way), Math.cos(w.way)];
+    w.x += sin * 14 * dt;
+    w.z += cos * 14 * dt;
+    if (w.left < 23 && Math.sin(time * 1.1) > 0.985) this.honk = { x: w.x, z: w.z };
+    for (let i = 0; i < w.many && drawn < 70; i++) {
+      const row = Math.ceil(i / 2);
+      const [back, left] = [row * 4.4, (i % 2 ? 1 : -1) * row * 3.6 + Math.sin(time * 0.7 + i) * 0.4];
+      this.m.compose(this.p.set(w.x - sin * back + cos * left - this.base.x, car.position.y + 29 + Math.sin(time * 0.6 + i) * 0.7, w.z - cos * back - sin * left - this.base.z), this.q.setFromEuler(this.e.set(0, w.way, 0)), this.s.setScalar(4.4));
+      this.flying.setMatrixAt(drawn++, this.m);
     }
     return drawn;
   }
@@ -190,6 +225,7 @@ export class Birds extends Troupe {
         }
       }
     }
+    if (this.world.terrain.lands.varied && !hidden && dt > 0) flew = this.migrate(dt, car, time, s, Math.min(flew, 70));
     this.flush(this.flying, Math.min(flew, 70));
     this.flush(this.sitting, Math.min(sat, 60));
     this.flush(this.bright.flying, Math.min(brightFlew, 60));

@@ -2,7 +2,7 @@ import { Color, Quaternion, Vector3 } from 'three';
 import { Sound } from '../audio/sound';
 import { Controls, type Action } from '../core/input';
 import { Pacer } from '../core/pacer';
-import { clamp } from '../core/rng';
+import { clamp, lerp } from '../core/rng';
 import { QUALITIES, loadAlbum, loadSettings, loadStats, saveSettings, saveSight, saveStats, type Quality, type TimeOption } from '../core/save';
 import { TouchControls, isTouchDevice } from '../core/touch';
 import { ALBUM, albumEntry } from '../modes/album';
@@ -38,6 +38,7 @@ import { Photographer } from './photo';
 import { goFullScreen, onTap, touchHint, wakeTilt } from './phone';
 import { Rescue } from './rescue';
 import { Scout, type Sight } from './scout';
+import { inTheWay } from '../render/life/habits';
 import { surroundings } from './surroundings';
 import { createSession, disposeSession, type Session, type SessionOptions } from './session';
 import { TimedRun } from './timedRun';
@@ -566,6 +567,7 @@ export class Game {
     if (dt > 0) {
       this.company(dt);
       life.update(dt, car, mood.dark, weather.storm, { hour: this.morning(), calm: clamp(1.3 - weather.cloud * 1.6 - weather.wind - season.winter * 0.5, 0, 1), wind: weather.wind });
+      this.hear();
     }
     timed?.draw(shown.position, this.s);
     this.session.free?.draw(shown.position, shown.rotation, car, this.s, this.state !== 'menu');
@@ -633,6 +635,21 @@ export class Game {
     free.listen(life.railway!.near, life.fireworks!.bangs, this.state === 'drive');
   }
 
+  /** The animals around: each is heard from where it stands. */
+  private hear() {
+    const { life, car } = this.session;
+    if (!life.cries.length) return;
+    const { x, z } = this.shown.position;
+    const look = this.chase.direction;
+    for (const c of life.cries) {
+      const [dx, dz] = [c.x - x, c.z - z];
+      const far = Math.hypot(dx, dz);
+      // Left of where one looks is the left ear.
+      this.sound.cry(c.voice, far, clamp((-(dx * look.z - dz * look.x) / Math.max(far, 1) / Math.max(0.2, Math.hypot(look.x, look.z))) * 0.9, -0.9, 0.9), c.level, car.velocity.length());
+    }
+    life.cries.length = 0;
+  }
+
   /** The hour for the balloons: where the day stands still at noon, the morning lasts. */
   private morning(): number {
     return this.air.hour === HOURS.day ? 9 : this.air.hour;
@@ -640,8 +657,12 @@ export class Game {
 
   /** A new page of the album: one more picture is drawn before the usual one, so nothing flickers. */
   private collect(sight: Sight) {
-    const { world } = this.session;
-    const developing = this.photographer.take(this.stage, sight, this.shown.position, this.chase.direction, (x, z) => world.height(x, z), (x, z) => world.crowded(x, z, 2.4));
+    const { world, life } = this.session;
+    life.pose(true);
+    // Nothing solid at the lens nor halfway to what is photographed.
+    const between = (x: number, z: number) => [1, 0.72, 0.45].some((k) => inTheWay(world, lerp(sight.target.x, x, k), lerp(sight.target.z, z, k), 0.4));
+    const developing = this.photographer.take(this.stage, sight, this.shown.position, this.chase.direction, (x, z) => world.height(x, z), (x, z) => world.crowded(x, z, 2.4) || between(x, z));
+    life.pose(false);
     this.album.add(sight.id);
     const { id } = sight;
     const entry = albumEntry(id);

@@ -320,6 +320,15 @@ export class DeedPlan {
     }
   }
 
+  /** Would houses between two places stand in the way of something? Slow cars may drive through a village, but not start or stop in it. */
+  occupied(a: number, b: number): boolean {
+    for (const d of this.between(a - 30, b + 30)) {
+      if (d.kind === 'dust') continue;
+      if (d.kind !== 'traffic' || (d.from < b + 30 && d.from + 60 > a - 30) || (d.to > a - 30 && d.to - 50 < b + 30)) return true;
+    }
+    return this.findsBetween(a - 70, b + 70).length > 0;
+  }
+
   private bend(s: number): number {
     return this.road.curvature[Math.max(0, Math.round(s / ROAD_STEP))];
   }
@@ -353,7 +362,7 @@ export class DeedPlan {
     const { land } = this;
     for (const _ of this.canyon.near(a - 20, b + 20)) return false;
     if (this.crossings?.busy(a, b)) return false;
-    for (let k = Math.floor(a / PLOT_LENGTH); k <= Math.floor(b / PLOT_LENGTH); k++) if (land.plot(k, 1) === 'village' || land.plot(k, -1) === 'village') return false;
+    for (let k = Math.floor(a / PLOT_LENGTH); k <= Math.floor(b / PLOT_LENGTH); k++) if (land.origin(k, 1) === 'village' || land.origin(k, -1) === 'village') return false;
     for (const f of land.fordsNear((a + b) / 2, (b - a) / 2 + 20)) if (f.s > a - 16 && f.s < b + 16) return false;
     return true;
   }

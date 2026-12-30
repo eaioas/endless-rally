@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { loadAlbum, loadPhoto, saveSight } from '../src/core/save';
 import { ALBUM, GROUPS, albumEntry } from '../src/modes/album';
+import { SHOTS, SWARMS } from '../src/game/scout';
+import { SPECIES } from '../src/render/life/species';
 import { propParts } from '../src/render/propShapes';
 import { Climate } from '../src/world/climate';
 import { FINDS } from '../src/world/deeds';
@@ -18,6 +20,14 @@ describe('альбом', () => {
       expect(e.name && e.hint).toBeTruthy();
     }
     expect(albumEntry('piano').name).toBe('Рояль в поле');
+  });
+
+  it('у зверей свой раздел по краям, и каждую страницу есть кому заполнить', () => {
+    const pages = ALBUM.filter((e) => e.group === 'beasts');
+    expect(new Set(pages.map((e) => e.part))).toEqual(new Set(['Перелески', 'Степь', 'Озёрный край', 'Тайга', 'Красные скалы', 'Пустыня', 'Джунгли', 'Саванна', 'Каньон', 'Замёрзшее море', 'Заброшенный город', 'Деревни']));
+    const shots = Object.values(SHOTS).map(([page]) => page);
+    expect(new Set([...shots, ...SWARMS, 'cityCat', 'cityDogs'])).toEqual(new Set(pages.map((e) => e.id)));
+    for (const kind of Object.keys(SHOTS)) expect(Object.keys(SPECIES)).toContain(kind);
   });
 
   it('помнит найденное и фото, а чужие данные вместо фото не показывает', () => {

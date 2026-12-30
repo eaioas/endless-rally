@@ -77,6 +77,27 @@ describe('посёлки', () => {
     expect(plans.size).toBeGreaterThanOrEqual(7);
   });
 
+  it('поздний посёлок не занимает чужого места и не стоит вплотную к соседу', () => {
+    let late = 0;
+    for (const seed of [1, 2, 3, 4]) {
+      const { land, deeds, crossings } = new Terrain(seed, 'country', true, true);
+      let last = -Infinity;
+      for (let k = 2; k < 1000; k += 2) {
+        if (land.plot(k, 1) !== 'village') continue;
+        const [a, b] = [k * STRETCH, (k + 2) * STRETCH];
+        expect(a - last).toBeGreaterThan(1500);
+        last = a;
+        if (land.origin(k, 1) === 'village') continue;
+        late++;
+        expect(land.plot(k, -1)).toBe('village');
+        expect(crossings!.busy(a, b)).toBe(false);
+        for (const f of deeds!.finds) expect(f.s > a - 60 && f.s < b + 60, `${seed} ${a}`).toBe(false);
+        for (const d of deeds!.list) if (d.kind !== 'dust' && d.kind !== 'traffic') expect(d.from < b && d.to > a, `${seed} ${a} ${d.kind}`).toBe(false);
+      }
+    }
+    expect(late).toBeGreaterThan(8);
+  });
+
   it('на дороге ничего не стоит ни в одно время года, а жизнь там разная', () => {
     let checked = 0;
     // One road alone has only a few of them.

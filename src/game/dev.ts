@@ -1,6 +1,10 @@
+import { Matrix4, Vector3 } from 'three';
 import type { AssistLevel } from '../physics/assists';
 import type { CarInput } from '../physics/car';
+import { air } from '../render/atmosphere';
 import type { View } from '../render/camera';
+import { does, type Doing } from '../render/life';
+import type { SpeciesName } from '../render/life/species';
 import type { DeedKind } from '../world/deeds';
 import type { ReliefName } from '../world/relief';
 import type { Season, WeatherKind } from '../world/climate';
@@ -87,6 +91,40 @@ export class Dev {
     } else at = deeds.list.filter((d) => d.kind === kind)[n].from;
     this.scene({ ...scene, s: at - back });
     return { at: Math.round(at), ...this.info() };
+  }
+
+  /** Puts the car before the n-th place where such an animal lives: `rally.dev.beast('boar')`, or does something: `rally.dev.beast('bison', 0, 80, {}, 'cross')`. A road with much of its country has to be chosen. */
+  beast(kind: SpeciesName, n = 0, back = 45, o: Scene = {}, doing?: Doing) {
+    const { game } = this;
+    const scene = { lively: true, deeds: true, drive: 0.1, ...o };
+    this.scene({ ...scene, s: 300 });
+    let k = 1;
+    for (let left = n; left >= 0; left--) k = k < 0 ? -1 : game.session.life.find(kind, k + 1, game.air.mood.dark, doing);
+    if (k < 0) return null;
+    this.scene({ ...scene, s: k * 128 });
+    const near = game.session.life.cast.filter((a) => a.kind === kind && does(a, doing)).map((a) => game.session.world.progress(a.x, a.z));
+    const at = Math.min(...near.filter((s) => s > k * 128 - 40));
+    this.scene({ ...scene, s: at - back });
+    return { at: Math.round(at), ...this.info() };
+  }
+
+  /** Looks at one animal with the sun behind the lens and draws that. away = metres from it, high = height of the lens, turn = walks around it. */
+  portrait(kind: SpeciesName, { n = 0, away = 5, high = 1.2, turn = 0, lens = 40, aim = 0.6, doing }: { n?: number; away?: number; high?: number; turn?: number; lens?: number; aim?: number; doing?: Doing } = {}) {
+    const { game } = this;
+    const { life, world, car } = game.session;
+    const list = life.cast.filter((a) => a.kind === kind && !a.gone && does(a, doing)).sort((a, b) => Math.hypot(a.x - car.position.x, a.z - car.position.z) - Math.hypot(b.x - car.position.x, b.z - car.position.z));
+    const a = list[n];
+    if (!a) return null;
+    const { camera } = game.chase;
+    const way = Math.atan2(air.uSunDir.value.x, air.uSunDir.value.z) + turn;
+    camera.position.set(a.x + Math.sin(way) * away, 0, a.z + Math.cos(way) * away);
+    camera.position.y = Math.max(world.height(camera.position.x, camera.position.z) + 0.35, a.y + high);
+    camera.fov = lens;
+    camera.updateProjectionMatrix();
+    // By hand: the camera hangs in a world that is moved about.
+    camera.quaternion.setFromRotationMatrix(new Matrix4().lookAt(camera.position, new Vector3(a.x, a.y + aim, a.z), camera.up));
+    game.stage.render(camera, camera.position, camera.position);
+    return { kind, x: Math.round(a.x), z: Math.round(a.z), act: a.habit?.act };
   }
 
   /** Plays on for some seconds. With `keys` the car is driven by these inputs instead of the autopilot. */

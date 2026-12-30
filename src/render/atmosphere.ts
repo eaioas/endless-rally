@@ -245,8 +245,17 @@ const SOFT_EDGE = ShaderChunk.lights_fragment_begin.replace(
 /** The filter of three.js turns its five looks by random angles, which leaves grain on every edge. Always the same angle gives a clean soft line. */
 const CALM_SHADOW = ShaderChunk.shadowmap_pars_fragment.replaceAll('interleavedGradientNoise( gl_FragCoord.xy ) * PI2', '0.9');
 
+/**
+ * With smooth edges the graphics card asks for the colour in the middle of a pixel even where the triangle covers only its corner. For a road seen
+ * along the horizon that is far outside of the triangle, and out came single dark blue dots which blinked. `centroid` stays inside.
+ */
+const INSIDE = {
+  vertex: ShaderChunk.color_pars_vertex.replace('varying', 'centroid varying'),
+  fragment: ShaderChunk.color_pars_fragment.replace('varying', 'centroid varying'),
+};
+
 const HEAD = /* glsl */ `
-varying vec3 vAirView;
+centroid varying vec3 vAirView;
 uniform vec3 uSunDir;
 uniform vec3 uHazeSun;
 uniform vec2 uValley;
@@ -283,7 +292,8 @@ export function weave<T extends Material>(material: T, o: WeaveOptions = {}): T 
       transformed.x += (sin(uTime * 1.25 + phase) + 0.4 * sin(uTime * 3.1 + phase * 2.0)) * gust;
       transformed.z += cos(uTime * 1.05 + phase * 2.0) * gust;`;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vAirView;\nuniform float uTime;\nuniform float uWind;\nuniform vec3 uCar;\nuniform float uEdge;\n${o.vertexHead ?? ''}`)
+      .replace('#include <common>', `#include <common>\ncentroid varying vec3 vAirView;\nuniform float uTime;\nuniform float uWind;\nuniform vec3 uCar;\nuniform float uEdge;\n${o.vertexHead ?? ''}`)
+      .replace('#include <color_pars_vertex>', INSIDE.vertex)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${o.sway ? sway : ''}\n${o.vertexBody ?? ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>
         ${o.far ? '' : `float brink = smoothstep(uEdge * 0.84, uEdge, length(mvPosition.xyz));
@@ -294,6 +304,7 @@ export function weave<T extends Material>(material: T, o: WeaveOptions = {}): T 
         vAirView = mvPosition.xyz;`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${HEAD}\n${o.fragmentHead ?? ''}`)
+      .replace('#include <color_pars_fragment>', INSIDE.fragment)
       .replace('#include <lights_fragment_begin>', SOFT_EDGE)
       .replace('#include <shadowmap_pars_fragment>', CALM_SHADOW)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${o.fragmentColor ?? ''}`)

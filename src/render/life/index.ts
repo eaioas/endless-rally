@@ -2,22 +2,30 @@ import { Color, Group, Vector3 } from 'three';
 import { clamp, hashInts, lerp, mulberry32 } from '../../core/rng';
 import type { Company } from '../../modes/company';
 import type { Car } from '../../physics/car';
-import { HOT } from '../../world/lands';
+import type { Weather } from '../../world/climate';
+import { HOT, type HotLand } from '../../world/lands';
 import { STRETCH, TILE, crowdSpot } from '../../world/props';
 import { PEN, PLACE, festive, penSide, settlementAt } from '../../world/settlement';
 import { newSample } from '../../world/terrain';
 import type { World } from '../../world/world';
 import { Animals, type Animal } from './animals';
 import { Balloons } from './balloons';
+import { Butterflies } from './butterflies';
+import type { Cry } from './calls';
 import { Birds, GULL, PARROTS, PIGEON } from './birds';
 import { Crowd, SHIRTS, type Person } from './crowd';
 import { Fireworks } from './fireworks';
+import { cubsBeside, settleHeights, settleHotLand, settleIce, settleStreets } from './farlands';
+import type { Act } from './habits';
 import { Railway } from './railway';
 import { Sails } from './sails';
 import { Smoke } from './smoke';
 import type { SpeciesName } from './species';
 import { Traffic } from './traffic';
 import { forget } from './troupe';
+import { season4, settler, type Settling } from './settler';
+import { settleWild, stays, wildLand } from './wild';
+import { settleYards } from './yards';
 
 /** Stretches of road ahead of the car that are already inhabited. */
 const AHEAD = 3;
@@ -30,6 +38,19 @@ export interface Skies {
   wind: number;
 }
 
+function nearest<T extends { x: number; z: number }>(list: readonly T[], x: number, z: number, fits: (one: T) => boolean = () => true): T | null {
+  let [best, least]: [T | null, number] = [null, Infinity];
+  for (const one of list) {
+    const d = Math.hypot(one.x - x, one.z - z);
+    if (d < least && fits(one)) [best, least] = [one, d];
+  }
+  return best;
+}
+
+/** What one can ask for in the console: an occupation, or a way over the road. */
+export type Doing = Act | 'cross';
+export const does = (a: Animal, doing?: Doing) => !doing || (doing === 'cross' ? a.habit?.crossing !== undefined : a.habit?.act === doing);
+
 /** Animals, birds, windmill sails and spectators. Purely for the eye: nothing here can be hit. */
 export class Life {
   readonly root = new Group();
@@ -39,6 +60,8 @@ export class Life {
   private readonly crowd: Crowd;
   private readonly sails: Sails;
   private readonly smoke: Smoke;
+  /** Only where there may be a jungle. */
+  private readonly butterflies: Butterflies | null = null;
   /** Only in a free drive with events. */
   readonly traffic: Traffic | null = null;
   readonly railway: Railway | null = null;
@@ -48,6 +71,8 @@ export class Life {
   private readonly stretches = new Set<number>();
   private readonly g = newSample();
   private time = 0;
+  private dark = 0;
+  private readonly sky: Weather = { fall: 0, fog: 0, cloud: 0, wind: 0, storm: 0, dust: 0 };
 
   constructor(
     private readonly world: World,
@@ -62,6 +87,10 @@ export class Life {
     this.sails = new Sails(world, this.base);
     this.smoke = new Smoke(world, this.base);
     this.root.add(this.animals.root, this.birds.root, this.crowd.root, this.sails.root, this.smoke.root);
+    if (world.terrain.lands.varied) {
+      this.butterflies = new Butterflies(world, this.base);
+      this.root.add(this.butterflies.root);
+    }
     if (company) {
       this.traffic = new Traffic(world, this.base);
       this.railway = new Railway(world, this.base);
@@ -73,12 +102,14 @@ export class Life {
 
   update(dt: number, car: Car, dark: number, storm: number, skies?: Skies) {
     this.time += dt;
+    this.dark = dark;
     const { x, z } = car.position;
     const here = Math.floor(this.world.terrain.road.indexAtZ(z) / STRETCH);
     for (const k of this.stretches) {
       if (k >= here - 1 && k <= here + AHEAD) continue;
       this.stretches.delete(k);
       for (const list of [this.animals.list, this.birds.list, this.crowd.list]) forget(list, k);
+      if (this.butterflies) forget(this.butterflies.list, k);
     }
     for (let k = Math.max(0, here - 1); k <= here + AHEAD; k++) {
       if (this.stretches.has(k)) continue;
@@ -87,9 +118,17 @@ export class Life {
     }
     this.base.set(Math.round(x / 64) * 64, 0, Math.round(z / 64) * 64);
     if (this.company && skies) this.meet(dt, x, z, dark, storm, skies);
+    this.animals.hour.night = dark > 0.55;
+    this.animals.hour.season = this.world.climate.seasonAt(this.world.routeAt(z));
     this.animals.update(dt, car, this.time, this.company?.herd?.beasts ?? []);
     this.birds.update(dt, car, this.time, dark > 0.6 || storm > 0.5);
+    if (this.birds.honk) {
+      this.cries.push({ voice: 'honk', ...this.birds.honk, level: 1.3 });
+      this.birds.honk = null;
+    }
     this.crowd.update(dt, car, this.time);
+    if (this.butterflies?.list.length) this.butterflies.update(dt, car, this.time, dark > 0.5 || this.world.climate.weather(this.world.routeAt(z), this.sky).fall > 0.3);
+    else this.butterflies?.rest();
     this.sails.update(x, z, this.time);
     this.smoke.update(x, z, this.time, dark);
   }
@@ -120,6 +159,27 @@ export class Life {
       }
     }
     this.fireworks!.update(dt, feast, x, z);
+  }
+
+  /** What the animals around have said since somebody listened last; whoever listens empties it. */
+  get cries(): Cry[] {
+    return this.animals.cries;
+  }
+
+  /** The nearest parrot that still sits in its bush. */
+  parrot(x: number, z: number): { x: number; y: number; z: number } | null {
+    return nearest(this.birds.list, x, z, (b) => b.up === 0 && b.hue !== undefined && b.hue < PARROTS.length);
+  }
+
+  /** The nearest butterfly, if they are out. */
+  butterfly(x: number, z: number): { x: number; y: number; z: number } | null {
+    const one = this.butterflies?.out ? nearest(this.butterflies.list, x, z) : null;
+    return one && { x: one.x, y: this.world.height(one.x, one.z) + one.y, z: one.z };
+  }
+
+  /** For a photograph nobody looks into the light: so close to them it would blind the lens. */
+  pose(on: boolean) {
+    this.animals.blink(on);
   }
 
   /** How close the nearest cheering crowd is, 0..1, for the sound. */
@@ -165,6 +225,8 @@ export class Life {
   /** Lions on their rock: he on top of it, his wives on the ledges. Only some rocks are taken, and only those one can see from the road. */
   private pride(k: number) {
     const { world } = this;
+    const here = this.settling(k);
+    const tools = settler(here, season4(here), 853);
     const { road } = world.terrain;
     const [a, b] = [k * STRETCH, (k + 1) * STRETCH];
     const seen = new Set<string>();
@@ -187,7 +249,9 @@ export class Life {
             const [wx, wz] = [p.x + (x * c + z * s) * p.scale, p.z + (z * c - x * s) * p.scale];
             // He looks at the road, or nearly; they lie along their ledges.
             const look = kind === 'lion' ? Math.atan2(road.x[at] - wx, road.z[at] - wz) + (rng() - 0.5) * 1.5 : Math.atan2(wx - p.x, wz - p.z) + (rng() < 0.5 ? 1 : -1) * (1.3 + rng() * 0.4);
-            this.animals.list.push({ kind, x: wx, z: wz, y: p.y + y * p.scale, heading: look, out: look, fear: 0, gait: 0, pace: 0, size: lerp(1.05, 1.25, rng()), mood: rng() * 10, stretch: k, tame: true });
+            const lion: Animal = { kind, x: wx, z: wz, y: p.y + y * p.scale, heading: look, out: look, fear: 0, gait: 0, pace: 0, size: lerp(1.05, 1.25, rng()), mood: rng() * 10, stretch: k, tame: true };
+            this.animals.list.push(lion);
+            if (kind === 'lioness') cubsBeside(lion, k, world.seed, (cub, at, y, dice) => tools.push(cub, dice() < 0.5 ? 'sit' : 'rest', at, look, dice, { y, heading: look + (dice() - 0.5) * 2, tame: true, size: lerp(0.95, 1.15, dice()) }));
           }
         }
       }
@@ -300,6 +364,22 @@ export class Life {
     }
   }
 
+  private settling(k: number): Settling {
+    return { world: this.world, k, dark: this.dark, list: this.animals.list, place: (i, u, room) => this.place(i, u, room) };
+  }
+
+  /** Those who came later to the countries with names of their own, and to the villages. All of them throw their own dice. */
+  private settleMore(k: number, middle: number, country: HotLand | null) {
+    const { terrain } = this.world;
+    const o = this.settling(k);
+    if (country) settleHotLand(o, country);
+    if (country === 'jungle' && k > 1) this.butterflies?.settle(k, o.place);
+    if (terrain.canyon.share(middle) === 1) settleHeights(o);
+    if (terrain.sea.share(middle) === 1) settleIce(o);
+    if (terrain.city.share(middle) === 1) settleStreets(o);
+    settleYards(o);
+  }
+
   /** Who lives along one stretch of road. The same stretch always gets the same company. */
   private populate(k: number) {
     const { terrain, climate, rally, seed } = this.world;
@@ -307,10 +387,18 @@ export class Life {
     const first = k * STRETCH;
     road.ensureLength((first + STRETCH + 30) * 2);
     const rng = mulberry32(hashInts(seed, 801, k));
+    const middle = (first + STRETCH / 2) * 2;
+    // Where the sand, the ice or the walls of a canyon begin, the woods and their animals end.
+    const home = terrain.lands.varied && terrain.lands.value(middle, HOT) < 0.2 && terrain.sea.share(middle) < 0.1 && terrain.canyon.share(middle) < 0.2 && terrain.city.share(middle) < 0.2;
+    const wild = home ? wildLand(terrain.lands.at(middle)) : null;
+    // No deer climbs the wall of a canyon, and no zebra stands between the huts.
+    const cliffs = terrain.canyon.share(middle) > 0.2;
+    const huts = terrain.lands.varied && terrain.lands.at(middle) === 'savanna' && (land.plot(k, 1) === 'village' || land.plot(k, -1) === 'village');
+    const lost = (kind: SpeciesName) => (cliffs && (kind === 'deer' || kind === 'fox' || kind === 'hare')) || (huts && kind !== 'cow');
     const add = (kind: SpeciesName, i: number, side: number, u: number, tame: boolean) => {
       const at = this.place(i, side * (road.halfWidth[i] + u));
       if (!at.ok) return;
-      this.animals.list.push({
+      const animal: Animal = {
         kind,
         x: at.x,
         z: at.z,
@@ -324,7 +412,9 @@ export class Life {
         mood: rng() * 10,
         stretch: k,
         tame,
-      });
+      };
+      // The dice have been thrown for everybody, so that all the others stay where they are.
+      if (!lost(kind) && (!wild || stays(kind, wild))) this.animals.list.push(animal);
     };
     const country = terrain.lands.hotAt((first + STRETCH / 2) * 2);
     const sea = terrain.sea.share((first + STRETCH / 2) * 2);
@@ -335,6 +425,8 @@ export class Life {
     if (country === 'savanna') this.settleSavanna(k, add);
     else if (country && k > 1) this.settleHot(country, k, add);
     if (terrain.canyon.share((first + STRETCH / 2) * 2) === 1) this.settleLedges(k);
+    if (wild) settleWild(this.settling(k), wild);
+    if (terrain.lands.varied) this.settleMore(k, middle, country);
     for (const side of [1, -1]) {
       const plot = land.plot(k, side);
       if (plot === 'pasture') {
@@ -399,13 +491,29 @@ export class Life {
     return { animals: this.animals.list.length, people: this.crowd.list.length, birds: this.birds.list.length };
   }
 
+  /** For the console: the next stretch of road, from this one on, where somebody of this kind lives; -1 when there is none for a long way. */
+  find(kind: SpeciesName, from: number, dark: number, doing?: Doing): number {
+    const lists: { length: number; splice(from: number): unknown }[] = [this.animals.list, this.birds.list, this.crowd.list];
+    const [before, was] = [lists.map((l) => l.length), this.dark];
+    this.dark = dark;
+    let k = from;
+    for (; k < from + 700; k++) {
+      this.populate(k);
+      const met = this.animals.list.slice(before[0]).some((a) => a.kind === kind && does(a, doing));
+      lists.forEach((l, i) => l.splice(before[i]));
+      if (met) break;
+    }
+    this.dark = was;
+    return k < from + 700 ? k : -1;
+  }
+
   /** For tests and debugging: who is around. */
   get cast(): readonly Animal[] {
     return this.animals.list;
   }
 
   dispose() {
-    for (const t of [this.animals, this.birds, this.crowd, this.sails, this.smoke, this.traffic, this.railway, this.balloons, this.fireworks]) t?.dispose();
+    for (const t of [this.animals, this.birds, this.crowd, this.sails, this.smoke, this.butterflies, this.traffic, this.railway, this.balloons, this.fireworks]) t?.dispose();
     this.root.removeFromParent();
   }
 }

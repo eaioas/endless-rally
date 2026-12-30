@@ -52,17 +52,26 @@ export interface Settlement {
 }
 
 /** Settlements met so far along each road, in order, so that every one of them can be proud of something else. */
-const met = new WeakMap<Terrain, { upTo: number; twins: number[] }>();
+const met = new WeakMap<Terrain, { upTo: number; order: number; late: number; places: Map<number, Place> }>();
+/** Which of the old settlements it is, or behind how many of them it came later; late = how many later ones there are since the last old one. */
+interface Place {
+  order: number;
+  late: number;
+}
 
-function orderOf(terrain: Terrain, twin: number): number {
+function orderOf(terrain: Terrain, twin: number): Place {
   let list = met.get(terrain);
-  if (!list) met.set(terrain, (list = { upTo: 0, twins: [] }));
+  if (!list) met.set(terrain, (list = { upTo: 0, order: 0, late: 0, places: new Map() }));
   const { land } = terrain;
   for (; list.upTo <= twin; list.upTo++) {
     const k = list.upTo * 2;
-    if ([k, k + 1].some((q) => land.plot(q, 1) === 'village' || land.plot(q, -1) === 'village')) list.twins.push(list.upTo);
+    if (land.came(list.upTo)) list.places.set(list.upTo, { order: list.order, late: ++list.late });
+    else if ([k, k + 1].some((q) => land.origin(q, 1) === 'village' || land.origin(q, -1) === 'village')) {
+      list.places.set(list.upTo, { order: list.order++, late: 0 });
+      list.late = 0;
+    }
   }
-  return Math.max(0, list.twins.indexOf(twin));
+  return list.places.get(twin) ?? { order: 0, late: 0 };
 }
 
 /** Settlements span two stretches of road. */
@@ -77,7 +86,10 @@ export function settlementAt(terrain: Terrain, stretch: number, points: number):
   const plans = (land === 'desert' && terrain.lands.look(s).desert === 'cacti' ? CACTI : PLANS[land]).filter((p) => p !== 'harbour' || shore);
   const first = mulberry32(hashInts(terrain.seed, 320))() * PRIDES.length;
   if (land === 'sea') return { plan: 'station', pride: AXIS, middle };
-  return { plan: plans[Math.floor(dice() * plans.length)], pride: PRIDES[Math.floor(first + orderOf(terrain, twin) * 5) % PRIDES.length], middle };
+  // Those that came later are proud of something the ones before and behind them have not thought of. The names of all others stay.
+  const { order, late } = orderOf(terrain, twin);
+  const step = late > 0 ? order * 5 - 5 + [2, 3, 4, 6, 7][(late - 1) % 5] : order * 5;
+  return { plan: plans[Math.floor(dice() * plans.length)], pride: PRIDES[(Math.floor(first + step) + PRIDES.length) % PRIDES.length], middle };
 }
 
 export type Put = (i: number, u: number, kind: PropKind, turn: number, radius: number, height: number, type: Prop['type'], room: number, scale: number, tint: number) => void;
@@ -126,9 +138,9 @@ export function festive(terrain: Terrain, id: number): boolean {
   return terrain.deeds !== null && mulberry32(hashInts(terrain.seed, 1451, id))() < 0.4;
 }
 
-/** The first post office after the settlement with this number, or null when there is none for a long way. */
-export function mailAfter(terrain: Terrain, id: number): Mail | null {
-  for (let twin = Math.max(0, id + 1); twin < id + 130; twin++) {
+/** The first post office after the settlement with this number, or null when there is none within so many places. Looking far ahead takes time. */
+export function mailAfter(terrain: Terrain, id: number, reach = 130): Mail | null {
+  for (let twin = Math.max(0, id + 1); twin < id + reach; twin++) {
     const mail = mailAt(terrain, twin);
     if (mail) return mail;
   }
