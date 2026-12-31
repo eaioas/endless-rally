@@ -69,11 +69,15 @@ export const CALLS: Partial<Record<SpeciesName, Call>> = {
   rooster: { voice: 'rooster', often: () => 1.3, reach: 240, level: 0.65, howl: 2 },
   chick: { voice: 'cheep', often: () => 1.4, reach: 28, level: 0.3 },
   whitegoose: { voice: 'gander', often: () => 1.2, reach: 100, level: 0.55 },
+  eagle: { voice: 'eagle', often: (h) => (h.night ? 0 : 1.2), reach: 260, level: 0.6 },
+  roadrunner: { voice: 'beepbird', often: (h) => (h.night ? 0 : 2.2), reach: 100, level: 0.5 },
+  raccoon: { voice: 'raccoon', often: () => 4, reach: 50, level: 0.4 },
+  jerboa: { voice: 'jerboa', often: () => 2, reach: 40, level: 0.3 },
   coyote: { voice: 'coyote', often: (h) => (h.night ? 1.6 : 0.12), reach: 300, level: 0.75, howl: 3.4 },
 };
 
 /** Seconds of rest for each voice, so that a flock is not a brass band. */
-export const REST: Partial<Record<NatureVoice, number>> = { wolf: 9, coyote: 8, neigh: 5, clatter: 5, moose: 6, bison: 3.5, whistle: 6, hooves: 1.55, swan: 4, grouse: 5, tiger: 12, bellow: 8, boom: 6, hippo: 6, gabble: 4, walrus: 4, puma: 10, woo: 5, rooster: 9, dog: 1.3, cluck: 2.4, peep: 2, meow: 4, cheep: 2.5 };
+export const REST: Partial<Record<NatureVoice, number>> = { eagle: 9, beepbird: 4, raccoon: 3, jerboa: 2, bats: 2, wolf: 9, coyote: 8, neigh: 5, clatter: 5, moose: 6, bison: 3.5, whistle: 6, hooves: 1.55, swan: 4, grouse: 5, tiger: 12, bellow: 8, boom: 6, hippo: 6, gabble: 4, walrus: 4, puma: 10, woo: 5, rooster: 9, dog: 1.3, cluck: 2.4, peep: 2, meow: 4, cheep: 2.5 };
 
 /** What is heard when somebody takes to its wings; most only make a noise with them. */
 export const TAKEOFF: Partial<Record<SpeciesName, NatureVoice>> = { heron: 'heron', goose: 'honk', duck: 'quack', drake: 'quack', flamingo: 'gabble', whitegoose: 'gander' };

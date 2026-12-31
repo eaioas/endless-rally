@@ -24,6 +24,18 @@ export interface Pad {
   /** Where the path leaves the road. */
   gateX: number;
   gateZ: number;
+  /** Width of the slope around it; 10 m unless said otherwise. */
+  bank?: number;
+  /** So much further out than its radius it is still level: the mesh of the land is coarse, and a steep cut would reach into it. */
+  cut?: number;
+  /** The way to it is not trodden: ice or pavement. */
+  bare?: boolean;
+  /** A free view: half its width, and the place on the road, back from the path, from which one looks. */
+  view?: { wide: number; x: number; z: number };
+  /** Not level but rising away from the road, metres per metre; y is its height in the middle. */
+  tilt?: number;
+  /** Radius that stays free of grass and small things. */
+  mown?: number;
 }
 
 /** A piece of railway beside the road, from one tunnel to the next. */
@@ -218,14 +230,31 @@ export function railShape(rail: Rail, x: number, z: number, y: number, s: number
 
 export function padShape(pad: Pad, x: number, z: number, y: number, d: number, halfWidth: number): number {
   const far = Math.hypot(x - pad.x, z - pad.z);
-  if (far > pad.radius + 10) return y;
-  return lerp(y, pad.y, smoothstep(pad.radius + 10, pad.radius, far) * smoothstep(halfWidth + 3, halfWidth + 9, d));
+  const flat = pad.radius + (pad.cut ?? 0);
+  const bank = pad.bank ?? 10;
+  if (far > flat + bank) return y;
+  let level = pad.y;
+  if (pad.tilt) {
+    const [ax, az] = [pad.x - pad.gateX, pad.z - pad.gateZ];
+    level += (pad.tilt * clamp(((x - pad.x) * ax + (z - pad.z) * az) / Math.hypot(ax, az), -flat - 2, flat + 2));
+  }
+  return lerp(y, level, smoothstep(flat + bank, flat, far) * smoothstep(halfWidth + 3, halfWidth + 9, d));
 }
 
-/** Distance to the path from the road to a pad. */
-export function pathDistance(pad: Pad, x: number, z: number): number {
-  const dx = pad.x - pad.gateX;
-  const dz = pad.z - pad.gateZ;
-  const t = clamp(((x - pad.gateX) * dx + (z - pad.gateZ) * dz) / (dx * dx + dz * dz), 0, 1);
-  return Math.hypot(x - pad.gateX - dx * t, z - pad.gateZ - dz * t);
+/** Distance to the path from the road to a pad, or to another straight way to it from (fromX, fromZ). */
+export function pathDistance(pad: Pad, x: number, z: number, fromX = pad.gateX, fromZ = pad.gateZ): number {
+  const dx = pad.x - fromX;
+  const dz = pad.z - fromZ;
+  const t = clamp(((x - fromX) * dx + (z - fromZ) * dz) / (dx * dx + dz * dz), 0, 1);
+  return Math.hypot(x - fromX - dx * t, z - fromZ - dz * t);
+}
+
+/** Is it in the way of the look at a pad: near the path, near the line of sight, or between the two? */
+export function inSight(pad: Pad, x: number, z: number, room: number): boolean {
+  const { view } = pad;
+  if (!view) return false;
+  if (pathDistance(pad, x, z) < view.wide + room || pathDistance(pad, x, z, view.x, view.z) < view.wide + room) return true;
+  const side = (ax: number, az: number, bx: number, bz: number) => (bx - ax) * (z - az) - (bz - az) * (x - ax) > 0;
+  const a = side(pad.gateX, pad.gateZ, pad.x, pad.z);
+  return side(pad.x, pad.z, view.x, view.z) === a && side(view.x, view.z, pad.gateX, pad.gateZ) === a;
 }

@@ -21,6 +21,11 @@ export const WEATHER_LABELS: Record<WeatherKind, string> = {
 /** So many times rarer than the first idea of it is everything that goes into the album: a find has to stay a find. */
 export const RARE = 5;
 
+/** A solar eclipse: so many metres of road on either side of its middle, and on so many of them the moon still moves. */
+export const ECLIPSE = { half: 750, ramp: 500 };
+/** Three suns stand over this many metres of road and take so many to come and go. */
+const HALO = { length: 900, fade: 250 };
+
 export const SEASON_LENGTH = 5000;
 const SEASON_BLEND = 900;
 const WEATHER_LENGTH = 1700;
@@ -70,6 +75,8 @@ const SAVANNA = landMix({ savanna: 1 });
 const THAW = 620;
 const DRY = landMix({ desert: 1 });
 const WET = landMix({ jungle: 1 });
+const FIREFLY_WOODS = landMix({ forest: 1, lakes: 1, taiga: 1 });
+const FIREFLY_LENGTH = 700;
 
 export interface ClimateOptions {
   /** 'cycle' changes with distance; otherwise one season all the way. */
@@ -191,6 +198,21 @@ export class Climate {
     return lit(i) + (lit(i + 1) - lit(i)) * smoothstep(0.8, 1, p - i);
   }
 
+  /** Warm nights with fireflies in the woods, at lakes and in the jungle, for whole pieces of the road, 0..1. The night and the rain are the caller's business. */
+  fireflies(s: number): number {
+    if (!this.year || !this.lands) return 0;
+    const at = Math.max(0, s);
+    // Early autumn is still warm, early spring is not yet; the jungle knows no difference.
+    const period = this.year.at(at);
+    const warm = period === 'summer' || period === 'heat' || period === 'gold' || period === 'bloom' ? (1 - this.hot(s)) * (1 - this.cold(s)) : 0;
+    const home = this.lands.value(at, FIREFLY_WOODS) * warm + this.lands.value(at, WET);
+    if (home <= 0.01) return 0;
+    const p = at / FIREFLY_LENGTH;
+    const i = Math.floor(p);
+    const lit = (k: number) => (mulberry32(hashInts(this.seed, 1513, k))() < 1 / RARE ? 1 : 0);
+    return Math.min(1, home) * (lit(i) + (lit(i + 1) - lit(i)) * smoothstep(0.85, 1, p - i));
+  }
+
   /** Just after a shower, but not after every one: it still rained a little way back, here it does not. */
   rainbow(s: number): number {
     if (!this.year || this.winter(s) > 0.3) return 0;
@@ -202,6 +224,52 @@ export class Climate {
     let wet = 0;
     for (const back of [330, 640, 950]) wet = Math.max(wet, s > back ? this.weather(s - back, earlier).fall : 0);
     return here * smoothstep(0.3, 0.55, wet);
+  }
+
+  /**
+   * The middle of the eclipse that covers this place, or -1. Only where the sky stays open from the first bite to the last, and with no rain just before:
+   * an eclipse and a rainbow never meet. Whether the sun stands high enough is the business of the hour.
+   */
+  eclipseAt(s: number): number {
+    if (!this.year) return -1;
+    const i = Math.floor((s + 90) / WEATHER_LENGTH);
+    const middle = i * WEATHER_LENGTH + ECLIPSE.half - 90;
+    if (i < 1 || Math.abs(s - middle) >= ECLIPSE.half) return -1;
+    let chosen = this.eclipses.get(i);
+    if (chosen === undefined) {
+      chosen = mulberry32(hashInts(this.seed, 1501, i))() < 0.09 && [-750, -250, 250, 750].every((d) => this.open(middle + d) && this.rainbow(middle + d) === 0);
+      this.eclipses.set(i, chosen);
+    }
+    return chosen ? middle : -1;
+  }
+  private readonly eclipses = new Map<number, boolean>();
+  private readonly halos = new Map<number, boolean>();
+
+  /** How much of the sun the moon covers, 0..1; 1 = total. */
+  eclipse(s: number): number {
+    const middle = this.eclipseAt(s);
+    return middle < 0 ? 0 : clamp((ECLIPSE.half - Math.abs(s - middle)) / ECLIPSE.ramp, 0, 1);
+  }
+
+  /** A sky with next to no clouds and nothing falling. */
+  private open(s: number): boolean {
+    const now = this.weather(s, spare);
+    return now.cloud < 0.3 && now.fall < 0.1;
+  }
+
+  /** Halo and mock suns in a clear frost, 0..1. Not in every winter: and the sun has to be low, which again the hour knows. */
+  threeSuns(s: number): number {
+    if (!this.year) return 0;
+    const i = Math.floor(s / WEATHER_LENGTH);
+    const from = i * WEATHER_LENGTH + 150;
+    const into = s - from;
+    if (i < 1 || into <= 0 || into >= HALO.length) return 0;
+    let chosen = this.halos.get(i);
+    if (chosen === undefined) {
+      chosen = mulberry32(hashInts(this.seed, 1502, i))() < 0.75 && [0, HALO.length / 2, HALO.length].every((d) => this.open(from + d) && this.winter(from + d) > 0.85 && this.touch(from + d, frost).melt < 0.1 && this.eclipseAt(from + d) < 0);
+      this.halos.set(i, chosen);
+    }
+    return chosen ? smoothstep(0, HALO.fade, into) * smoothstep(HALO.length, HALO.length - HALO.fade, into) : 0;
   }
 
   mix(s: number, out: SeasonMix): SeasonMix {
@@ -318,8 +386,12 @@ type Noise = (x: number, y: number) => number;
 const season: SeasonMix = { summer: 0, autumn: 0, winter: 0, spring: 0 };
 const weather: Weather = { fall: 0, fog: 0, cloud: 0, wind: 0, storm: 0, dust: 0 };
 const earlier: Weather = { ...weather };
+/** `rainbow` uses `earlier` itself. */
+const spare: Weather = { ...weather };
 const polar: SeasonMix = { ...season };
 const touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0, rains: 0 };
+/** For the three suns: where meltwater stands on the ice there is no hard frost. */
+const frost: Touch = { ...touch };
 
 export function roadState(climate: Climate, noise: Noise, noise2: Noise, s: number, out: RoadState): RoadState {
   climate.mix(s, season);

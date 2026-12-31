@@ -365,10 +365,11 @@ export class Sound {
   }
 
   /** The car in front has seen us and makes room. */
-  horn() {
-    for (const at of [0, 0.22]) {
-      this.tone('square', 392, 388, 0.16, 0.05, at);
-      this.tone('square', 494, 490, 0.16, 0.05, at);
+  horn(tone = 1) {
+    // A lorry is deeper, and holds the second blast.
+    for (const [at, long] of tone < 0.9 ? [[0, 0.18], [0.26, 0.42]] : [[0, 0.16], [0.22, 0.16]]) {
+      this.tone('square', 392 * tone, 388 * tone, long, 0.05, at);
+      this.tone('square', 494 * tone, 490 * tone, long, 0.05, at);
     }
   }
 

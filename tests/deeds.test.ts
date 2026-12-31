@@ -6,6 +6,7 @@ import { Car } from '../src/physics/car';
 import { CARS } from '../src/physics/cars';
 import { propParts } from '../src/render/propShapes';
 import { FINDS } from '../src/world/deeds';
+import { NATIVE } from '../src/world/finds';
 import { PLOT_LENGTH } from '../src/world/land';
 import { STRETCH, roadsideProps } from '../src/world/props';
 import { ROAD_STEP } from '../src/world/road';
@@ -59,8 +60,13 @@ describe('события в дороге', () => {
       expect(b.finds).toEqual(a.finds);
       a.ensure(130_000);
       for (const d of a.list) all.add(d.kind);
-      // All ten finds come before the first one repeats.
-      expect(new Set(a.finds.slice(0, FINDS.length).map((f) => f.kind)).size).toBe(FINDS.length);
+      const { lands } = free(seed).terrain;
+      // All general finds come before the first one of them repeats; those of a country stand only there.
+      const general = a.finds.filter((f) => !NATIVE[f.kind]).map((f) => f.kind);
+      const every = FINDS.filter((k) => !NATIVE[k]).length;
+      for (let i = 0; i + every <= general.length; i += every) expect(new Set(general.slice(i, i + every)).size).toBe(every);
+      expect(new Set(general.slice(0, every)).size).toBe(Math.min(every, general.length));
+      for (const f of a.finds) if (NATIVE[f.kind]) expect(lands.at(f.s)).toBe(NATIVE[f.kind]);
       for (let i = 1; i < a.list.length; i++) {
         // A herd is announced 45 m before the place that was drawn for it.
         expect(a.list[i].from - a.list[i - 1].to).toBeGreaterThan(280);

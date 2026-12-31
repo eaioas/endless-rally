@@ -1,7 +1,7 @@
 import { CylinderGeometry, type BufferGeometry } from 'three';
 import type { PropKind } from '../world/props';
 import type { Part } from './propShapes';
-import { findParts, findSign, festoonParts, tunnelParts } from './findShapes';
+import { findParts, findSign, festoonParts, tunnelParts } from './finds';
 import { FIGURES, STROKES, bar, blob, block, box, crown, merge, paint, pole, taper } from './shapes';
 
 const INK = 0x1b2a2d;

@@ -6,6 +6,7 @@ import { Climate, groundSnow, roadState, type ClimateOptions, type RoadState } f
 import { BODILESS, STRETCH, TILE, roadsideProps, scatterTile, tileKey, type Prop } from './props';
 import type { ReliefName } from './relief';
 import { ROAD_STEP } from './road';
+import { Twisters } from './twisters';
 import { Terrain, newSample, type GroundSample } from './terrain';
 import type { Touch } from './year';
 
@@ -13,6 +14,7 @@ import type { Touch } from './year';
 export class World implements Ground {
   readonly terrain: Terrain;
   readonly climate: Climate;
+  readonly twisters = new Twisters(this);
   /** Forces one surface everywhere, for testing the handling. */
   surfaceOverride: SurfaceName | null = null;
 

@@ -3,12 +3,12 @@ import { clamp, hashInts, lerp, mulberry32, smoothstep } from '../core/rng';
 import { RING } from './canyon';
 import { HOUSES, type HouseKind } from './city';
 import { denProps } from './dens';
-import type { FindKind } from './deeds';
+import { FIND_BODY, type FindKind } from './finds';
 import { PLOT_FROM } from './land';
 import { landMix, type HotLand, type LandLook, type LandMix } from './lands';
 import { ROAD_STEP } from './road';
 import { ROAD_REACH, newSample, type GroundSample, type Terrain } from './terrain';
-import { settle, settlementAt } from './settlement';
+import { OLD_PRIDES, PRIDES, settle, settlementAt } from './settlement';
 import type { Season } from './climate';
 
 export type PropKind =
@@ -18,7 +18,7 @@ export type PropKind =
   | 'palm' | 'kapok' | 'treefern' | 'banana' | 'hibiscus' | 'cactus' | 'pear' | 'agave' | 'bones'
   | 'acacia' | 'baobab' | 'kopje' | 'termite' | 'aloe' | 'rondavel' | 'granary' | 'boma' | 'pots'
   | 'mouth' | 'ring' | 'boulder'
-  | 'nest' | 'burrow' | 'lodge' | 'gnawed'
+  | 'nest' | 'burrow' | 'lodge' | 'gnawed' | 'crag' | 'bin'
   | 'toros' | 'berg' | 'bergGate' | 'schooner' | 'icebreaker' | 'wand' | 'sprig' | 'hole'
   | 'panel5' | 'ruin5' | 'panel9' | 'cinema' | 'store' | 'factory' | 'depot' | 'tank' | 'stack' | 'cooler' | 'ferris'
   | 'lastLight' | 'lantern' | 'lanternBent' | 'curb' | 'pavement' | 'sedan' | 'estate' | 'tram' | 'slabFence' | 'slabFallen' | 'swing' | 'rocketSlide' | 'pipes' | 'pipeGate' | 'crates' | 'gantry' | 'scrap'
@@ -34,7 +34,7 @@ export type PropKind =
   | FindKind | 'findSign' | 'slab' | 'warn' | 'cone' | 'fallen' | 'busStop' | 'tunnel' | 'festoon'
   | 'archStart' | 'archEnd' | 'leg' | 'radar' | 'flag' | 'mark10' | 'mark20' | 'mark30' | 'mark40' | 'mark50' | 'mark60' | 'mail'
   | 'long400' | 'long500' | 'long600' | 'long700' | 'long800' | 'long900' | 'long1000'
-  | 'samovar' | 'goose' | 'rocket' | 'busHouse' | 'ship' | 'saucer' | 'dolls' | 'boot' | 'bigPumpkin' | 'dino' | 'toadstool' | 'bigCat';
+  | 'samovar' | 'goose' | 'rocket' | 'busHouse' | 'ship' | 'saucer' | 'dolls' | 'boot' | 'bigPumpkin' | 'dino' | 'toadstool' | 'bigCat' | 'accordion' | 'bigLamp' | 'birdTower' | 'dumpling' | 'pike';
 
 export interface Prop extends Obstacle {
   kind: PropKind;
@@ -203,7 +203,7 @@ function* iceField(terrain: Terrain, ix: number, iz: number, props: Prop[]): Gen
       if (sea.share(terrain.routeAt(z)) < 0.96) continue;
       terrain.sample(x, z, g);
       const scale = loose ? lerp(0.35, 0.95, size) : lerp(0.55, 1.35, size) * (0.55 + 1.25 * ridge);
-      if (terrain.land.plotAt(g) !== 'wild' || nearHole(terrain, x, z, g.d < ROAD_REACH ? g.s : s)) continue;
+      if (terrain.land.plotAt(g) !== 'wild' || nearHole(terrain, x, z, g.d < ROAD_REACH ? g.s : s) || terrain.deeds?.taken(x, z, g.d < ROAD_REACH ? g.s : s, g.d, scale)) continue;
       if (g.d - g.halfWidth < 6.5 + scale || nearWreck(terrain, x, z, g.d < ROAD_REACH ? g.s : s, 24)) continue;
       props.push({ x, y: g.y - 0.12, z, turn, tint, broken: false, kind: 'toros', scale, radius: 1.35 * scale, height: 1.4 * scale, type: scale > 0.5 ? 'solid' : 'soft' });
     }
@@ -215,7 +215,7 @@ function* iceField(terrain: Terrain, ix: number, iz: number, props: Prop[]): Gen
   if (sea.share(s) < 1 || roll > (lands.look(s).sea === 'glass' ? 0.42 : 0.12)) return;
   terrain.sample(x, z, g);
   const scale = lerp(0.55, 1.9, size ** 1.6);
-  if (g.d < 26 + 11 * scale || nearWreck(terrain, x, z, s, 70) || (g.d < 90 && sea.inhabited(s, 60)) || nearHole(terrain, x, z, s, 14 * scale)) return;
+  if (g.d < 26 + 11 * scale || nearWreck(terrain, x, z, s, 70) || (g.d < 90 && sea.inhabited(s, 60)) || nearHole(terrain, x, z, s, 14 * scale) || terrain.deeds?.taken(x, z, g.d < ROAD_REACH ? g.s : s, g.d, 8 * scale)) return;
   props.push({ x, y: g.y - 0.4, z, turn, tint, broken: false, kind: kind < 0.3 ? 'bergGate' : 'berg', scale, radius: 7.5 * scale, height: 13 * scale, type: 'solid' });
 }
 
@@ -283,6 +283,8 @@ function cityProps(terrain: Terrain, first: number, props: Prop[]) {
     terrain.sample(x, z, g);
     if (g.d - g.halfWidth < u - 0.6 || city.taken(x, z, i * ROAD_STEP, room)) return false;
     put(x, z, kind, h + turn, radius, height, type);
+    // Thrown out only afterwards, so that the dice fall as before.
+    if ((g.d > g.halfWidth + 3 && terrain.deeds?.taken(x, z, g.s, g.d, radius)) || (height > 0.5 && terrain.deeds?.inView(x, z, g.s, radius))) props.pop();
     return true;
   };
   const inTown = (i: number) => city.share(i * ROAD_STEP) > 0.55 + 0.4 * (((i * 7) % 10) / 10);
@@ -321,6 +323,25 @@ function cityProps(terrain: Terrain, first: number, props: Prop[]) {
       put(road.x[over], road.z[over], 'pipeGate', h, 0.01, 1, 'soft');
       for (const s of [1, -1]) put(road.x[over] + Math.cos(h) * s * 7.9, road.z[over] - Math.sin(h) * s * 7.9, 'leg', h, 1.1, 8, 'solid');
     }
+  }
+}
+
+/** Rubbish bins beside the pavement of an empty town: at some of them somebody is busy at night. Their own dice. */
+function binProps(terrain: Terrain, first: number, props: Prop[]) {
+  const { road, city } = terrain;
+  if (city.share((first + STRETCH / 2) * ROAD_STEP) < 1) return;
+  const rng = mulberry32(hashInts(terrain.seed, 863, first));
+  const g: GroundSample = newSample();
+  for (let n = 0; n < 2; n++) {
+    const [roll, i, side] = [rng(), first + 6 + Math.floor(rng() * (STRETCH - 12)), rng() < 0.5 ? 1 : -1];
+    const [u, turn, tint] = [2.7 + rng() * 0.6, rng() * 6.28, rng()];
+    if (roll > (n ? 0.3 : 0.75)) continue;
+    const across = side * (road.halfWidth[i] + u);
+    const [x, z] = [road.x[i] + Math.cos(road.heading[i]) * across, road.z[i] - Math.sin(road.heading[i]) * across];
+    terrain.sample(x, z, g);
+    // Not in a house, not in a car or a lamp post, and not where the road comes back.
+    if (g.d - g.halfWidth < u - 0.5 || city.taken(x, z, i * ROAD_STEP, 1.2) || props.some((p) => p.type !== 'soft' && Math.abs(p.x - x) < p.radius + 1 && Math.abs(p.z - z) < p.radius + 1)) continue;
+    props.push({ x, y: g.y, z, kind: 'bin', scale: 1, turn, tint, radius: 0.36, height: 0.8, type: 'breakable', broken: false });
   }
 }
 
@@ -511,20 +532,6 @@ export const ARCH = 6;
 /** From the edge of the road to the middle of a radar board. */
 const RADAR_OUT = 1.9;
 
-/** What one can run into at a find: left, forward (towards the road), radius, height. */
-const FIND_BODY: Record<FindKind, [number, number, number, number][]> = {
-  oldBus: [[-2.9, 0, 1.3, 3], [-1, 0, 1.3, 3], [1, 0, 1.3, 3], [2.9, 0, 1.3, 3]],
-  stones: Array.from({ length: 9 }, (_, i) => [Math.sin(i * 0.698) * 4.8, Math.cos(i * 0.698) * 4.8, 0.6, 3]),
-  beacon: [[0, 0, 2, 13]],
-  biplane: [[0, 0, 1.1, 2.4], [0, 2, 0.8, 2.4], [0, -2.4, 0.7, 2]],
-  treeHouse: [[0, 0, 0.9, 8]],
-  piano: [[0, 0, 1.1, 1.5]],
-  giant: [[-1.8, 0, 1.7, 3], [0.6, 0, 1.9, 3], [2.8, 0, 1.2, 2]],
-  door: [[-0.75, 0, 0.2, 2.6], [0.75, 0, 0.2, 2.6]],
-  oldTrain: [[-3.2, 0, 1.3, 3], [-1, 0, 1.3, 3], [1.2, 0, 1.3, 3], [3.4, 0, 1.2, 3]],
-  chair: [[-1.6, 1.6, 0.4, 7], [1.6, 1.6, 0.4, 7], [-1.6, -1.6, 0.4, 7], [1.6, -1.6, 0.4, 7]],
-};
-
 /** Tunnels: a face of rock at both ends and rings of stones between them. One runs into pillars, not into the picture. */
 function tunnelProps(terrain: Terrain, first: number, props: Prop[]) {
   const { road, canyon } = terrain;
@@ -640,10 +647,10 @@ function deedProps(terrain: Terrain, first: number, props: Prop[]) {
   for (const f of deeds.findsBetween(first * ROAD_STEP - 40, (first + STRETCH) * ROAD_STEP + 40)) {
     put(f.s - 12, f.side * (edge(f.s - 12) + 1.6), 'findSign', Math.PI, 0.15, 2, 'breakable', f.side > 0 ? 0 : 1);
     if (!mine(f.s)) continue;
-    // Flat stones lead from the road to the place.
+    // Flat stones lead from the road to the place; over ice and pavement one just walks.
     const [px, pz] = [f.pad.x - f.pad.gateX, f.pad.z - f.pad.gateZ];
     const way = Math.hypot(px, pz);
-    for (let m = 2.6, i = 0; m < way - f.pad.radius; m += 2.1, i++) {
+    for (let m = 2.6, i = 0; !f.pad.bare && m < way - f.pad.radius; m += 2.1, i++) {
       const bend = Math.sin(m * 0.55 + f.id) * 0.5;
       stand(f.pad.gateX + (px * m + pz * bend) / way, f.pad.gateZ + (pz * m - px * bend) / way, 'slab', i * 2.4 + f.id, 0.01, 0.1, 'soft', ((i * 37) % 10) / 10);
     }
@@ -674,6 +681,7 @@ export function roadsideProps(terrain: Terrain, stretch: number, rally = false, 
     if (terrain.crossings) for (const v of terrain.crossings.veilsBetween(g.s - 2, g.s + 14)) if (v.s > g.s - 2) return;
     // Fences, poles and houses make room for a railway or a find, but not the ones at the edge of the road.
     if (g.d > g.halfWidth + 3 && terrain.deeds?.taken(x, z, g.s, g.d, radius)) return;
+    if (height > 0.5 && terrain.deeds?.inView(x, z, g.s, radius)) return;
     props.push({ x, y: g.y, z, kind, scale, turn, tint, radius: radius * scale, height: height * scale, type, broken: false });
   };
 
@@ -725,6 +733,7 @@ export function roadsideProps(terrain: Terrain, stretch: number, rally = false, 
     tunnelProps(terrain, first, props);
     wreckProps(terrain, first, props);
     cityProps(terrain, first, props);
+    binProps(terrain, first, props);
   }
   if (terrain.deeds) deedProps(terrain, first, props);
   if (crowd) {
@@ -732,6 +741,12 @@ export function roadsideProps(terrain: Terrain, stretch: number, rally = false, 
     const hw = road.halfWidth[index];
     add(index - 8, side * (hw + 11.5), 'tent', road.heading[index] - (Math.PI / 2) * side, 1.7, 2.6, 'solid', 5);
     add(index + 7, side * (hw + 6.2), 'banner', road.heading[index], 0.5, 2.4, 'breakable', 2);
+  }
+  // Spectators do not pitch their tent inside what a village is proud of. Only the later prides: timed stages stay as they were.
+  if (crowd && terrain.lands.varied) {
+    const tent = props.findIndex((p) => p.kind === 'tent');
+    const t = props[tent];
+    if (t && props.some((p) => PRIDES.findIndex((q) => q.kind === p.kind) >= OLD_PRIDES && Math.hypot(p.x - t.x, p.z - t.z) < p.radius + t.radius + 0.5)) props.splice(tent, 1);
   }
   // Last of all: a nest needs a pole, and nobody digs under a house.
   if (terrain.lands.varied) denProps(terrain, first, STRETCH, props);

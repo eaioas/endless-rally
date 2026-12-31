@@ -8,6 +8,7 @@ import type { Weather } from '../world/climate';
 import type { FindKind } from '../world/deeds';
 import { STRETCH, TILE } from '../world/props';
 import { ROAD_STEP } from '../world/road';
+import { newSample } from '../world/terrain';
 import { settlementAt } from '../world/settlement';
 import type { World } from '../world/world';
 
@@ -23,9 +24,17 @@ export interface Sight {
   from?: Vector3 | null;
 }
 
-const ROOM: Record<FindKind, number> = { oldBus: 12, stones: 15, beacon: 20, biplane: 14, treeHouse: 17, piano: 7.5, giant: 13, door: 7, oldTrain: 13, chair: 16 };
+const ROOM: Record<FindKind, number> = { oldBus: 12, stones: 15, beacon: 20, biplane: 14, treeHouse: 17, piano: 7.5, giant: 13, door: 7, oldTrain: 13, chair: 16,
+  legHut: 14, circles: 24, floater: 24, meteor: 15, goldCart: 12, whale: 21, temple: 16, paintings: 10.5, submarine: 16, sodaMachine: 6.2, termiteCastle: 12.5, phoneBox: 7.5, chess: 14, robot: 9, driveIn: 19, carousel: 13,
+  satellite: 9, clock: 14, scarecrow: 9, dragonEgg: 8, sword: 11, shipBottle: 12, bathtub: 11, television: 10,
+};
 /** Heights to aim at. */
-const MIDDLE: Partial<Record<FindKind, number>> = { beacon: 5.4, treeHouse: 5, chair: 3.6, piano: 1.2, door: 1.5 };
+const MIDDLE: Partial<Record<FindKind, number>> = { beacon: 5.4, treeHouse: 5, chair: 3.6, piano: 1.2, door: 1.5,
+  legHut: 3, circles: 0, floater: 4.5, meteor: 1.2, goldCart: 1.8, whale: 2, temple: 4.2, paintings: 2.5, submarine: 3, sodaMachine: 1.8, termiteCastle: 3.2, phoneBox: 2.1, driveIn: 3.6, carousel: 2.6, clock: 4.2, chess: 1, robot: 2, satellite: 1, dragonEgg: 1.5, sword: 2.4, bathtub: 1.2, television: 1.25,
+};
+
+/** Prides of villages that are not photographed like the others: height to aim at, metres to the lens. */
+const TALL: Record<string, [aim: number, room: number]> = { accordion: [2.8, 14], bigLamp: [4.8, 18], birdTower: [5.8, 20], dumpling: [4.6, 17], pike: [5.6, 20] };
 
 /** How an animal is photographed: its page, metres between it and the lens, height to aim at, how near it has to be, the opening of the lens, and how high above it the lens is: over reeds and fences one has to look down. */
 type Shot = [page: string, distance: number, aim: number, near: number, lens?: number, above?: number];
@@ -39,15 +48,18 @@ export const SHOTS: Partial<Record<SpeciesName, Shot>> = {
   tiger: ['tiger', 4.6, 0.5, 40], crocodile: ['crocodile', 5, 0.3, 74, 46, 3.4], elephant: ['elephant', 11, 1.8, 46], monkey: ['monkey', 3, 0.5, 26],
   ostrich: ['ostrich', 7.5, 1.3, 46], hippo: ['hippo', 7.5, 1.35, 96, 46, 3], rhino: ['rhino', 7.5, 0.9, 46], warthog: ['warthog', 4.6, 0.45, 38], flamingo: ['flamingo', 6, 0.8, 90, 46, 2.2], zebra: ['zebra', 6.5, 1.1, 46], antelope: ['antelope', 5.5, 0.9, 44],
   goat: ['goat', 5, 0.8, 64], snowleopard: ['snowleopard', 4.6, 0.5, 66], puma: ['puma', 4.6, 0.5, 66],
+  eagle: ['eagle', 3.4, 0.45, 40, 38], roadrunner: ['roadrunner', 2.4, 0.32, 30, 30], armadillo: ['armadillo', 2.1, 0.17, 24, 32], raccoon: ['raccoon', 2.1, 0.7, 30, 36], jerboa: ['jerboa', 1.2, 0.16, 30, 30],
   walrus: ['walrus', 8, 0.8, 46], seal: ['seal', 3.8, 0.35, 34], arcticfox: ['arcticfox', 2.8, 0.3, 32], snowowl: ['snowowl', 2.2, 0.42, 28, 40], husky: ['husky', 3.8, 0.4, 42],
   hen: ['hen', 2.6, 0.25, 26], rooster: ['hen', 2.6, 0.3, 26], whitegoose: ['whiteGoose', 3.4, 0.4, 32], dog: ['dog', 3.6, 0.4, 36], cat: ['cat', 2.8, 0.25, 28], cow: ['cow', 6.5, 1, 40], sheep: ['sheep', 4.4, 0.6, 36],
 };
 /** In an empty town they are others than in a village. */
 const IN_TOWN: Partial<Record<SpeciesName, string>> = { cat: 'cityCat', dog: 'cityDogs' };
 /** Pages without a body of four legs: these are swarms. */
-export const SWARMS = ['parrot', 'butterfly'] as const;
+export const SWARMS = ['parrot', 'butterfly', 'bat'] as const;
 /** After dark only those who live by night are worth a picture. */
-const NOCTURNAL = ['wolf', 'hedgehog', 'badger', 'coyote', 'lynx', 'fennec', 'tiger', 'crocodile', 'hippo', 'cityCat'];
+const NOCTURNAL = ['wolf', 'hedgehog', 'badger', 'coyote', 'lynx', 'fennec', 'tiger', 'crocodile', 'hippo', 'cityCat', 'armadillo', 'raccoon', 'jerboa', 'bat'];
+/** Long ones with long tails: from behind there is nothing to see. */
+const SIDEWAYS: SpeciesName[] = ['roadrunner', 'jerboa'];
 /** Seconds between two pictures of animals: there are many of them, and the shutter must not become a drum. */
 const PAUSE = 40;
 
@@ -58,6 +70,9 @@ export class Scout {
   private readonly stand = new Vector3();
   private wait = 0;
   private patience = 0;
+  /** Seconds for which the sun has been eclipsed, or has had company. */
+  private total = 0;
+  private frosty = 0;
   /** Until the next picture of an animal; the first one may come soon. */
   private pause = 6;
   private pride: { stretch: number; kind: string; x: number; y: number; z: number } | null = null;
@@ -92,10 +107,20 @@ export class Scout {
     const { terrain } = world;
     for (const f of terrain.deeds?.findsBetween(s - 70, s + 70) ?? []) {
       if (this.known.has(f.kind) || Math.hypot(f.pad.x - eye.x, f.pad.z - eye.z) > f.pad.radius + 6.5) continue;
-      return found(f.kind, f.pad.x, f.pad.y + (MIDDLE[f.kind] ?? 1.8), f.pad.z, ROOM[f.kind]);
+      const sight = found(f.kind, f.pad.x, f.pad.y + (MIDDLE[f.kind] ?? 1.8), f.pad.z, ROOM[f.kind]);
+      // A pattern on the ground is seen only from above.
+      if (f.kind === 'circles') {
+        const [dx, dz] = [f.pad.gateX - f.pad.x, f.pad.gateZ - f.pad.z];
+        const d = Math.hypot(dx, dz);
+        sight.from = this.stand.set(f.pad.x + (dx / d) * 19, f.pad.y + 13, f.pad.z + (dz / d) * 19);
+      }
+      return sight;
     }
     const pride = this.nearestPride(s);
-    if (pride && !this.known.has(pride.kind) && ahead(pride.x, pride.z, 0.72) < 40) return found(pride.kind, pride.x, pride.y + 3.4, pride.z, 17);
+    if (pride && !this.known.has(pride.kind) && ahead(pride.x, pride.z, 0.72) < 40) {
+      const [aim, room] = TALL[pride.kind] ?? [3.4, 17];
+      return found(pride.kind, pride.x, pride.y + aim, pride.z, room);
+    }
 
     // The ship in the ice is seen from afar, but the picture is taken from where one can see its holes.
     const wreck = terrain.sea.wreckAt(s);
@@ -138,13 +163,30 @@ export class Scout {
         if (a.kind === 'marmot' && a.habit!.rear < 0.6 && d > 15) continue;
         if (d > shot[3] || d < shot[1] + 1.5) continue;
         this.pause = PAUSE;
-        const sight = found(page, a.x, a.y + shot[2] * a.size, a.z, shot[1] * Math.max(0.8, a.size), shot[4]);
+        // In grass it would be lost: better wait until it leaps over the road, unless it is very near.
+        if (a.kind === 'jerboa' && d > 16 && !this.onRoad(a.x, a.z)) {
+          this.pause = 0;
+          continue;
+        }
+        const far = shot[1] * Math.max(0.8, a.size);
+        const sight = found(page, a.x, a.y + shot[2] * a.size + (a.habit?.lift ?? 0), a.z, far, shot[4]);
         if (shot[5]) sight.from = this.stand.set(a.x + ((eye.x - a.x) / d) * shot[1], target.y + shot[5], a.z + ((eye.z - a.z) / d) * shot[1]);
+        if (SIDEWAYS.includes(a.kind)) sight.from = this.beside(a, eye, far, a.kind === 'jerboa' ? 0.7 : 0.25);
+        return sight;
+      }
+    }
+    // Bats are met in the dark of a tunnel or of the night; in front of a tunnel by day too.
+    if (this.pause <= 0 && !this.known.has('bat')) {
+      const one = life.bat(eye.x, eye.z);
+      if (one && ahead(one.x, one.z, 0.8) < 34) {
+        this.pause = PAUSE;
+        const sight = found('bat', one.x, one.y, one.z, 1.8, 44);
+        if (one.from) sight.from = this.stand.copy(one.from);
         return sight;
       }
     }
     if (this.pause <= 0 && mood.dark < 0.5) for (const page of SWARMS) {
-      if (this.known.has(page)) continue;
+      if (page === 'bat' || this.known.has(page)) continue;
       const one = page === 'parrot' ? life.parrot(eye.x, eye.z) : life.butterfly(eye.x, eye.z);
       if (!one || ahead(one.x, one.z, 0.72) > (page === 'parrot' ? 34 : 13)) continue;
       this.pause = PAUSE;
@@ -153,6 +195,30 @@ export class Scout {
     if (company?.herd?.walking && !this.known.has('herd')) {
       const b = company.herd.beasts[Math.floor(company.herd.beasts.length / 2)];
       if (ahead(b.x, b.z, 0.8) < 34) return found('herd', b.x, world.height(b.x, b.z) + 1, b.z, 11);
+    }
+    const plane = life.lowPlane;
+    if (plane?.flying && !this.known.has('lowPlane')) {
+      const d = ahead(plane.at.x, plane.at.z, 0.75);
+      if (d > 28 && d < 110) return found('lowPlane', plane.at.x, plane.at.y - 1, plane.at.z, 0, 30);
+    }
+    if (company && !this.known.has('convoy')) {
+      const { road } = terrain;
+      for (const v of company.vehicles) {
+        if (!v.rear || v.v < 1) continue;
+        const h = road.at(road.heading, v.s);
+        const [x, z] = [road.at(road.x, v.s) + Math.cos(h) * v.u, road.at(road.z, v.s) - Math.sin(h) * v.u];
+        const d = ahead(x, z, 0.8);
+        if (d < 34 && d > 12) return found('convoy', x, world.height(x, z) + 1.8, z, 15);
+      }
+    }
+    if (mood.dark > 0.65 && life.fireflies && !this.known.has('fireflies')) {
+      // No pole and no trunk between the lens and the cloud.
+      const one = life.fireflies.near(eye.x, eye.z, lx, lz, (c) => [1, 0.88, 0.76, 0.64, 0.52, 0.4, 0.28].every((k) => !world.crowded(lerp(c.x, c.fromX, k), lerp(c.z, c.fromZ, k), k === 1 ? 1.6 : 0.5)));
+      if (one) {
+        const sight = found('fireflies', one.x, one.y, one.z, 8.5, 50);
+        sight.from = this.stand.set(one.fromX, one.y, one.fromZ);
+        return sight;
+      }
     }
     const { train } = company ?? {};
     if (train?.running && !this.known.has('train') && train.nose > 12 && train.nose < train.rail.length) {
@@ -167,6 +233,14 @@ export class Scout {
 
     // The sky: only when it is there for a while and in front.
     const away = (id: string, x: number, z: number, up: number) => found(id, eye.x + x * 200, eye.y + up * 200, eye.z + z * 200, 0);
+    const twister = life.tornado?.nearest;
+    if (twister && !this.known.has('tornado') && mood.dark < 0.5 && ahead(twister.x, twister.z, 0.2) < 860) return found('tornado', twister.x, twister.y, twister.z, 0, 34);
+    // Eclipse and mock suns need no look ahead: the camera turns up to the sun itself.
+    this.total = mood.eclipse > 0.995 ? this.total + 0.15 : 0;
+    this.frosty = mood.halo > 0.9 ? this.frosty + 0.15 : 0;
+    const sky = (id: string, sun: Vector3, lens: number) => found(id, eye.x + sun.x * 200, eye.y + sun.y * 200 - 8, eye.z + sun.z * 200, 0, lens);
+    if (this.total > 2 && !this.known.has('eclipse')) return sky('eclipse', mood.skySun, 46);
+    if (this.frosty > 1.5 && !this.known.has('threeSuns')) return sky('threeSuns', mood.sunDir, 50);
     if (mood.rainbow > 0.55 && !this.known.has('rainbow')) {
       const side = mood.sunDir.x > 0 ? -0.6 : 0.6;
       if (side * lx + 0.8 * lz > 0.8) return away('rainbow', side, 0.8, 0.22);
@@ -176,6 +250,24 @@ export class Scout {
     if (this.patience > 1.2) {
       if (mood.aurora > 0.55 && !this.known.has('aurora')) return away('aurora', lx, lz, 0.3);
       if (weather.dust > 0.85 && !this.known.has('dust')) return away('dust', lx, lz, 0.05);
+    }
+    return null;
+  }
+
+  private readonly road = newSample();
+  private onRoad(x: number, z: number): boolean {
+    const g = this.world.locate(x, z, this.road);
+    return g.d < g.halfWidth + 0.5;
+  }
+
+  /** A side view: across from where it is heading, on the side of the car if nothing stands there. null = as usual. */
+  private beside(a: { x: number; z: number; heading: number }, eye: Vector3, far: number, above: number): Vector3 | null {
+    const [sin, cos] = [Math.sin(a.heading), Math.cos(a.heading)];
+    const near = (eye.x - a.x) * cos - (eye.z - a.z) * sin >= 0 ? 1 : -1;
+    for (const side of [near, -near]) {
+      // A little towards its head, to see the face.
+      const [x, z] = [a.x + (cos * side + sin * 0.35) * far, a.z + (-sin * side + cos * 0.35) * far];
+      if (!this.world.crowded(x, z, 0.5)) return this.stand.set(x, this.target.y + above, z);
     }
     return null;
   }

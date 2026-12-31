@@ -1,35 +1,11 @@
-import { TAU, glide, lay, sing, throat, type Note, type Rng } from './throat';
+import { TAU, glide, knock, lay, puff, sing, throat, type Note, type Rng } from './throat';
 
 /** Voices of the animals one can see beside the road: each sounds from where its owner stands. */
 export type BeastVoice =
   | 'grunt' | 'squeal' | 'snuffle' | 'chatter' | 'clatter' | 'saiga' | 'whistle' | 'neigh' | 'hooves' | 'swan' | 'quack' | 'honk' | 'heron' | 'slap'
   | 'moose' | 'growl' | 'wolf' | 'lynx' | 'grouse' | 'bison' | 'coyote'
-  | 'peep' | 'yip' | 'hiss' | 'tiger' | 'bellow' | 'boom' | 'hippo' | 'snort' | 'mew' | 'gabble' | 'puma' | 'walrus' | 'yap' | 'snowowl' | 'meow' | 'woo' | 'cluck' | 'cheep' | 'gander' | 'flutter';
-
-/** Dull or bright knocks: a burst of noise and a tone that die away together. */
-function knock(out: Float32Array, rate: number, at: number, level: number, tone: number, decay: number, noise: number, soft: number, rng: Rng) {
-  const from = Math.floor(at * rate);
-  let smooth = 0;
-  for (let k = 0; k < (rate * 6) / decay && from + k < out.length; k++) {
-    const t = k / rate;
-    smooth += (rng() * 2 - 1 - smooth) * soft;
-    out[from + k] += level * (Math.sin(TAU * tone * t) + smooth * noise) * Math.exp(-t * decay) * Math.min(1, t / 0.001);
-  }
-}
-
-/** A puff of air through a nose: noise around one pitch. */
-function puff(out: Float32Array, rate: number, at: number, long: number, level: number, pitch: number, wide: number, rng: Rng) {
-  const from = Math.floor(at * rate);
-  const n = Math.floor(long * rate);
-  const w = (TAU * pitch) / rate;
-  const r = Math.exp((-Math.PI * wide) / rate);
-  let [a, b] = [0, 0];
-  for (let k = 0; k < n && from + k < out.length; k++) {
-    const y = (rng() * 2 - 1) * (1 - r) + 2 * r * Math.cos(w) * a - r * r * b;
-    [a, b] = [y, a];
-    out[from + k] += y * level * Math.sin((k / n) * Math.PI) ** 1.3;
-  }
-}
+  | 'peep' | 'yip' | 'hiss' | 'tiger' | 'bellow' | 'boom' | 'hippo' | 'snort' | 'mew' | 'gabble' | 'puma' | 'walrus' | 'yap' | 'snowowl' | 'meow' | 'woo' | 'cluck' | 'cheep' | 'gander' | 'flutter'
+  | 'eagle' | 'bats' | 'beepbird' | 'raccoon' | 'jerboa';
 
 /** Soft in, soft out: x runs from 0 to 1. */
 const hill = (rise: number, fall: number) => (x: number) => Math.min(1, x * rise) * Math.min(1, (1 - x) * fall);
@@ -378,5 +354,45 @@ export const beastVoices: Record<BeastVoice, (rate: number, rng: Rng) => Float32
       knock(out, rate, at, 0.3 * (1 - at / 1.6), 120, 70, 0.5, 0.25, rng);
     }
     return out;
+  },
+  // For so big a bird a very thin voice: it falls, and falls again.
+  eagle(rate, rng) {
+    const f = 2500 + rng() * 300;
+    return sing(1.9, rate, [
+      { at: 0.03, length: 0.8, pitch: glide(f * 1.18, f * 1.22, f, f * 0.7), level: 0.6, second: 0.22, third: 0.06, shake: 24, rate: 19, hoarse: 0.06, rise: 0.03, fall: 0.3 },
+      { at: 1.05, length: 0.55, pitch: glide(f * 1.02, f * 0.9, f * 0.66), level: 0.4, second: 0.2, shake: 20, rate: 19, hoarse: 0.08, rise: 0.03, fall: 0.25 },
+    ], rng);
+  },
+  // Most of it is too high for us; what is left ticks like a tiny watch.
+  bats(rate, rng) {
+    const out = new Float32Array(Math.ceil(rate * 1.2));
+    for (let at = 0.02; at < 1.05; at += 0.025 + rng() * 0.07) knock(out, rate, at, 0.16 + rng() * 0.2, 5200 + rng() * 2600, 620, 0.3, 0.8, rng);
+    return out;
+  },
+  // It claps its beak: soft wood on wood, slower and slower.
+  beepbird(rate, rng) {
+    const out = new Float32Array(Math.ceil(rate * 1.5));
+    const wood = 820 + rng() * 140;
+    for (let i = 0, at = 0.02; i < 11; i++) {
+      knock(out, rate, at, 0.7 - i * 0.03, wood * (1 - i * 0.012), 150, 0.5, 0.4, rng);
+      at += 0.055 + i * 0.008 + rng() * 0.008;
+    }
+    return out;
+  },
+  // Quick rolling chatter, something between a purr and a complaint.
+  raccoon(rate, rng) {
+    const notes: Note[] = [];
+    let at = 0.02;
+    for (let i = 0; i < 6 + Math.floor(rng() * 5); i++) {
+      const f = 620 + rng() * 260;
+      notes.push({ at, length: 0.07 + rng() * 0.07, pitch: glide(f, f * 1.25, f * 0.85), level: 0.4, second: 0.45, third: 0.25, hoarse: 0.25, beat: 0.6, beatRate: 46, rise: 0.008, fall: 0.03 });
+      at += 0.1 + rng() * 0.09;
+    }
+    return sing(at + 0.2, rate, notes, rng);
+  },
+  // One, and very small.
+  jerboa(rate, rng) {
+    const f = 3900 + rng() * 700;
+    return sing(0.3, rate, [{ at: 0.02, length: 0.11, pitch: glide(f, f * 1.3, f * 1.12), level: 0.45, second: 0.1, rise: 0.006, fall: 0.05 }], rng);
   },
 };

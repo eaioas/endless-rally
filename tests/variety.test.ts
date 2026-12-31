@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Climate, type SeasonMix } from '../src/world/climate';
+import { PLOT_LENGTH } from '../src/world/land';
 import { LANDS, Lands, type LandName } from '../src/world/lands';
 import { STRETCH, roadsideProps } from '../src/world/props';
 import { settlementAt, type Plan } from '../src/world/settlement';
@@ -84,7 +85,7 @@ describe('посёлки', () => {
       let last = -Infinity;
       for (let k = 2; k < 1000; k += 2) {
         if (land.plot(k, 1) !== 'village') continue;
-        const [a, b] = [k * STRETCH, (k + 2) * STRETCH];
+        const [a, b] = [k * PLOT_LENGTH, (k + 2) * PLOT_LENGTH];
         expect(a - last).toBeGreaterThan(1500);
         last = a;
         if (land.origin(k, 1) === 'village') continue;

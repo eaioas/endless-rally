@@ -91,3 +91,28 @@ export function lay(out: Float32Array, part: Float32Array, at: number, level: nu
   const from = Math.floor(at);
   for (let k = 0; k < part.length && from + k < out.length; k++) out[from + k] += part[k] * level;
 }
+
+/** Dull or bright knocks: a burst of noise and a tone that die away together. */
+export function knock(out: Float32Array, rate: number, at: number, level: number, tone: number, decay: number, noise: number, soft: number, rng: Rng) {
+  const from = Math.floor(at * rate);
+  let smooth = 0;
+  for (let k = 0; k < (rate * 6) / decay && from + k < out.length; k++) {
+    const t = k / rate;
+    smooth += (rng() * 2 - 1 - smooth) * soft;
+    out[from + k] += level * (Math.sin(TAU * tone * t) + smooth * noise) * Math.exp(-t * decay) * Math.min(1, t / 0.001);
+  }
+}
+
+/** A puff of air through a nose: noise around one pitch. */
+export function puff(out: Float32Array, rate: number, at: number, long: number, level: number, pitch: number, wide: number, rng: Rng) {
+  const from = Math.floor(at * rate);
+  const n = Math.floor(long * rate);
+  const w = (TAU * pitch) / rate;
+  const r = Math.exp((-Math.PI * wide) / rate);
+  let [a, b] = [0, 0];
+  for (let k = 0; k < n && from + k < out.length; k++) {
+    const y = (rng() * 2 - 1) * (1 - r) + 2 * r * Math.cos(w) * a - r * r * b;
+    [a, b] = [y, a];
+    out[from + k] += y * level * Math.sin((k / n) * Math.PI) ** 1.3;
+  }
+}

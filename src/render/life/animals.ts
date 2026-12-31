@@ -1,4 +1,4 @@
-import { Color, IcosahedronGeometry, Matrix4, MeshBasicMaterial, Vector3, type InstancedMesh } from 'three';
+import { Color, IcosahedronGeometry, Matrix4, MeshBasicMaterial, MeshLambertMaterial, Vector3, type InstancedMesh } from 'three';
 import { clamp, lerp } from '../../core/rng';
 import type { Beast } from '../../modes/company';
 import type { Car } from '../../physics/car';
@@ -40,7 +40,13 @@ const LIMIT = 48;
 const EYES = 40;
 /** Hunters look back green, crocodiles red, all others amber. */
 const GLEAM = { hunter: new Color(1.3, 1.9, 0.8), grazer: new Color(1.9, 1.25, 0.5), crocodile: new Color(2.2, 0.55, 0.25) };
-const HUNTERS: SpeciesName[] = ['wolf', 'coyote', 'lynx', 'fennec', 'tiger', 'snowleopard', 'puma', 'cat', 'dog', 'husky', 'arcticfox', 'snowowl'];
+/** Small ones: close to the lens their eyes shrink to beads of about their own size, further off they shine like all the others. */
+const BEADY: SpeciesName[] = ['eagle', 'roadrunner', 'armadillo', 'raccoon', 'raccoonup', 'raccoonwash', 'jerboa'];
+const BEAD = `vec3 beadAt = (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
+  transformed *= min(1.0, clamp((distance(cameraPosition, beadAt) - 4.0) * 0.0028, 0.012, 0.09) / length(instanceMatrix[0].xyz));`;
+/** Those who are met only at night and would be black outside the lamps: a little light of their own. */
+const MOONLIT: Partial<Record<SpeciesName, number>> = { jerboa: 0x43301a };
+const HUNTERS: SpeciesName[] = ['raccoon', 'raccoonup', 'raccoonwash', 'wolf', 'coyote', 'lynx', 'fennec', 'tiger', 'snowleopard', 'puma', 'cat', 'dog', 'husky', 'arcticfox', 'snowowl'];
 const COMMON: SpeciesName[] = ['deer', 'fox', 'hare', 'cow', 'sheep'];
 
 /** All animals of one kind: their shapes, and how many are drawn in this frame. */
@@ -75,7 +81,10 @@ export class Animals extends Troupe {
   private readonly m3 = new Matrix4();
   /** Eyes in the light of the lamps; made at once, so that nothing has to be prepared when the first wolf looks up. */
   private readonly eyes: InstancedMesh | null;
+  private readonly beads: InstancedMesh | null;
   private lit = 0;
+  private small = 0;
+  private readonly moonlit: MeshLambertMaterial[] = [];
   private readonly axes = [new Vector3(), new Vector3(), new Vector3()] as const;
 
   constructor(world: World, base: Vector3) {
@@ -83,7 +92,9 @@ export class Animals extends Troupe {
     this.moment = { world, car: null as unknown as Car, dt: 0, time: 0, speed: 0, dx: 0, dz: 1, s: 0, winter: 0, cry: (voice, a, level = 1) => this.cry(voice, a, level) };
     // These live everywhere, and on the roads of the timed runs nobody else does.
     for (const kind of COMMON) this.meet(kind);
-    this.eyes = world.terrain.lands.varied ? this.make(paint(new IcosahedronGeometry(1, 0), 0xffffff), EYES * 2, weave(new MeshBasicMaterial({ vertexColors: true }), { key: 'gleam', bright: true }), false) : null;
+    const glow = (key: string, vertexBody?: string) => this.make(paint(new IcosahedronGeometry(1, 0), 0xffffff), EYES * 2, weave(new MeshBasicMaterial({ vertexColors: true }), { key, bright: true, vertexBody }), false);
+    this.eyes = world.terrain.lands.varied ? glow('gleam') : null;
+    this.beads = world.terrain.lands.varied ? glow('bead', BEAD) : null;
   }
 
   private cry(voice: NatureVoice, a: Animal, level: number) {
@@ -110,8 +121,10 @@ export class Animals extends Troupe {
     let look = this.looks.get(kind);
     if (look) return look;
     const sp = SPECIES[kind]();
-    const part = (joint: { shape: Species['body'] } | undefined, many = 1) => (joint ? this.make(joint.shape, LIMIT * many) : null);
-    look = { sp, body: this.make(sp.body, LIMIT), legs: this.make(sp.leg, LIMIT * sp.hips.length), head: part(sp.head), tail: part(sp.tail), wings: part(sp.wing, 2), coats: (sp.coats ?? []).map((c) => new Color(c)), n: 0, flying: 0 };
+    let material = this.hard;
+    if (MOONLIT[kind]) this.moonlit.push((material = weave(new MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: MOONLIT[kind] }))));
+    const part = (joint: { shape: Species['body'] } | undefined, many = 1) => (joint ? this.make(joint.shape, LIMIT * many, material) : null);
+    look = { sp, body: this.make(sp.body, LIMIT, material), legs: this.make(sp.leg, LIMIT * sp.hips.length, material), head: part(sp.head), tail: part(sp.tail), wings: part(sp.wing, 2), coats: (sp.coats ?? []).map((c) => new Color(c)), n: 0, flying: 0 };
     this.looks.set(kind, look);
     return look;
   }
@@ -119,7 +132,7 @@ export class Animals extends Troupe {
   /** led = animals that walk by themselves, see modes/company. */
   update(dt: number, car: Car, time: number, led: readonly Beast[]) {
     for (const look of this.looks.values()) look.n = look.flying = 0;
-    this.lit = 0;
+    this.lit = this.small = 0;
     const speed = car.velocity.length();
     const { moment } = this;
     Object.assign(moment, { car, dt, time, speed, s: this.world.routeAt(car.position.z) });
@@ -182,32 +195,41 @@ export class Animals extends Troupe {
       if (wings) this.flush(wings, flying * 2);
     }
     if (this.eyes) this.flush(this.eyes, this.lit * 2);
+    if (this.beads) this.flush(this.beads, this.small * 2);
   }
 
   /** Shuts all shining eyes for a picture. */
   blink(on: boolean) {
     if (this.eyes) this.eyes.visible = !on && this.lit > 0;
+    if (this.beads) this.beads.visible = !on && this.small > 0;
   }
 
   /** Two small lights where somebody looks into the lamps. Its head has just been put into m3. */
   private gleam(a: Animal, h: Habit, [x, y, z]: [number, number, number], time: number) {
-    const { eyes } = this;
+    const fine = BEADY.includes(a.kind);
+    const eyes = fine ? this.beads : this.eyes;
     if (!eyes) return;
     const { car, dx, dz } = this.moment;
     const [px, pz] = [a.x - car.position.x, a.z - car.position.z];
     const d = Math.hypot(px, pz);
-    if (d > 120 || d < 4 || this.lit >= EYES || (px * dx + pz * dz) / d < 0.86) return;
+    if (d > 120 || d < 4 || (fine ? this.small : this.lit) >= EYES || (px * dx + pz * dz) / d < 0.86) return;
     const way = a.heading + h.look;
     if ((-px * Math.sin(way) - pz * Math.cos(way)) / d < 0.25 || Math.sin(time * 0.9 + a.mood * 6) > 0.96) return;
     for (const side of [1, -1]) {
       const at = this.p.set(side * x, y, z).applyMatrix4(this.m3);
       // Never smaller than a point in the picture.
       this.m2.makeScale(1, 1, 1).scale(this.s.setScalar(Math.min(0.09, Math.max(0.028, d * 0.0024)))).setPosition(at);
-      const n = this.lit * 2 + (side > 0 ? 0 : 1);
+      const n = (fine ? this.small : this.lit) * 2 + (side > 0 ? 0 : 1);
       eyes.setMatrixAt(n, this.m2);
       eyes.setColorAt(n, a.kind === 'crocodile' ? GLEAM.crocodile : HUNTERS.includes(a.kind) ? GLEAM.hunter : GLEAM.grazer);
     }
-    this.lit++;
+    if (fine) this.small++;
+    else this.lit++;
+  }
+
+  dispose() {
+    super.dispose();
+    for (const m of this.moonlit) m.dispose();
   }
 
   private show(a: Beast | Animal, y: number, time: number) {
@@ -233,7 +255,7 @@ export class Animals extends Troupe {
 
   /** One with a head, a tail and wings that move by themselves. */
   private pose(a: Animal, h: Habit, size: number, time: number) {
-    const look = this.meet(a.kind);
+    const look = this.meet(h.form ?? a.kind);
     if (look.n >= LIMIT || size <= 0) return;
     const n = look.n++;
     const { sp, body, legs, head, tail, wings, coats } = look;
@@ -253,8 +275,8 @@ export class Animals extends Troupe {
       x.crossVectors(y, z);
       this.m.makeBasis(x, y, z).scale(this.s).setPosition(a.x - this.base.x, a.y, a.z - this.base.z);
     } else {
-      const y = a.y + hop - (h.lying * high * 0.84 + h.sunk) * a.size + (h.rear * 0.6 - h.sit * 0.13) * high * a.size;
-      this.m.compose(this.p.set(a.x - this.base.x, y, a.z - this.base.z), this.q.setFromEuler(this.e.set(rock - h.rear * 1.2 - h.sit * 0.75, a.heading, 0, 'YXZ')), this.s);
+      const y = a.y + hop + (h.lift ?? 0) - (h.lying * high * 0.84 + h.sunk) * a.size + (h.rear * 0.6 - h.sit * 0.13) * high * a.size;
+      this.m.compose(this.p.set(a.x - this.base.x, y, a.z - this.base.z), this.q.setFromEuler(this.e.set(rock + (h.tilt ?? 0) - h.rear * 1.2 - h.sit * 0.75, a.heading, 0, 'YXZ')), this.s);
     }
     body.setMatrixAt(n, this.m);
     this.c.setScalar(lerp(0.9, 1.08, (a.mood * 0.37) % 1));
@@ -274,6 +296,7 @@ export class Animals extends Troupe {
       if (h.rear > 0 && i < 2 && four) swing += h.rear * 0.9;
       // Sitting: forelegs upright, hind legs under it.
       if (h.sit > 0 && four) swing = lerp(swing, i < 2 ? 0.75 : -0.8, h.sit);
+      if (h.limbs && h.up === 0) swing = h.limbs[i] ?? swing;
       this.s.setScalar(hidden ? 0.001 : 1);
       // Whoever stands in the water for hours keeps one foot dry.
       if (i === 1 && !four && h.act === 'stalk' && a.pace < 0.05 && h.up === 0 && a.mood > 4) this.s.y = 0.38;
@@ -283,14 +306,17 @@ export class Animals extends Troupe {
     }
     if (head) this.joint(head, n, sp.head!.at, h.bow + 0.03 * breath + h.rear * 0.95 + h.sit * 0.7 - rock * 1.4, a.kind === 'crocodile' ? 0 : h.look, 0);
     if (sp.shine && this.hour.night && h.up === 0) this.gleam(a, h, sp.shine, time);
-    if (tail) this.joint(tail, n, sp.tail!.at, Math.min(1.15, a.pace * 0.1) + 0.05 * breath, Math.sin(time * (a.pace > 1 ? 5 : 1.9) + a.mood * 4) * (h.act === 'swim' ? 0.05 : 0.22), 0);
-    if (wings && h.up > 0) {
+    if (tail) this.joint(tail, n, sp.tail!.at, h.wag ?? Math.min(1.15, a.pace * 0.1) + 0.05 * breath, Math.sin(time * (a.pace > 1 ? 5 : 1.9) + a.mood * 4) * (h.act === 'swim' ? 0.05 : 0.22), 0);
+    if (wings && (h.up > 0 || (h.open ?? 0) > 0.02)) {
       const [x, y, z] = sp.wing!.at;
       const w = look.flying++;
-      const beat = 0.12 + Math.sin(h.up * (a.size * high > 0.4 ? 9 : 17)) * 0.75;
-      this.joint(wings, w * 2, [x, y, z], 0, 0, beat);
+      // An eagle beats slowly until it is up, then it only glides.
+      const beat = h.up === 0 ? -1.4 + 1.9 * h.open! + Math.sin(time * 3 + a.mood) * 0.12 * h.open! : h.act === 'lookout' ? 0.16 + Math.sin(h.up * 6) * 0.6 * Math.max(0, 1 - h.up / 3.5) : 0.12 + Math.sin(h.up * (a.size * high > 0.4 ? 9 : 17)) * 0.75;
+      // Spread on its rock it turns the wings up to the front, to be seen whole.
+      const face = h.up === 0 ? -1.1 : 0;
+      this.joint(wings, w * 2, [x, y, z], face, 0, beat);
       // The other side: the same wing turned over.
-      this.joint(wings, w * 2 + 1, [-x, y, z], 0, 0, Math.PI - beat);
+      this.joint(wings, w * 2 + 1, [-x, y, z], face, 0, Math.PI - beat);
     }
   }
 

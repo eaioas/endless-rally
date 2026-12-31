@@ -1,11 +1,17 @@
 import { hashInts, lerp, mulberry32, smoothstep, type Rng } from '../core/rng';
-import { Course, RAIL_CLEAR, between, layRail, padShape, pathDistance, railShape, type Pad, type Rail } from './earthworks';
+import { Course, RAIL_CLEAR, between, layRail, inSight, padShape, pathDistance, railShape, type Pad, type Rail } from './earthworks';
 import type { Canyon } from './canyon';
 import type { Crossings } from './crossings';
+import type { City } from './city';
 import { RARE } from './climate';
 import { PLOT_LENGTH, type Land } from './land';
-import { COLD, landMix, type Lands } from './lands';
+import { FINDS, FIND_GAP, NATIVE, PAD, PAD_USUAL, PATH_CLEAR, TILT, MOWN, type FindKind } from './finds';
+import { COLD, LANDS, landMix, type LandName, type Lands } from './lands';
 import { ROAD_STEP, type Road } from './road';
+import { SEA_LEVEL, type Sea } from './sea';
+import { STRETCH } from './props';
+
+export { FINDS, type FindKind };
 
 /** Things to do and to meet along a free drive. Nothing is lost by passing them. */
 export type DeedKind = 'drift' | 'radar' | 'jump' | 'traffic' | 'herd' | 'train' | 'tree' | 'wash' | 'dust';
@@ -24,10 +30,6 @@ export interface Deed {
   rail?: Rail;
 }
 
-/** Places off the road that go into the album. In every road they come in another order, all of them before one repeats. */
-export const FINDS = ['oldBus', 'stones', 'beacon', 'biplane', 'treeHouse', 'piano', 'giant', 'door', 'oldTrain', 'chair'] as const;
-export type FindKind = (typeof FINDS)[number];
-
 export interface Find {
   id: number;
   kind: FindKind;
@@ -45,8 +47,15 @@ const ASHORE: DeedKind[] = ['traffic', 'herd', 'train', 'tree', 'wash'];
 /** And these need people, or a road without houses. */
 const OUTSIDE: DeedKind[] = ['traffic', 'herd', 'train', 'wash'];
 const BUILT = landMix({ city: 1 });
-/** Metres between two finds, on average as rare as everything in the album. */
-const FIND_GAP: [number, number] = [1000 * RARE, 2100 * RARE];
+/** The old general finds, whose order in every road stays as it was, and those that came after them. */
+const OLD = FINDS.slice(0, 10);
+const LATER_FINDS = FINDS.slice(10).filter((k) => !NATIVE[k]);
+/** A find of a country is left out while it was met among so many of the last ones. */
+const FRESH = 12;
+/** Countries where nothing but their own find fits: walls, ice and houses. */
+const CRAMPED = landMix({ canyon: 1, sea: 1, city: 1 });
+const HOMES = Object.fromEntries(Object.entries(NATIVE).map(([kind, land]) => [land, kind])) as Partial<Record<LandName, FindKind>>;
+const ONLY = Object.fromEntries(LANDS.map((land) => [land, landMix({ [land]: 1 })])) as Record<LandName, ReturnType<typeof landMix>>;
 /** Lengths of a stretch for slides, in steps of a hundred metres: the number stands on its arch. */
 const SLIDE: [number, number] = [400, 1000];
 /** Metres without a bend that a slide can be carried over. */
@@ -77,7 +86,9 @@ export class DeedPlan {
   private readonly rng: Rng;
   private readonly findRng: Rng;
   private readonly cells = new Map<number, Cell>();
+  /** The general finds in the order of this road, and how many of them have been placed. */
   private readonly findOrder: FindKind[];
+  private general = 0;
   /** Everything before this is decided. */
   private upTo = 520;
   /** From here on the next find is looked for. */
@@ -98,12 +109,17 @@ export class DeedPlan {
     private readonly lands: Lands,
     private readonly canyon: Canyon,
     private readonly crossings: Crossings | null,
+    private readonly sea: Sea,
+    private readonly city: City,
     /** Height of the land before anything is built on it. */
     private readonly ground: (x: number, z: number) => number,
   ) {
     this.rng = mulberry32(hashInts(seed, 1401));
     this.findRng = mulberry32(hashInts(seed, 1402));
-    this.findOrder = shuffle([...FINDS], this.findRng);
+    this.findOrder = shuffle([...OLD], this.findRng);
+    // The newer ones are slipped in between by dice of their own.
+    const slip = mulberry32(hashInts(seed, 1405));
+    for (const kind of LATER_FINDS) this.findOrder.splice(Math.floor(slip() * (this.findOrder.length + 1)), 0, kind);
     // The first one comes sooner than the others, so that a new player learns that they exist.
     this.findFrom = lerp(1500, 6000, this.findRng());
   }
@@ -295,29 +311,101 @@ export class DeedPlan {
     road.ensureLength(from + 1200);
     for (let s = from; s < from + 700; s += 14) {
       this.findFrom = s;
-      if (!this.free(s - 30, s + 30) || Math.abs(this.bend(s)) > 1 / 60 || !this.ashore(s - 60, s + 60) || this.lands.value(s - 60, BUILT) > 0 || this.lands.value(s + 60, BUILT) > 0) continue;
-      if (this.list.some((d) => d.rail && s > d.from - 60 && s < d.to + 60)) continue;
-      const i = Math.round(s / ROAD_STEP);
-      const h = road.heading[i];
+      // What it is comes first: a big one stands further out.
+      const kind = this.kindAt(s);
+      if (!kind || this.list.some((d) => d.rail && s > d.from - 60 && s < d.to + 60)) continue;
+      const home = NATIVE[kind];
+      const room = home === 'canyon' ? 40 : 30;
+      if (!this.free(s - room, s + room) || Math.abs(this.bend(s)) > 1 / 60) continue;
+      if (home !== 'sea' && !this.ashore(s - 60, s + 60)) continue;
+      if (home !== 'city' && (this.lands.value(s - 60, BUILT) > 0 || this.lands.value(s + 60, BUILT) > 0)) continue;
+      if (home === 'sea' && !this.offShore(s)) continue;
       for (const side of [first, -first]) {
-        const u = side * (road.halfWidth[i] + out);
-        const x = road.x[i] + Math.cos(h) * u;
-        const z = road.z[i] - Math.sin(h) * u;
-        const y = this.ground(x, z);
-        // Neither on a cliff nor in a lake, and the road must not come back here.
-        if (Math.abs(y - road.y[i]) > 5 || !this.away(x, z, s)) continue;
-        let clear = Infinity;
-        for (let k = Math.max(0, i - 70); k < i + 70; k++) clear = Math.min(clear, Math.hypot(road.x[k] - x, road.z[k] - z));
-        if (clear < 20) continue;
-        const gate = side * (road.halfWidth[i] - 0.4);
-        const pad: Pad = { x, y, z, radius: 6.5, gateX: road.x[i] + Math.cos(h) * gate, gateZ: road.z[i] - Math.sin(h) * gate };
+        const pad = this.level(kind, s, side, out);
+        if (!pad) continue;
         const n = this.finds.length;
-        this.finds.push({ id: n, kind: this.findOrder[n % this.findOrder.length], s, side, pad });
-        this.mark(s - 50, s + 50, { pad });
+        this.finds.push({ id: n, kind, s, side, pad });
+        if (!home) this.general++;
+        const reach = Math.max(50, pad.radius + 40);
+        this.mark(s - reach, s + reach, { pad });
         this.findFrom = s + lerp(...FIND_GAP, rng());
         return;
       }
     }
+  }
+
+  /** The country's own find if it was not met lately, otherwise the next general one; null where nothing may stand. */
+  private kindAt(s: number): FindKind | null {
+    const { lands } = this;
+    const land = lands.at(s);
+    const home = HOMES[land];
+    if (home && lands.value(s - 80, ONLY[land]) === 1 && lands.value(s + 80, ONLY[land]) === 1 && !this.finds.slice(-FRESH).some((f) => f.kind === home)) return home;
+    if (lands.varied && (lands.value(s - 60, CRAMPED) > 0 || lands.value(s + 60, CRAMPED) > 0)) return null;
+    return this.findOrder[this.general % this.findOrder.length];
+  }
+
+  /** Far enough out on the ice: no ship, no station. Only what was there before the later settlements is asked, as in free(). */
+  private offShore(s: number): boolean {
+    const part = this.lands.seaAt(s);
+    // The ship is stranded within the first 1900 m of its sea.
+    if (!part || s < part.from + 1960) return false;
+    for (let k = Math.floor((s - 160) / PLOT_LENGTH); k <= Math.floor((s + 160) / PLOT_LENGTH); k++) if (this.land.origin(k, 1) === 'village' || this.land.origin(k, -1) === 'village') return false;
+    return true;
+  }
+
+  /** A level place for this find beside the road, or null where the land does not allow it. `out` = how far from the edge an ordinary one stands. */
+  private level(kind: FindKind, s: number, side: number, out: number): Pad | null {
+    const { road } = this;
+    const home = NATIVE[kind];
+    const radius = PAD[kind] ?? PAD_USUAL;
+    // A painted rock and a machine for drinks stand close: at the foot of the wall, by the pavement.
+    const near = home === 'canyon' || home === 'city';
+    const mid = near ? (home === 'canyon' ? 9 : 6) + (out - 23) / 4 : out + (radius - PAD_USUAL);
+    const i = Math.round(s / ROAD_STEP);
+    const h = road.heading[i];
+    const u = side * (road.halfWidth[i] + mid);
+    const x = road.x[i] + Math.cos(h) * u;
+    const z = road.z[i] - Math.sin(h) * u;
+    let y: number;
+    if (home === 'sea') y = SEA_LEVEL;
+    else if (home === 'canyon') {
+      // Its floor is that of the road side of the place; behind it the rock has to rise.
+      const wall = (at: number) => {
+        const v = side * (road.halfWidth[i] + at);
+        return this.canyon.wall(road.x[i] + Math.cos(h) * v, road.z[i] - Math.sin(h) * v, s, road.halfWidth[i] + at);
+      };
+      if (wall(mid - radius + 1) > 1.5 || wall(mid + radius + 3) < 5) return null;
+      const v = side * (road.halfWidth[i] + 4);
+      y = this.ground(road.x[i] + Math.cos(h) * v, road.z[i] - Math.sin(h) * v);
+    } else y = this.ground(x, z);
+    // Neither on a cliff nor in a lake, and the road must not come back here.
+    if (Math.abs(y - road.y[i]) > 5 || !this.away(x, z, s, Math.max(16, radius + 9.5))) return null;
+    const need = near ? road.halfWidth[i] + mid - 1.5 : Math.max(20, 13.5 + radius);
+    for (let k = Math.max(0, i - 70); k < i + 70; k++) if (Math.hypot(road.x[k] - x, road.z[k] - z) < need) return null;
+    if (home === 'city' && this.city.taken(x, z, s, 2.5)) return null;
+    if (home === 'sea' && this.holeNear(x, z, i, radius + 20)) return null;
+    const gate = side * (road.halfWidth[i] - 0.4);
+    // No stepping stones on the ice and in town. In the canyon the cut into the wall is steep.
+    return { x, y: y + (TILT[kind] ?? 0) * radius * 0.25, z, tilt: TILT[kind], mown: MOWN[kind], radius, gateX: road.x[i] + Math.cos(h) * gate, gateZ: road.z[i] - Math.sin(h) * gate, bank: home === 'canyon' ? 3.5 : TILT[kind] ? 16 : undefined, cut: home === 'canyon' ? 2 : undefined, bare: home === 'sea' || home === 'city', view: this.view(kind, i, gate) };
+  }
+
+  /** Where on the road one looks from at a find that asks for a free view. i = road point beside it, u = its edge there. */
+  private view(kind: FindKind, i: number, u: number): Pad['view'] {
+    const clear = PATH_CLEAR[kind];
+    if (!clear) return undefined;
+    const [wide, back] = clear;
+    const j = Math.max(0, i - Math.round(back / ROAD_STEP));
+    const h = this.road.heading[j];
+    return { wide, x: this.road.x[j] + Math.cos(h) * u, z: this.road.z[j] - Math.sin(h) * u };
+  }
+
+  private holeNear(x: number, z: number, i: number, room: number): boolean {
+    const k = Math.floor(i / STRETCH);
+    for (const n of [k - 1, k, k + 1]) {
+      const hole = n >= 0 ? this.sea.holeDrawn(n, STRETCH) : null;
+      if (hole && Math.hypot(hole.x - x, hole.z - z) < room) return true;
+    }
+    return false;
   }
 
   /** Would houses between two places stand in the way of something? Slow cars may drive through a village, but not start or stop in it. */
@@ -368,8 +456,8 @@ export class DeedPlan {
   }
 
   /** No lake close to a point beside the road. */
-  private away(x: number, z: number, s: number): boolean {
-    for (const l of this.land.lakesNear(s, 700)) if (Math.hypot(l.x - x, l.z - z) < l.radius * 1.35 + 16) return false;
+  private away(x: number, z: number, s: number, room = 16): boolean {
+    for (const l of this.land.lakesNear(s, 700)) if (Math.hypot(l.x - x, l.z - z) < l.radius * 1.35 + room) return false;
     for (const f of this.land.fordsNear(s, 500)) if (Math.abs((x - f.x) * f.dz - (z - f.z) * f.dx) < 34 && Math.hypot(x - f.x, z - f.z) < 190) return false;
     return true;
   }
@@ -426,8 +514,15 @@ export class DeedPlan {
     if (!cell || (!cell.rail && !cell.pad)) return 0;
     let k = 0;
     if (cell.rail) k = smoothstep(4.6, 3, cell.rail.near(x, z, this.spot).d);
-    if (cell.pad) k = Math.max(k, smoothstep(1.7, 0.9, pathDistance(cell.pad, x, z)) * 0.85);
+    // No path is trodden through flattened grass.
+    if (cell.pad && !cell.pad.bare && !(cell.pad.tilt !== undefined && this.mown(x, z, s))) k = Math.max(k, smoothstep(1.7, 0.9, pathDistance(cell.pad, x, z)) * 0.85);
     return k;
+  }
+
+  /** Inside what a find has flattened, flooded or burnt: nothing else grows or lies there. */
+  mown(x: number, z: number, s: number): boolean {
+    const pad = this.cells.get(Math.floor(s / CELL))?.pad;
+    return pad?.mown !== undefined && Math.hypot(x - pad.x, z - pad.z) < pad.mown;
   }
 
   /** Trees and stones stay away from here: off tracks and paths, and out of the view of the train. d = distance to the road, `room` = how much more than usual. */
@@ -439,7 +534,13 @@ export class DeedPlan {
       const r = cell.rail.near(x, z, this.spot).d;
       if (r < RAIL_CLEAR + room || (d > 6 && between(cell.rail, s, d, r) > 0.5)) return true;
     }
-    return cell.pad !== undefined && (Math.hypot(x - cell.pad.x, z - cell.pad.z) < cell.pad.radius + 2 + room || pathDistance(cell.pad, x, z) < 2 + room);
+    return cell.pad !== undefined && (Math.hypot(x - cell.pad.x, z - cell.pad.z) < cell.pad.radius + 2 + room || pathDistance(cell.pad, x, z) < 2 + room || inSight(cell.pad, x, z, room));
+  }
+
+  /** Would a tall thing here hide a find that asks for a free view? For what may otherwise stand at the very edge of the road. */
+  inView(x: number, z: number, s: number, room = 0): boolean {
+    const pad = this.cells.get(Math.floor(s / CELL))?.pad;
+    return pad !== undefined && inSight(pad, x, z, room);
   }
 
   private readonly spot = { d: 0, m: 0 };

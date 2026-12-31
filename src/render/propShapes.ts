@@ -11,7 +11,7 @@ import { beads, blob, box, branch, crown, merge, paint, pole, soften } from './s
 import { villageParts } from './villageShapes';
 
 /** How a part gets its colour: as painted, or from the season. */
-export type Role = 'plain' | 'leaf' | 'needle' | 'bush' | 'stone' | 'hay' | 'mushroom' | 'window' | 'berry' | 'bloom' | 'wall' | 'log' | 'roof' | 'trim' | 'case' | 'plaster' | 'faded' | 'ivy' | 'crop' | 'pumpkin' | 'snow' | 'garland' | 'cloth';
+export type Role = 'plain' | 'leaf' | 'needle' | 'bush' | 'stone' | 'hay' | 'mushroom' | 'window' | 'berry' | 'bloom' | 'wall' | 'log' | 'roof' | 'trim' | 'case' | 'plaster' | 'faded' | 'ivy' | 'crop' | 'pumpkin' | 'snow' | 'garland' | 'cloth' | 'bone';
 
 export interface Part {
   kind: PropKind;

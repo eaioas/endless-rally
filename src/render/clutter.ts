@@ -187,7 +187,7 @@ export class Clutter {
       if (gap < 0.5 || g.water > g.y - 0.05 || t.canyon.inside(route) > 0) continue;
       const plot = t.land.plotAt(g);
       if (plot === 'wheat' || plot === 'sunflower') continue;
-      if (t.deeds && t.deeds.trodden(x, z, g.s) > 0.2) continue;
+      if (t.deeds && (t.deeds.trodden(x, z, g.s) > 0.2 || t.deeds.mown(x, z, g.s))) continue;
       heap.stand(x - ox, g.y, z - oz);
       const forest = t.noise(x / 230 + 90, z / 230) > 0 && plot === 'wild';
       if (kind < 0.3) {

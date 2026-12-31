@@ -229,7 +229,7 @@ export class Motes {
     this.points.frustumCulled = false;
   }
 
-  update(dt: number, camera: PerspectiveCamera, season: SeasonMix, dark: number, fall: number, wind: number, daylight: number, dot: number) {
+  update(dt: number, camera: PerspectiveCamera, season: SeasonMix, dark: number, fall: number, wind: number, daylight: number, dot: number, real = 0) {
     const night = dark > 0.62;
     let kind: keyof typeof MOTES;
     let amount: number;
@@ -241,7 +241,8 @@ export class Motes {
       amount = 0.34 + wind * 0.4;
     } else if (night) {
       kind = 'fireflies';
-      amount = 0.32;
+      // Where the real ones gather, these square sparks would only spoil them.
+      amount = 0.32 * (1 - real);
     } else if (season.spring > 0.4) {
       kind = 'petals';
       amount = 0.42;

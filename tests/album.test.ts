@@ -51,7 +51,8 @@ describe('альбом', () => {
       const near = [k - 1, k].flatMap((n) => roadsideProps(terrain, n));
       expect(near.some((p) => p.kind === f.kind)).toBe(true);
       expect(near.some((p) => p.kind === 'findSign')).toBe(true);
-      expect(near.filter((p) => p.kind === 'slab').length).toBeGreaterThan(4);
+      // Over ice and pavement there are no stepping stones, and at the foot of a wall the way is short.
+      if (!f.pad.bare) expect(near.filter((p) => p.kind === 'slab').length).toBeGreaterThan(f.kind === 'paintings' ? 0 : 4);
     }
   });
 });

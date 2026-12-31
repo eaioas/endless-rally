@@ -65,6 +65,28 @@ describe('звери остальных краёв', () => {
     }
   });
 
+  it('новые звери живут только у себя и спят, когда положено', () => {
+    const HOMES: Partial<Record<SpeciesName, LandName[]>> = { eagle: ['canyon'], roadrunner: ['red', 'desert'], armadillo: ['red', 'desert'], raccoon: ['city'], jerboa: ['steppe'] };
+    const roads = [['лес 9', 1500, 4500], ['лес 2', 2200, 6000], ['скала 10', 7000, 11_500], ['город 4', 1800, 5000], ['озеро 1', 2300, 5000]] as const;
+    const of = (season: Season, dark: number) => roads.flatMap(([name, from, to]) => {
+      const { w, all } = census(name, from, to, season, dark);
+      for (const a of all) if (HOMES[a.kind]) expect(HOMES[a.kind], `${name}: ${a.kind}`).toContain(w.terrain.lands.at((a.stretch + 0.5) * STRETCH * 2));
+      return all;
+    });
+    const [day, night, winter] = [of('summer', 0), of('summer', 1), [...of('winter', 0), ...of('winter', 1)]];
+    for (const kind of ['eagle', 'roadrunner', 'armadillo'] as const) expect(kinds(day).has(kind), kind).toBe(true);
+    for (const kind of ['raccoon', 'jerboa'] as const) expect(kinds(night).has(kind), kind).toBe(true);
+    expect(kinds(day).has('jerboa')).toBe(false);
+    expect(kinds(night).has('roadrunner')).toBe(false);
+    expect(night.filter((a) => a.kind === 'raccoon').length).toBeGreaterThan(day.filter((a) => a.kind === 'raccoon').length * 3);
+    for (const kind of ['jerboa', 'raccoon'] as const) expect(kinds(winter).has(kind), kind).toBe(false);
+    // Among the cacti there is no winter; on the red rocks they are gone while it lasts.
+    const rocks = census('скала 10', 7000, 11_500, 'winter');
+    for (const a of rocks.all) if (a.kind === 'armadillo' || a.kind === 'roadrunner') expect(rocks.w.climate.seasonAt((a.stretch + 0.5) * STRETCH * 2)).not.toBe('winter');
+    // The eagle sits high, well out of reach.
+    for (const a of day) if (a.kind === 'eagle') expect(a.habit!.act).toBe('lookout');
+  });
+
   it('в городе коты и собаки, ежи зимой спят', () => {
     const [summer, winter] = [census('город 2', 2200, 6500).all, census('город 2', 2200, 6500, 'winter').all];
     expect([...kinds(summer)]).toEqual(expect.arrayContaining(['cat', 'dog', 'hedgehog']));

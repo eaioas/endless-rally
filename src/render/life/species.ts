@@ -4,11 +4,12 @@ import { coldSpecies, type ColdName } from './coldSpecies';
 import { homeSpecies, type HomeName } from './homeSpecies';
 import { hotSpecies, type HotName } from './hotSpecies';
 import { plainSpecies, type PlainName } from './plainSpecies';
+import { rareSpecies, type RareName } from './rareSpecies';
 import { waterSpecies, type WaterName } from './waterSpecies';
 import { woodSpecies, type WoodName } from './woodSpecies';
 
 type OldName = 'deer' | 'fox' | 'hare' | 'cow' | 'sheep' | 'camel' | 'elephant' | 'monkey' | 'goat' | 'bear' | 'seal' | 'giraffe' | 'zebra' | 'antelope' | 'lion' | 'lioness';
-export type SpeciesName = OldName | WoodName | PlainName | WaterName | HotName | ColdName | HomeName;
+export type SpeciesName = OldName | WoodName | PlainName | WaterName | HotName | ColdName | HomeName | RareName;
 
 /** A part that turns by itself. */
 export interface Joint {
@@ -342,4 +343,4 @@ function oldSpecies(): Record<OldName, () => Species> {
 }
 
 /** How to make one of every kind. */
-export const SPECIES: Record<SpeciesName, () => Species> = { ...oldSpecies(), ...woodSpecies, ...plainSpecies, ...waterSpecies, ...hotSpecies, ...coldSpecies, ...homeSpecies };
+export const SPECIES: Record<SpeciesName, () => Species> = { ...oldSpecies(), ...woodSpecies, ...plainSpecies, ...waterSpecies, ...hotSpecies, ...coldSpecies, ...homeSpecies, ...rareSpecies };

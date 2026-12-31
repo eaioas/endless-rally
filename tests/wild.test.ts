@@ -1,3 +1,4 @@
+import { findVoices } from '../src/audio/findVoices';
 import { describe, expect, it } from 'vitest';
 import { hashString } from '../src/core/rng';
 import { Company } from '../src/modes/company';
@@ -148,7 +149,8 @@ describe('звери обычных краёв', () => {
       for (const c of life.cries) {
         said++;
         if (c.voice === 'whistle') whistles++;
-        if (c.voice !== 'honk') expect(life.cast.some((a) => Math.hypot(a.x - c.x, a.z - c.z) < 1.5), c.voice).toBe(true);
+        // The finds beside the road have voices of their own.
+        if (c.voice !== 'honk' && !(c.voice in findVoices)) expect(life.cast.some((a) => Math.hypot(a.x - c.x, a.z - c.z) < 1.5), c.voice).toBe(true);
       }
       life.cries.length = 0;
     }
@@ -285,5 +287,35 @@ describe('звери обычных краёв', () => {
       }
       expect(points / 3, kind).toBeLessThan(1800);
     }
+  });
+
+  it('новых зверей тоже не сбить: ни на дороге, ни на обочине', () => {
+    const newcomers = new Set<SpeciesName>(['roadrunner', 'armadillo', 'raccoon', 'jerboa']);
+    const met = new Set<SpeciesName>();
+    for (const [name, from, to, dark] of [['лес 2', 2150, 4200, 0], ['город 4', 1900, 3200, 1], ['озеро 1', 2300, 3200, 1]] as const) {
+      // Down the middle of the road and along both of its edges, briskly.
+      for (const [shoulder, speed] of [[0, 30], [1, 15], [-1, 15], [1, 4]] as const) {
+        const w = free(name, 'summer');
+        const { road } = w.terrain;
+        const life = new Life(w, [], new Company(w));
+        const car = new Car(w, CARS[0].config, CARS[0].engine);
+        for (let s = from; s < (speed < 10 ? from + 400 : to); s += speed / 60) {
+          const h = road.at(road.heading, s);
+          const u = shoulder * (road.at(road.halfWidth, s) + 0.5);
+          car.place(road.at(road.x, s) + Math.cos(h) * u, road.at(road.z, s) - Math.sin(h) * u, h);
+          car.velocity.set(Math.sin(h) * speed, 0, Math.cos(h) * speed);
+          life.update(1 / 60, car, dark, 0);
+          for (const a of life.cast) {
+            if (!newcomers.has(a.kind) || a.gone) continue;
+            met.add(a.kind);
+            const [px, pz] = [a.x - car.position.x, a.z - car.position.z];
+            const inside = Math.abs(px * Math.sin(h) + pz * Math.cos(h)) < 2.4 && Math.abs(px * Math.cos(h) - pz * Math.sin(h)) < 1.2;
+            expect(inside, `${name} ${a.kind} на ${Math.round(s)} при ${speed}`).toBe(false);
+          }
+        }
+        life.dispose();
+      }
+    }
+    expect([...met].sort()).toEqual([...newcomers].sort());
   });
 });

@@ -532,15 +532,19 @@ export class Game {
     else cam.setViewOffset(w, h, -left / 2, below / 2, w, h);
   }
 
+  /** How bright the headlights are now. */
+  private beams = 0;
+
   private light(dt: number) {
     const { air, stage, settings } = this;
     const driving = this.state === 'drive';
     const clockRuns = settings.time === 'cycle' && !this.session.timed && driving;
-    if (air.update(dt, this.session.world, this.s, clockRuns) && driving) this.sound.thunder(0.5 + Math.random() * 1.8);
+    if (air.update(dt, this.session.world, this.s, clockRuns, this.shown.position.x, this.shown.position.z) && driving) this.sound.thunder(0.5 + Math.random() * 1.8);
     stage.apply(air.mood, this.clock, dt, air.weather.wind, this.shown.position);
     const { world, car } = this.session;
     const { road } = world.terrain;
-    this.model.setLights(headlights(air.mood.dark, world, this.s, Math.cos(car.heading - road.at(road.heading, this.s))));
+    this.beams = headlights(air.mood.dark, world, this.s, Math.cos(car.heading - road.at(road.heading, this.s)));
+    this.model.setLights(this.beams);
   }
 
   /** The menu looks at the car from the side; the garage comes close and walks around it. */
@@ -580,7 +584,7 @@ export class Game {
     effects.update(dt, car, shown.position, this.chase.camera, weather, season, mood, this.tint, dot, model.dirt);
     if (dt > 0) {
       this.company(dt);
-      life.update(dt, car, mood.dark, weather.storm, { hour: this.morning(), calm: clamp(1.3 - weather.cloud * 1.6 - weather.wind - season.winter * 0.5, 0, 1), wind: weather.wind });
+      life.update(dt, car, mood.night, weather.storm, { eclipse: mood.eclipse, hour: this.morning(), calm: clamp(1.3 - weather.cloud * 1.6 - weather.wind - season.winter * 0.5, 0, 1), wind: weather.wind, clock: air.hour, beams: this.beams, look: this.chase.direction });
       this.hear();
     }
     timed?.draw(shown.position, this.s);
@@ -645,6 +649,16 @@ export class Game {
       const x = road.at(road.x, back) + Math.cos(h) * v.u;
       const z = road.at(road.z, back) - Math.sin(h) * v.u;
       effects.trail(x, world.height(x, z), z, Math.sin(h) * v.v, Math.cos(h) * v.v);
+    }
+    // The plane flattens the grass under it: a little dust rises along the road where it has just been.
+    const plane = life.lowPlane;
+    if (plane?.flying && plane.high < 24 && plane.ahead > 6 && plane.ahead < 160 && Math.random() < dt * 40) {
+      const at = this.s + plane.ahead - 10 - Math.random() * 25;
+      const h = road.at(road.heading, at);
+      const u = (Math.random() - 0.5) * 7;
+      const x = road.at(road.x, at) + Math.cos(h) * u;
+      const z = road.at(road.z, at) - Math.sin(h) * u;
+      effects.trail(x, world.height(x, z), z, Math.sin(h) * 14, Math.cos(h) * 14);
     }
     free.listen(life.railway!.near, life.fireworks!.bangs, this.state === 'drive');
   }

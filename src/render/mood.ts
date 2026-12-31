@@ -42,6 +42,15 @@ export interface Mood {
   /** Rainbow after the rain and falling stars, 0..1. */
   rainbow: number;
   meteors: number;
+  /** A solar eclipse, 0..1 (1 = total), and where the moon stands: in halves of the two discs from the sun's middle. */
+  eclipse: number;
+  moon: number;
+  /** Halo and mock suns, 0..1. */
+  halo: number;
+  /** Where the sun is drawn in the sky; the light itself comes from sunDir. */
+  skySun: Vector3;
+  /** `dark` as it would be without an eclipse: animals do not change their habits for a minute of night. */
+  night: number;
   /** 1 = nothing on the horizon, 0 = mountains all around. */
   open: number;
 }
@@ -75,6 +84,11 @@ export const newMood = (): Mood => ({
   aurora: 0,
   rainbow: 0,
   meteors: 0,
+  eclipse: 0,
+  moon: 0,
+  halo: 0,
+  skySun: new Vector3(0, 1, 0),
+  night: 0,
   open: 0,
 });
 
@@ -264,6 +278,10 @@ export function computeMood(hour: number, weather: Weather, season: SeasonMix, f
 
   out.aurora = aurora * smoothstep(0.55, 0.85, out.dark) * smoothstep(0.55, 0.95, season.winter) * (1 - smoothstep(0.3, 0.75, weather.cloud));
 
+  out.night = out.dark;
+  out.eclipse = out.halo = out.moon = 0;
+  out.skySun.copy(out.sunDir);
+
   if (flash > 0) {
     out.fill += flash * 3;
     out.low.lerp(hex(0xe9eeff), flash * 0.6);
@@ -293,4 +311,47 @@ export function raiseDust(mood: Mood, dust: number) {
   mood.shade *= 1 - dust;
   mood.stars *= 1 - dust;
   mood.aurora *= 1 - dust;
+}
+
+const UMBRA = { high: hex(0x0d1a48), low: hex(0x4b4a70), mountain: hex(0x17162c), cloud: hex(0x34365a), sky: hex(0x5a6aa6), ground: hex(0x343250), sun: hex(0xa9bdf0) };
+
+/**
+ * The moon before the sun. At first the light only turns thin and cool, the eye hardly notices; the night comes with the last sliver.
+ * Shadows stay where they were. cover = how much is covered, 1 = total.
+ */
+export function eclipseSky(mood: Mood, cover: number) {
+  if (cover <= 0) return;
+  const thin = smoothstep(0.15, 0.9, cover);
+  const deep = smoothstep(0.55, 1, cover) ** 1.6;
+  mood.eclipse = cover;
+  mood.sun.lerp(UMBRA.sun, Math.max(thin * 0.5, deep));
+  mood.sunPower *= (1 - 0.3 * thin) * (1 - 0.72 * deep);
+  mood.fill *= (1 - 0.1 * thin) * (1 - 0.22 * deep);
+  mood.skyFill.lerp(UMBRA.sky, deep);
+  mood.groundFill.lerp(UMBRA.ground, deep);
+  mood.high.multiplyScalar(1 - 0.3 * thin).lerp(UMBRA.high, deep);
+  mood.low.multiplyScalar(1 - 0.22 * thin).lerp(UMBRA.low, deep);
+  mood.hazeSun.lerp(mood.low, Math.max(thin * 0.6, deep));
+  mood.mountain.multiplyScalar(1 - 0.2 * thin).lerp(UMBRA.mountain, deep);
+  mood.cloudColor.multiplyScalar(1 - 0.25 * thin).lerp(UMBRA.cloud, deep);
+  mood.through.multiplyScalar(1 - deep);
+  mood.saturation *= 1 - 0.14 * thin * (1 - deep);
+  mood.lightTint.x -= 0.03 * thin;
+  mood.lightTint.z += 0.03 * thin;
+  mood.shadowTint.z += 0.03 * deep;
+  mood.rays *= 1 - thin;
+  mood.shade *= 1 - deep;
+  mood.dark = lerp(mood.dark, Math.max(mood.dark, 0.86), smoothstep(0.62, 0.98, cover));
+  mood.stars = Math.max(mood.stars, 0.85 * smoothstep(0.86, 1, cover));
+}
+
+const FROST = { high: hex(0x1e62b0), low: hex(0x93b9dc) };
+
+/** The air under three suns is hard and clear: a deeper blue against which the pale lights stand out, and no glare smeared over them. */
+export function frostSky(mood: Mood, halo: number) {
+  mood.halo = halo;
+  mood.high.lerp(FROST.high, halo * 0.85);
+  mood.low.lerp(FROST.low, halo * 0.75);
+  mood.hazeSun.lerp(mood.low, halo * 0.55);
+  mood.rays *= 1 - 0.85 * halo;
 }

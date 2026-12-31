@@ -1,18 +1,13 @@
-import { CylinderGeometry, type BufferGeometry } from 'three';
-import type { Part, Role } from './propShapes';
-import { STROKES, ball, bar, blob, box, branch, cone, crown, cyl, lying, merge, paint, pole, taper } from './shapes';
-import type { PropKind } from '../world/props';
+import { BufferAttribute, BufferGeometry, Color } from 'three';
+import { smoothstep } from '../../core/rng';
+import type { PropKind } from '../../world/props';
+import type { LiveDesign } from '../life/living';
+import type { Part } from '../propShapes';
+import { ball, bar, blob, box, branch, cone, crown, cyl, lying, merge, pole, taper } from '../shapes';
+import { DARK, INK, MOSS, RUST, WOOD, part } from './common';
 
-const RUST = 0x9a5a3a;
-const WOOD = 0x9a6b3f;
-const DARK = 0x3a2f28;
-const MOSS = 0x6f8a45;
-const INK = 0x1b2a2d;
-
-const part = (kind: PropKind, role: Role, parts: BufferGeometry[]): Part => ({ kind, role, geometry: merge(parts) });
-
-/** Things worth leaving the road for. All of them face the road, +Z. */
-export function findParts(): Part[] {
+/** The ten old finds. All finds face the road, +Z. */
+export function parts(): Part[] {
   const wheel = (x: number, y: number, z: number, r: number, color = 0x2a2c2c) => lying(r, 0.3, x, y, z, 'z', color, 10);
   return [
     // A bus that will not leave any more: no wheels in front, flowers on the roof.
@@ -159,73 +154,64 @@ export function findParts(): Part[] {
   ];
 }
 
-/** Letters are not needed: a question mark on a post says it all. */
-export function findSign(): BufferGeometry {
-  const strokes = [0, 2, 3].map((n) => STROKES[n]);
-  const k = 0.32;
-  return merge([
-    box(0.12, 2.2, 0.12, 0, 0.8, -0.03, WOOD),
-    box(1.05, 1.15, 0.08, 0, 2, 0, 0xf0b7d4),
-    box(1.17, 0.1, 0.1, 0, 2.6, 0, WOOD),
-    ...strokes.map(([x, y, wide]) => box((wide ? 0.98 : 0.24) * k, (wide ? 0.24 : 0.98) * k, 0.03, x * k, 2.1 + y * k, 0.05, INK)),
-    box(0.24 * k, 0.5 * k, 0.03, 0, 1.98, 0.05, INK),
-    box(0.26 * k, 0.26 * k, 0.03, 0, 1.68, 0.05, INK),
-  ]);
+/** Height of the lamp of the lighthouse. */
+const LAMP = 10.65;
+const LAMP_LIGHT = 0xffd590;
+
+/**
+ * A beam of light: three thin sheets through one line, bright along the middle and nothing at the sides and at the far end,
+ * so that it has no edge from wherever one looks.
+ */
+function beam(long: number): BufferGeometry {
+  const along = [0, 0.06, 0.2, 0.4, 0.62, 0.82, 1];
+  const across = [-1, -0.55, 0, 0.55, 1];
+  const warm = new Color(0xffd9a0);
+  const place: number[] = [];
+  const colour: number[] = [];
+  const point = (turn: number, a: number, b: number) => {
+    const wide = (0.5 + 2.8 * along[a]) * across[b];
+    place.push(Math.cos(turn) * wide, Math.sin(turn) * wide, 0.7 + along[a] * long);
+    const k = 0.1 * (1 - along[a]) ** 1.4 * (1 - across[b] ** 2);
+    colour.push(warm.r * k, warm.g * k, warm.b * k);
+  };
+  for (const turn of [0, Math.PI / 3, (2 * Math.PI) / 3]) {
+    for (let a = 0; a < along.length - 1; a++) {
+      for (let b = 0; b < across.length - 1; b++) for (const [i, j] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) point(turn, a + i, b + j);
+    }
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(place), 3));
+  g.setAttribute('color', new BufferAttribute(new Float32Array(colour), 3));
+  return g;
 }
 
-/** A rock with a tunnel in it. The track comes out along +Z at y = 0.4, the hill lies behind. */
-export function tunnelParts(): Part[] {
-  const BRICK = 0x8f8578;
-  const PALE = 0xb3a898;
-  const BLACK = 0x0c1012;
-  const arch: BufferGeometry[] = [];
-  for (let i = 0; i <= 8; i++) {
-    const a = (i / 8) * Math.PI;
-    arch.push(box(0.95, 0.8, 1.1, 0, 0, 0, i % 2 ? PALE : 0xc6bcac).rotateZ(a - Math.PI / 2).translate(Math.cos(a) * 2.75, 3.4 + Math.sin(a) * 2.5, 0.1));
-  }
-  return [
-    part('tunnel', 'plain', [
-      box(3.4, 8, 0.9, 4.2, 2.6, -0.5, BRICK),
-      box(3.4, 8, 0.9, -4.2, 2.6, -0.5, BRICK),
-      box(5.2, 1.4, 0.9, 0, 6.6, -0.5, BRICK),
-      box(12.4, 0.5, 1.3, 0, 7.4, -0.4, PALE),
-      ...arch,
-      ...[1, -1].map((s) => box(0.9, 4.6, 1.1, s * 2.85, 1.2, 0.1, PALE)),
-      // The dark inside.
-      box(0.5, 7, 6, 2.6, 2.6, -3.6, BLACK),
-      box(0.5, 7, 6, -2.6, 2.6, -3.6, BLACK),
-      box(5.4, 0.5, 6, 0, 6.2, -3.6, BLACK),
-      box(5.4, 7, 0.3, 0, 2.6, -6.4, BLACK),
-      ...[1, -1].map((s) => taper(-1.2, 2.4, [0.5, 0.4, -0.4], [0.4, 0.4, -0.4], BRICK).scale(1, 1, 1).translate(s * 6.2, 0, 0.4)),
-    ]),
-    part('tunnel', 'stone', [
-      blob(5.2, 8, 1.4, -5.4, 1.0, 0xe6e6e6),
-      blob(5.2, -8, 1.4, -5.4, 1.0, 0xdadada),
-      blob(6.8, 0, 5.6, -10.5, 0.75, 0xf4f4f4),
-      blob(7.4, 3.6, 1, -14, 0.9, 0xe2e2e2),
-      blob(7.4, -3.6, 0.6, -14, 0.9, 0xeeeeee),
-      blob(4, 0.6, 8.2, -6, 0.6, 0xffffff),
-    ]),
-    part('tunnel', 'bush', [blob(1.1, 4.4, 8.3, -3.4, 0.8, 0xf0f0f0), blob(0.9, -3.8, 8.4, -3, 0.8, 0xffffff), blob(1.2, 8.2, 5.8, -5, 0.8, 0xe4e4e4), blob(1, -8, 6, -6, 0.8, 0xeaeaea)]),
-  ];
+/** A soft shine around the lamp: balls inside each other, each hardly there. */
+function halo(): BufferGeometry {
+  return merge([0.95, 1.25, 1.65].map((r) => ball(r, 0, 0, 0, 0xffffff, 1, 1, 1, 2)).map((g) => {
+    const c = g.attributes.color;
+    for (let i = 0; i < c.count; i++) c.setXYZ(i, 0.022, 0.017, 0.009);
+    return g;
+  }));
 }
 
-/** Lamps and little flags on a rope across the road, for a holiday. Half the span as the arches of the slides. */
-export function festoonParts(): Part[] {
-  const HALF = 6;
-  const sag = (x: number) => 5.2 - 0.9 * (1 - (x / HALF) ** 2);
-  const COLORS = [0xd8382b, 0xf7c92b, 0x3f7fa6, 0x4d8f5f, 0xe07ab0];
-  const rope: BufferGeometry[] = [];
-  const flags: BufferGeometry[] = [];
-  const bulbs: BufferGeometry[] = [];
-  for (let i = 0; i < 20; i++) {
-    const x = -HALF + (i + 0.5) * 0.6;
-    rope.push(bar([x - 0.3, sag(x - 0.3), 0], [x + 0.3, sag(x + 0.3), 0], 0.02, INK));
-    if (i % 2) flags.push(paint(new CylinderGeometry(0.02, 0.24, 0.5, 3).scale(1, 1, 0.2).rotateZ(Math.PI).translate(x, sag(x) - 0.3, 0), COLORS[(i >> 1) % 5]));
-    else bulbs.push(ball(0.13, x, sag(x) - 0.16, 0, [0xffd98a, 0xff8a5a, 0x9fe0ff, 0xfff1bd][(i >> 1) % 4], 1, 1.2, 1, 0));
-  }
-  return [
-    part('festoon', 'plain', [...[HALF, -HALF].flatMap((x) => [box(0.16, 6.6, 0.16, x, 2.2, 0, 0xf1ede2), ball(0.2, x, 5.6, 0, 0xf7c92b, 1, 1, 1, 0), ...[1, 2.4, 3.8].map((y) => box(0.18, 0.5, 0.18, x, y, 0, 0xd8382b))]), ...rope, ...flags]),
-    part('festoon', 'garland', bulbs),
-  ];
-}
+/** The lighthouse shines at night: its lamp, and a beam that goes slowly round. */
+const lighthouse: LiveDesign = {
+  parts: () => [
+    { geometry: cyl(0.73, 0.73, 1.16, 0, -0.58, 0, 0xffffff, 10), look: 'glow' },
+    { geometry: beam(46), look: 'beam' },
+    { geometry: halo(), look: 'beam' },
+  ],
+  move: (now, puppet, mind) => {
+    const on = smoothstep(0.4, 0.7, now.dark);
+    if (on === 0) return;
+    mind.turn = (mind.turn ?? now.rng() * 6.28) + now.dt * 0.5;
+    const shine = WHITE.setScalar(on);
+    puppet.put(1, 0, 0, LAMP, 0, 0.04, mind.turn, 0, 1, shine);
+    puppet.put(2, 0, 0, LAMP, 0, 0, 0, 0, 1, shine);
+    puppet.put(0, 0, 0, LAMP, 0, 0, 0, 0, 1, LAMP_LIGHT);
+  },
+};
+
+export const live: Partial<Record<PropKind, LiveDesign>> = { beacon: lighthouse };
+
+const WHITE = new Color();

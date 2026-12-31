@@ -1,5 +1,6 @@
 import { mulberry32 } from '../core/rng';
 import { beastVoices, type BeastVoice } from './beastVoices';
+import { findVoices, type FindVoice } from './findVoices';
 import { TAU, glide, sing, swell, throat, type Note, type Rng } from './throat';
 
 /** Voices of the countryside, drawn sample by sample. Pure arithmetic: the browser only plays the result. */
@@ -10,10 +11,58 @@ export type NatureVoice =
   | 'iceSong' | 'iceCrack' | 'iceGroan' | 'gull' | 'seal' | 'bear' | 'timber' | 'iron'
   | 'pigeon' | 'sheet' | 'casement' | 'swingset'
   | 'lion' | 'zebra' | 'hyena' | 'dove' | 'weaver'
-  | BeastVoice;
+  | 'twister'
+  | 'flyby'
+  | BeastVoice
+  | FindVoice;
 
 const VOICES: Record<NatureVoice, (rate: number, rng: Rng) => Float32Array> = {
   ...beastVoices,
+  ...findVoices,
+  // A tornado far away: a deep roar that rolls, and a thin rush of air over it.
+  twister(rate, rng) {
+    const long = 5;
+    const out = new Float32Array(Math.ceil(rate * long));
+    let [deep, deeper, rush, howl] = [0, 0, 0, 0];
+    const turn = 0.55 + rng() * 0.3;
+    for (let i = 0; i < out.length; i++) {
+      const t = i / rate;
+      const white = rng() * 2 - 1;
+      deep += (white - deep) * ((TAU * 150) / rate);
+      deeper += (deep - deeper) * ((TAU * 90) / rate);
+      rush += (white - rush) * ((TAU * 620) / rate);
+      howl += (rush - howl) * ((TAU * 300) / rate);
+      const roll = 0.7 + 0.3 * Math.sin(TAU * turn * t + Math.sin(t * 2.3) * 2);
+      out[i] = (deeper * 7 * roll + (rush - howl) * 0.55 * (1.3 - roll)) * swell(t, long, 1.6, 1.8);
+    }
+    return out;
+  },
+  // Two radial engines low overhead: they grow, drop in pitch as they pass, and fade down the road.
+  flyby(rate, rng) {
+    const out = new Float32Array(Math.ceil(rate * 7.4));
+    const peak = 3.8;
+    const phase = [0, 0];
+    let [rumble, roar] = [0, 0];
+    for (let i = 0; i < out.length; i++) {
+      const t = i / rate;
+      // Higher while it comes, lower once it has gone.
+      const bend = 1 - 0.14 * Math.tanh((t - peak) * 2.2);
+      const near = 1 / (1 + ((t - peak) * (t < peak ? 0.95 : 0.75)) ** 2);
+      let v = 0;
+      for (let k = 0; k < 2; k++) {
+        phase[k] = (phase[k] + ((k ? 74.6 : 72) * bend) / rate) % 1;
+        const a = TAU * phase[k];
+        // The beat of the firing cylinders over a deep drone.
+        v += Math.sin(a) * 0.7 + Math.sin(a * 2) * 0.55 + Math.sin(a * 3 + 1) * 0.4 + Math.sin(a * 4) * 0.28 + Math.sin(a * 6 + 2) * 0.16 * near + Math.sin(a * 9) * 0.1 * near;
+        v *= k ? 0.85 + 0.15 * Math.sin(a * 0.5) : 1;
+      }
+      rumble += (rng() * 2 - 1 - rumble) * 0.06;
+      roar += (rng() * 2 - 1 - roar) * 0.3;
+      v += rumble * 3.2 + roar * 1.5 * near * near;
+      out[i] = v * near * Math.min(1, t * 1.6) * Math.min(1, (7.4 - t) * 0.8);
+    }
+    return out;
+  },
   // Two notes in an order that never settles.
   chiffchaff(rate, rng) {
     const notes: Note[] = [];

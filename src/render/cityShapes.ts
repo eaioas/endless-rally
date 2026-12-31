@@ -329,6 +329,31 @@ function works(): Part[] {
 }
 
 /** What stands along the street. */
+/** A galvanised rubbish bin: 68 cm high, so that a raccoon on its hind legs looks over it. */
+function bin(): BufferGeometry {
+  const [tin, rim, dark] = [0x9aa4a6, 0xb9c2c2, 0x2a2e2e];
+  return merge([
+    cyl(0.25, 0.3, 0.64, 0, 0.02, 0, tin, 10),
+    ...[0.14, 0.38].map((y) => cyl(0.27 + y * 0.075, 0.273 + y * 0.075, 0.035, 0, y, 0, rim, 10)),
+    cyl(0.325, 0.325, 0.045, 0, 0.64, 0, rim, 10),
+    cyl(0.285, 0.285, 0.012, 0, 0.682, 0, dark, 10),
+    // Rags and paper that reach over the edge.
+    blob(0.11, 0.12, 0.68, 0.08, 0.5, 0xd8d2bf, 0),
+    blob(0.09, -0.14, 0.68, -0.05, 0.55, 0x7a8f6a, 0),
+    box(0.14, 0.012, 0.11, -0.05, 0.695, 0.14, 0xb5623f),
+    // Handles.
+    ...[1, -1].map((s) => box(0.05, 0.03, 0.14, s * 0.32, 0.55, 0, dark)),
+    // The lid, leaning against it.
+    ...[cyl(0.31, 0.31, 0.028, 0, 0, 0, 0x848f91, 10), cyl(0.22, 0.17, 0.035, 0, 0.028, 0, tin, 10), ring(0.07, 0.014, 0, 0, 0, dark).rotateX(Math.PI / 2).translate(0, 0.078, 0)].map((g) => g.rotateZ(1.3).translate(-0.45, 0.29, 0.08)),
+    // A tin, a fish bone, peel.
+    cyl(0.055, 0.055, 0.14, 0, 0, 0, 0xc25b45, 8).rotateX(1.57).translate(0.46, 0.055, 0.28),
+    bar([0.36, 0.015, -0.3], [0.6, 0.015, -0.16], 0.009, 0xeae5d5),
+    ...[0.42, 0.47, 0.52].map((x, i) => bar([x - 0.04, 0.015, -0.21 + i * 0.03], [x + 0.03, 0.015, -0.32 + i * 0.03], 0.006, 0xeae5d5)),
+    box(0.13, 0.015, 0.07, 0.14, 0.008, 0.47, 0xe2b13c, 0.1),
+    box(0.1, 0.015, 0.12, -0.28, 0.008, 0.44, 0xddd8c8),
+  ]);
+}
+
 function street(): Part[] {
   const lantern = (lean: number, broken: boolean) => merge([cyl(0.13, 0.09, 7.6, 0, -0.4, 0, 0x7d817e, 7), cyl(0.2, 0.18, 0.8, 0, -0.4, 0, 0x676b69, 7), ...(broken ? [bar([0, 7.1, 0], [0, 5.9, 0.9], 0.05, 0x7d817e), box(0.26, 0.14, 0.7, 0, 5.6, 1.05, 0x4d5250)] : [bar([0, 7.1, 0], [0, 7.7, 1.5], 0.06, 0x7d817e), box(0.3, 0.15, 0.85, 0, 7.72, 1.85, 0x4d5250), box(0.22, 0.05, 0.6, 0, 7.62, 1.85, 0xa9b3b0)])]).rotateX(lean);
   /** A car that has been waiting for thirty years: no glass, flat tyres. */
@@ -359,6 +384,9 @@ function street(): Part[] {
     part('lanternBent', 'plain', lantern(0.13, true)),
     part('curb', 'stone', merge([-1.5, -0.5, 0.5, 1.5].map((z, i) => box(0.2, 0.34, 0.94, (i % 3) * 0.015, 0.0 + (i === 2 ? -0.03 : 0), z, i % 2 ? 0xffffff : 0xf0eee6)))),
     part('pavement', 'stone', merge(pavement)),
+    // A dented bin with its lid pushed off, and what somebody has pulled out of it.
+    part('bin', 'plain', bin()),
+    part('bin', 'snow', ball(0.2, -0.52, 0.34, 0.06, 0xffffff, 0.5, 1.1, 1, 0)),
     part('sedan', 'snow', merge([box(1.24, 0.2, 1.3, 0, 1.4, -0.35, 0xffffff), box(1.45, 0.16, 1.2, 0, 0.88, 1.35, 0xffffff), box(1.45, 0.16, 0.6, 0, 0.88, -1.65, 0xffffff)])),
     part('estate', 'snow', merge([box(1.24, 0.2, 2, 0, 1.4, -0.7, 0xffffff), box(1.45, 0.16, 1.2, 0, 0.88, 1.35, 0xffffff)])),
     part('tram', 'snow', merge([box(2.3, 0.24, 9.5, 0, 3.44, 0, 0xffffff)])),

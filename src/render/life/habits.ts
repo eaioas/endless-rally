@@ -8,14 +8,15 @@ import type { World } from '../../world/world';
 import type { NatureVoice } from '../../audio/natureVoices';
 import type { Animal } from './animals';
 import { ALARM, TAKEOFF } from './calls';
-import type { Species } from './species';
+import { ANTICS } from './antics';
+import type { Species, SpeciesName } from './species';
 
 /**
  * What somebody does all day: feeds, lies about, walks around with the young ones, swims, sits on a trunk or in a nest,
  * stands upright beside its hole, stands in the shallows, warms itself on a stone, runs along with the car, drinks, dances for the ladies,
- * sits on a fence.
+ * sits on a fence; the rare ones watch from a rock, sprint, dig, search a bin and leap (see antics.ts).
  */
-export type Act = 'graze' | 'rest' | 'roam' | 'swim' | 'climb' | 'perch' | 'sentry' | 'stalk' | 'bask' | 'race' | 'drink' | 'dance' | 'sit';
+export type Act = 'graze' | 'rest' | 'roam' | 'swim' | 'climb' | 'perch' | 'sentry' | 'stalk' | 'bask' | 'race' | 'drink' | 'dance' | 'sit' | 'lookout' | 'dash' | 'forage' | 'rummage' | 'hop';
 
 /** A way over the road, for a family or a whole herd: they set out when a car is still far enough away to be waited for. */
 export interface Crossing {
@@ -94,6 +95,15 @@ export interface Habit {
   vx: number;
   vy: number;
   vz: number;
+  /** For those with tricks of their own: another shape for now, metres off the ground, the body tipped, how each limb and the tail are held, wings half open. */
+  form?: SpeciesName;
+  lift?: number;
+  tilt?: number;
+  limbs?: number[];
+  wag?: number;
+  open?: number;
+  /** A clock of its own. */
+  t?: number;
 }
 
 /** Everything that is the same for all of them in one frame. */
@@ -121,6 +131,8 @@ export function live(a: Animal, h: Habit, sp: Species, m: Moment, d: number) {
   const before = a.fear;
   a.fear = Math.max(0, a.fear - dt);
   if (h.howl) h.howl = Math.max(0, h.howl - dt);
+  const own = ANTICS[h.act];
+  if (own) return own(a, h, sp, m, d);
   if (h.up > 0) return fly(a, h, m);
   // Ahead of the car, and to the left of its path.
   const [px, pz] = [a.x - car.position.x, a.z - car.position.z];
@@ -293,7 +305,7 @@ function crossing(a: Animal, h: Habit, m: Moment): number | null {
   return Math.atan2(x, z);
 }
 
-function settle(h: Habit, dt: number, bow: number, look: number, lying: number, rear: number) {
+export function settle(h: Habit, dt: number, bow: number, look: number, lying: number, rear: number) {
   h.bow += (bow - h.bow) * Math.min(1, dt * 4.5);
   h.look += (look - h.look) * Math.min(1, dt * 4);
   h.lying += clamp(lying - h.lying, -2.6 * dt, 0.8 * dt);
@@ -341,7 +353,7 @@ export function inTheWay(world: World, x: number, z: number, room: number): bool
 }
 
 /** Last resort: nobody ever stands inside the car. */
-function dodge(a: Animal, car: Car) {
+export function dodge(a: Animal, car: Car) {
   const [px, pz] = [a.x - car.position.x, a.z - car.position.z];
   if (Math.abs(px) > 5 || Math.abs(pz) > 5) return;
   const [sin, cos] = [Math.sin(car.heading), Math.cos(car.heading)];

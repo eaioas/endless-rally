@@ -1,5 +1,5 @@
 import { Color, Group, Vector3 } from 'three';
-import { clamp, hashInts, lerp, mulberry32 } from '../../core/rng';
+import { clamp, hashInts, lerp, mulberry32, smoothstep } from '../../core/rng';
 import type { Company } from '../../modes/company';
 import type { Car } from '../../physics/car';
 import type { Weather } from '../../world/climate';
@@ -10,17 +10,23 @@ import { newSample } from '../../world/terrain';
 import type { World } from '../../world/world';
 import { Animals, type Animal } from './animals';
 import { Balloons } from './balloons';
+import { Bats } from './bats';
 import { Butterflies } from './butterflies';
 import type { Cry } from './calls';
 import { Birds, GULL, PARROTS, PIGEON } from './birds';
 import { Crowd, SHIRTS, type Person } from './crowd';
+import { Fireflies } from './fireflies';
 import { Fireworks } from './fireworks';
+import { LowPlane } from './lowPlane';
 import { cubsBeside, settleHeights, settleHotLand, settleIce, settleStreets } from './farlands';
 import type { Act } from './habits';
+import { Living, type Onlooker } from './living';
+import { settleNewcomers } from './newcomers';
 import { Railway } from './railway';
 import { Sails } from './sails';
 import { Smoke } from './smoke';
 import type { SpeciesName } from './species';
+import { Tornado } from './tornado';
 import { Traffic } from './traffic';
 import { forget } from './troupe';
 import { season4, settler, type Settling } from './settler';
@@ -31,11 +37,13 @@ import { settleYards } from './yards';
 const AHEAD = 3;
 
 /** What the sky is like, for those who fly. */
-export interface Skies {
+export interface Skies extends Onlooker {
   hour: number;
   /** 1 = clear and still. */
   calm: number;
   wind: number;
+  /** How much of the sun the moon covers. */
+  eclipse?: number;
 }
 
 function nearest<T extends { x: number; z: number }>(list: readonly T[], x: number, z: number, fits: (one: T) => boolean = () => true): T | null {
@@ -62,11 +70,17 @@ export class Life {
   private readonly smoke: Smoke;
   /** Only where there may be a jungle. */
   private readonly butterflies: Butterflies | null = null;
+  /** Only where there may be a canyon. */
+  private readonly bats: Bats | null = null;
   /** Only in a free drive with events. */
   readonly traffic: Traffic | null = null;
   readonly railway: Railway | null = null;
   readonly balloons: Balloons | null = null;
   readonly fireworks: Fireworks | null = null;
+  readonly tornado: Tornado | null = null;
+  private readonly living: Living | null = null;
+  readonly lowPlane: LowPlane | null = null;
+  readonly fireflies: Fireflies | null = null;
   private readonly herder: Person = { x: 0, z: 0, y: 0, homeX: 0, homeZ: 0, heading: 0, phase: 1.5, flag: false, shirt: new Color(0x6b4f38), size: 1.02, stretch: -1, calm: true };
   private readonly stretches = new Set<number>();
   private readonly g = newSample();
@@ -90,13 +104,19 @@ export class Life {
     if (world.terrain.lands.varied) {
       this.butterflies = new Butterflies(world, this.base);
       this.root.add(this.butterflies.root);
+      this.bats = new Bats(world, this.base, this.animals.cries);
+      this.root.add(this.bats.root);
     }
     if (company) {
       this.traffic = new Traffic(world, this.base);
       this.railway = new Railway(world, this.base);
       this.balloons = new Balloons(world, this.base);
       this.fireworks = new Fireworks(world, this.base);
-      this.root.add(this.traffic.root, this.railway.root, this.balloons.root, this.fireworks.root);
+      this.living = new Living(world, this.base, this.animals.cries);
+      this.tornado = new Tornado(world, this.base);
+      this.lowPlane = new LowPlane(world, this.base);
+      this.fireflies = new Fireflies(world, this.base);
+      this.root.add(this.traffic.root, this.railway.root, this.balloons.root, this.fireworks.root, this.living.root, this.tornado.root, this.lowPlane.root, this.fireflies.root);
     }
   }
 
@@ -110,6 +130,10 @@ export class Life {
       this.stretches.delete(k);
       for (const list of [this.animals.list, this.birds.list, this.crowd.list]) forget(list, k);
       if (this.butterflies) forget(this.butterflies.list, k);
+      if (this.fireflies) {
+        forget(this.fireflies.list, k);
+        forget(this.fireflies.swarms, k);
+      }
     }
     for (let k = Math.max(0, here - 1); k <= here + AHEAD; k++) {
       if (this.stretches.has(k)) continue;
@@ -117,7 +141,7 @@ export class Life {
       this.populate(k);
     }
     this.base.set(Math.round(x / 64) * 64, 0, Math.round(z / 64) * 64);
-    if (this.company && skies) this.meet(dt, x, z, dark, storm, skies);
+    if (this.company && skies) this.meet(dt, car, dark, storm, skies);
     this.animals.hour.night = dark > 0.55;
     this.animals.hour.season = this.world.climate.seasonAt(this.world.routeAt(z));
     this.animals.update(dt, car, this.time, this.company?.herd?.beasts ?? []);
@@ -127,13 +151,18 @@ export class Life {
       this.birds.honk = null;
     }
     this.crowd.update(dt, car, this.time);
+    this.bats?.update(dt, car, this.time, dark, storm > 0.5 || this.world.climate.weather(this.world.routeAt(z), this.sky).fall > 0.35);
     if (this.butterflies?.list.length) this.butterflies.update(dt, car, this.time, dark > 0.5 || this.world.climate.weather(this.world.routeAt(z), this.sky).fall > 0.3);
     else this.butterflies?.rest();
+    this.fireflies?.update(dt, car, this.time, dark, this.fireflies.list.length ? this.world.climate.weather(this.world.routeAt(z), this.sky).fall : 0);
     this.sails.update(x, z, this.time);
     this.smoke.update(x, z, this.time, dark);
+    // Lamps know nothing of eclipses: when it is dark they burn.
+    this.living?.update(dt, this.time, car, Math.max(dark, 0.86 * smoothstep(0.62, 0.98, skies?.eclipse ?? 0)), this.world.climate.weather(this.world.routeAt(z), this.sky), skies);
   }
 
-  private meet(dt: number, x: number, z: number, dark: number, storm: number, skies: Skies) {
+  private meet(dt: number, car: Car, dark: number, storm: number, skies: Skies) {
+    const { x, z } = car.position;
     const { herd, vehicles, train } = this.company!;
     const list = this.crowd.list as Person[];
     const shown = list.includes(this.herder);
@@ -147,10 +176,11 @@ export class Life {
     this.railway!.update(train, x, z, this.time, dark, skies.wind);
     const s = this.world.routeAt(z);
     this.balloons!.update(x, z, s, this.time, skies.hour, skies.calm);
+    this.lowPlane!.update(dt, car, s, this.time, dark, this.animals.cries);
     // The feast goes on until one has left it well behind.
     const { terrain } = this.world;
     let feast: { x: number; z: number } | null = null;
-    if (dark > 0.5 && storm < 0.5) {
+    if (dark > 0.5 && storm < 0.5 && !skies.eclipse) {
       for (let id = Math.max(0, Math.floor((s - 200) / PLACE)); id <= Math.floor((s + 420) / PLACE); id++) {
         if ((terrain.land.plot(id * 2, 1) !== 'village' && terrain.land.plot(id * 2, -1) !== 'village') || !festive(terrain, id)) continue;
         // Behind the last houses, where the one who comes can see it best.
@@ -159,6 +189,8 @@ export class Life {
       }
     }
     this.fireworks!.update(dt, feast, x, z);
+    this.tornado!.update(dt, x, z, s, this.time);
+    if (this.tornado!.rumble) this.cries.push(this.tornado!.rumble);
   }
 
   /** What the animals around have said since somebody listened last; whoever listens empties it. */
@@ -177,9 +209,16 @@ export class Life {
     return one && { x: one.x, y: this.world.height(one.x, one.z) + one.y, z: one.z };
   }
 
+  /** Bats that can be photographed: a cluster under a tunnel roof, or one that hunts. */
+  bat(x: number, z: number) {
+    return this.bats?.near(x, z) ?? null;
+  }
+
   /** For a photograph nobody looks into the light: so close to them it would blind the lens. */
   pose(on: boolean) {
     this.animals.blink(on);
+    this.bats?.pose(on);
+    this.fireflies?.pose(on);
   }
 
   /** How close the nearest cheering crowd is, 0..1, for the sound. */
@@ -374,10 +413,12 @@ export class Life {
     const o = this.settling(k);
     if (country) settleHotLand(o, country);
     if (country === 'jungle' && k > 1) this.butterflies?.settle(k, o.place);
+    this.fireflies?.settle(k);
     if (terrain.canyon.share(middle) === 1) settleHeights(o);
     if (terrain.sea.share(middle) === 1) settleIce(o);
     if (terrain.city.share(middle) === 1) settleStreets(o);
     settleYards(o);
+    settleNewcomers(o);
   }
 
   /** Who lives along one stretch of road. The same stretch always gets the same company. */
@@ -493,7 +534,7 @@ export class Life {
 
   /** For the console: the next stretch of road, from this one on, where somebody of this kind lives; -1 when there is none for a long way. */
   find(kind: SpeciesName, from: number, dark: number, doing?: Doing): number {
-    const lists: { length: number; splice(from: number): unknown }[] = [this.animals.list, this.birds.list, this.crowd.list];
+    const lists: { length: number; splice(from: number): unknown }[] = [this.animals.list, this.birds.list, this.crowd.list, this.fireflies?.list ?? [], this.fireflies?.swarms ?? []];
     const [before, was] = [lists.map((l) => l.length), this.dark];
     this.dark = dark;
     let k = from;
@@ -513,7 +554,7 @@ export class Life {
   }
 
   dispose() {
-    for (const t of [this.animals, this.birds, this.crowd, this.sails, this.smoke, this.butterflies, this.traffic, this.railway, this.balloons, this.fireworks]) t?.dispose();
+    for (const t of [this.animals, this.birds, this.crowd, this.sails, this.smoke, this.butterflies, this.bats, this.traffic, this.railway, this.balloons, this.fireworks, this.living, this.tornado, this.lowPlane, this.fireflies]) t?.dispose();
     this.root.removeFromParent();
   }
 }

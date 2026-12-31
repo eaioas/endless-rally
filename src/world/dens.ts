@@ -7,7 +7,7 @@ import { newSample, type GroundSample, type Terrain } from './terrain';
 
 /**
  * Homes of animals that can be seen themselves: a stork's nest on a pole of the power line, mounds with a hole in them,
- * the lodge of a beaver. Only in a free drive; they stand on dice of their own and move nothing else.
+ * the lodge of a beaver, the rock of an eagle in a canyon. Only in a free drive; they stand on dice of their own and move nothing else.
  */
 const NESTS: Partial<Record<LandName, number>> = { forest: 0.3, steppe: 0.2, lakes: 0.4 };
 const LODGES: Partial<Record<LandName, number>> = { lakes: 0.75, taiga: 0.4, forest: 0.35 };
@@ -50,12 +50,28 @@ export const atShore = (lake: Lake, angle: number, share: number) => {
   return { x: lake.x + Math.sin(angle) * r, z: lake.z + Math.cos(angle) * r };
 };
 
+/** Height of the flat top of an eagle's rock, at a size of 1. */
+export const CRAG = 2.2;
+
 export function denProps(terrain: Terrain, first: number, length: number, props: Prop[]) {
   const { road, land, lands } = terrain;
   const k = first / length;
   const country = lands.at((first + length / 2) * ROAD_STEP);
   const g: GroundSample = newSample();
   const put = (kind: PropKind, x: number, y: number, z: number, scale: number, turn: number, tint: number, radius = 0.01, height = 0.2, type: Prop['type'] = 'soft') => props.push({ x, y, z, kind, scale, turn, tint, radius, height, type, broken: false });
+
+  // A rock that stands by itself at the edge of the road, where the floor of the canyon is level.
+  if (terrain.canyon.share((first + length / 2) * ROAD_STEP) === 1) {
+    const rng = mulberry32(hashInts(terrain.seed, 861, k));
+    const [roll, at, side, u] = [rng(), first + 8 + Math.floor(rng() * (length - 16)), rng() < 0.5 ? 1 : -1, 3.2 + rng() * 2];
+    const [scale, turn, tint] = [lerp(0.9, 1.15, rng()), rng() * 6.28, rng()];
+    const s = at * ROAD_STEP;
+    const across = side * (road.halfWidth[at] + u);
+    const [x, z] = [road.x[at] + Math.cos(road.heading[at]) * across, road.z[at] - Math.sin(road.heading[at]) * across];
+    terrain.sample(x, z, g);
+    const free = roll < 0.3 && !terrain.canyon.near(s - 40, s + 70).next().value && terrain.canyon.wall(x, z, g.s, g.d) < 0.6 && g.d > g.halfWidth + 2.5 && g.water < g.y - 0.3;
+    if (free && !terrain.crossings?.taken(x, z, g, s, 4) && !terrain.deeds?.taken(x, z, g.s, g.d) && !props.some((p) => p.type !== 'soft' && Math.abs(p.x - x) < p.radius + 1.3 && Math.abs(p.z - z) < p.radius + 1.3)) put('crag', x, g.y, z, scale, turn, tint, 0.85 * scale, CRAG * scale, 'solid');
+  }
 
   const nest = mulberry32(hashInts(terrain.seed, 832, k));
   if (nest() < (NESTS[country] ?? 0)) {

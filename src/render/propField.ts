@@ -78,18 +78,20 @@ const WHITE = hex(0xf3f7f9);
 
 const PROP_DISTANCE = 600;
 /** How far each kind of thing is drawn; anything not listed is small and disappears early. */
-const REACH: Partial<Record<PropKind, number>> = {
+export const REACH: Partial<Record<PropKind, number>> = {
   spruce: PROP_DISTANCE, pine: PROP_DISTANCE, birch: PROP_DISTANCE, oak: PROP_DISTANCE, dead: 420, mesa: 610,
   acacia: PROP_DISTANCE, baobab: PROP_DISTANCE, kopje: 610, termite: 360, aloe: 320, rondavel: 610, granary: 420, boma: 320,
-  palm: PROP_DISTANCE, kapok: PROP_DISTANCE, treefern: 360, banana: 300, cactus: 520, hibiscus: 200, bones: 260, mouth: 610, ring: 420, boulder: 420, toros: PROP_DISTANCE, berg: 610, bergGate: 610, schooner: 610, icebreaker: 610, panel5: 610, ruin5: 610, panel9: 610, cinema: 610, store: 420, factory: 610, depot: 610, tank: 610, stack: 610, cooler: 610, ferris: 610, lastLight: 420, lantern: 420, lanternBent: 420, curb: 130, pavement: 110, sedan: 300, estate: 300, tram: 420, slabFence: 360, slabFallen: 260, swing: 230, rocketSlide: 260, pipes: 420, pipeGate: 610, crates: 420, gantry: 520, scrap: 260,
+  palm: PROP_DISTANCE, kapok: PROP_DISTANCE, treefern: 360, banana: 300, cactus: 520, hibiscus: 200, bones: 260, mouth: 610, ring: 420, crag: 420, bin: 260, boulder: 420, toros: PROP_DISTANCE, berg: 610, bergGate: 610, schooner: 610, icebreaker: 610, panel5: 610, ruin5: 610, panel9: 610, cinema: 610, store: 420, factory: 610, depot: 610, tank: 610, stack: 610, cooler: 610, ferris: 610, lastLight: 420, lantern: 420, lanternBent: 420, curb: 130, pavement: 110, sedan: 300, estate: 300, tram: 420, slabFence: 360, slabFallen: 260, swing: 230, rocketSlide: 260, pipes: 420, pipeGate: 610, crates: 420, gantry: 520, scrap: 260,
   wand: 420, sprig: 420, hole: 200, module: 610, radome: 610, aerial: 610, crawler: 360, axis: 610, adobe: 610, domed: 610, windTower: 610, hut: 610, longhouse: 610, totem: 420,
   larch: PROP_DISTANCE, poplar: PROP_DISTANCE, willow: PROP_DISTANCE, rowan: PROP_DISTANCE, maple: PROP_DISTANCE,
   house: 610, barn: 610, mill: 610, izba: 610, cottage: 610, church: 610, shop: 610, farmhouse: 610, stilt: 610, chalet: 610, barrack: 610, saloon: 610, dacha: 520,
   silo: 610, windpump: 520, tower: 610, headframe: 610, lighthouse: 610, sawmill: 520, pylon: 420, xmasTree: 420, bale: 320, greenhouse: 300, logstack: 320, stall: 300,
   archStart: 610, archEnd: 610, radar: 420, flag: 420, mark10: 320, mark20: 320, mark30: 320, mark40: 320, mark50: 320, mark60: 320, mail: 420,
   long400: 420, long500: 420, long600: 420, long700: 420, long800: 420, long900: 420, long1000: 420,
-  oldBus: 520, stones: 520, beacon: 610, biplane: 520, treeHouse: 610, piano: 320, giant: 520, door: 420, oldTrain: 520, chair: 610, findSign: 360, slab: 260, warn: 360, fallen: 520, busStop: 420, tunnel: 610, festoon: 520,
-  samovar: 520, goose: 520, rocket: 610, busHouse: 420, ship: 610, saucer: 520, dolls: 520, boot: 520, bigPumpkin: 520, dino: 520, toadstool: 520, bigCat: 520, shed: 420, apple: 360, lamp: 320, tractor: 320, pole: 480, nest: 480, lodge: 420, haystack: 420, tent: 420, banner: 320,
+  oldBus: 520, stones: 520, beacon: 610, biplane: 520, treeHouse: 610, piano: 320, giant: 520, door: 420, oldTrain: 520, chair: 610,
+  legHut: 610, circles: 520, floater: 610, meteor: 520, goldCart: 520, whale: 610, temple: 610, paintings: 520, submarine: 520, sodaMachine: 520, termiteCastle: 610, phoneBox: 520, chess: 520, robot: 520, driveIn: 610, carousel: 610,
+  satellite: 520, clock: 610, scarecrow: 520, dragonEgg: 520, sword: 520, shipBottle: 520, bathtub: 520, television: 520, findSign: 360, slab: 260, warn: 360, fallen: 520, busStop: 420, tunnel: 610, festoon: 520,
+  samovar: 520, goose: 520, rocket: 610, busHouse: 420, ship: 610, saucer: 520, dolls: 520, boot: 520, bigPumpkin: 520, dino: 520, toadstool: 520, bigCat: 520, accordion: 520, bigLamp: 610, birdTower: 610, dumpling: 610, pike: 610, shed: 420, apple: 360, lamp: 320, tractor: 320, pole: 480, nest: 480, lodge: 420, haystack: 420, tent: 420, banner: 320,
 };
 const SMALL = 230;
 /** Share of the distance of detail for low plants: a bush is only a few pixels high long before a tree is. */
@@ -150,6 +152,8 @@ export class PropField {
   private readonly wires = new Map<number, LineSegments>();
   private readonly wireLook = new LineBasicMaterial({ color: 0x2a2f33 });
   private readonly windows = weave(new MeshLambertMaterial({ vertexColors: true, color: 0x2d4450, emissive: 0xffc56b, emissiveIntensity: 0 }), { bright: true, key: 'window', vertexHead: RISE_HEAD, vertexBody: RISE_BODY });
+  /** Bleached bone holds some of the sun even in its own shade. */
+  private readonly bone = weave(new MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: 0x6a5436 }), { key: 'prop', vertexHead: RISE_HEAD, vertexBody: RISE_BODY });
   private readonly falling: Prop[] = [];
   /** Where the last round began. */
   /** Holiday lights shine by themselves. */
@@ -176,7 +180,7 @@ export class PropField {
     const foliage = weave(new MeshLambertMaterial({ vertexColors: true }), { ...rise, key: 'prop', sway: 'tree', leaf: true });
     for (const part of propParts()) {
       const green = part.role === 'leaf' || part.role === 'needle' || part.role === 'bush' || part.role === 'berry' || part.role === 'bloom';
-      const material = part.role === 'window' ? this.windows : part.role === 'garland' ? this.lights : green || part.role === 'hay' ? foliage : hard;
+      const material = part.role === 'window' ? this.windows : part.role === 'garland' ? this.lights : part.role === 'bone' ? this.bone : green || part.role === 'hay' ? foliage : hard;
       const mesh = this.makeInstances(part.geometry, material, green ? 512 : 128);
       // Far trees are outside the shadow area anyway.
       mesh.castShadow = part.lod !== 'far' && part.role !== 'window' && part.role !== 'garland' && part.kind !== 'garden' && part.kind !== 'mushroom';
@@ -214,6 +218,9 @@ export class PropField {
   /** 0 = day, 1 = night: lights up the windows, the street lamps and the holiday lights. */
   setNight(dark: number) {
     this.windows.emissiveIntensity = clamp(dark * 1.6 - 0.4, 0, 1.2);
+    // At night it is only what the moon and the lamps make of it.
+    this.bone.emissiveIntensity = 1 - clamp(dark * 1.6, 0, 1);
+    this.bone.color.setScalar(1 - 0.3 * dark);
   }
 
   /** In the shadow pass only the front of the list is drawn. */
@@ -476,6 +483,10 @@ export class PropField {
   /** Seasonal colour of one prop; returns its size factor (leaves shrink away before winter). */
   private dress(role: Role, far: boolean, p: Prop, out: Color): number {
     const shade = lerp(0.86, 1.12, p.tint);
+    if (role === 'bone') {
+      out.setScalar(1);
+      return 1;
+    }
     if (role === 'plain' || role === 'window') {
       out.setScalar(role === 'window' ? (p.tint > 0.25 || p.kind === 'lamp' ? 1 : 0.12) : shade);
       return 1;
@@ -606,6 +617,7 @@ export class PropField {
     this.wireLook.dispose();
     this.windows.dispose();
     this.lights.dispose();
+    this.bone.dispose();
     this.root.removeFromParent();
   }
 }

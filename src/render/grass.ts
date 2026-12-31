@@ -2,6 +2,7 @@ import { BufferAttribute, Color, Group, InstancedBufferAttribute, InstancedBuffe
 import { approach, clamp, hashInts, lerp, mulberry32 } from '../core/rng';
 import type { Quality } from '../core/save';
 import type { SeasonMix } from '../world/climate';
+import { FIELD, flattened } from '../world/finds';
 import { ROAD_STEP } from '../world/road';
 import { newSample } from '../world/terrain';
 import { landMix, type LandMix } from '../world/lands';
@@ -103,27 +104,38 @@ const VERTEX_BODY = /* glsl */ `
   vHead = vec3(info.yz, info.w);
   vGrass = mix(aTint.rgb * mix(0.72, 1.32, t), aBloom.rgb, info.w);`;
 
+/** Grass of which the last tufts of a patch end sooner, by the share `thin` of the reach. */
+function tuftMaterial(thin: number) {
+  return weave(new MeshLambertMaterial({ side: DoubleSide }), {
+  key: thin ? 'grass' : 'field',
+  leaf: true,
+  upright: true,
+  vertexHead: `uniform vec2 uMeadow;\n#define THIN ${thin.toFixed(3)}\n${VERTEX_HEAD}`,
+  vertexBody: VERTEX_BODY,
+  fragmentHead: 'varying vec3 vGrass; varying vec3 vHead;',
+  // Round heads with a darker heart.
+  fragmentColor: `diffuseColor.rgb = vGrass;
+    if (vHead.z > 0.5) {
+      float r = length(vHead.xy);
+      if (r > 1.0) discard;
+      if (r < 0.42) diffuseColor.rgb *= vec3(0.42, 0.24, 0.16);
+    }`,
+});
+}
+
+/** Around the circles the meadow stands tall in a belt so wide, thinning out; metres between its tufts. */
+const BELT = 3.4;
+const CROP = 0.43;
+
 /** Dense grass, flowers and crops around the car, in patches that are planted ahead and removed behind. */
 export class Grass {
   readonly root = new Group();
   private readonly shape = tuftGeometry();
-  private readonly material = weave(new MeshLambertMaterial({ side: DoubleSide }), {
-    key: 'grass',
-    leaf: true,
-    upright: true,
-    vertexHead: `uniform vec2 uMeadow;\n#define THIN ${THIN.toFixed(3)}\n${VERTEX_HEAD}`,
-    vertexBody: VERTEX_BODY,
-    fragmentHead: 'varying vec3 vGrass; varying vec3 vHead;',
-    // Round heads with a darker heart.
-    fragmentColor: `diffuseColor.rgb = vGrass;
-      if (vHead.z > 0.5) {
-        float r = length(vHead.xy);
-        if (r > 1.0) discard;
-        if (r < 0.42) diffuseColor.rgb *= vec3(0.42, 0.24, 0.16);
-      }`,
-  });
+  private readonly material = tuftMaterial(THIN);
+  /** For what stands around the circles: all of it is shown as far as grass grows at all. */
+  private readonly cropLook = tuftMaterial(0);
   /** `tried` = how many tufts were tried when the patch was planted. */
-  private readonly patches = new Map<string, { mesh: Mesh; x: number; z: number; grown: number; tried: number }>();
+  private readonly patches = new Map<string, { mesh: Mesh; crop?: Mesh; x: number; z: number; grown: number; tried: number }>();
   /** What the shader shows now; follows the level of detail smoothly. */
   private reach = 0;
   private dense = 0;
@@ -160,14 +172,14 @@ export class Grass {
       const shown = Math.min(p.grown, Math.ceil(share * this.dense));
       (p.mesh.geometry as InstancedBufferGeometry).instanceCount = shown;
       p.mesh.visible = shown > 0;
+      if (p.crop) p.crop.visible = near < this.reach;
     }
   }
 
   dropFar(x: number, z: number) {
     for (const [key, p] of this.patches) {
       if (Math.hypot(p.x - x, p.z - z) < Math.max(this.reach, LEVELS[this.quality].reach) + CORNER + 26) continue;
-      p.mesh.geometry.dispose();
-      this.root.remove(p.mesh);
+      this.clear(p);
       this.patches.delete(key);
     }
   }
@@ -229,7 +241,7 @@ export class Grass {
       if ((gap < 0.25 && !creeps) || g.water > g.y + 0.35) continue;
       if (t.crossings && (t.crossings.taken(x, z, g, route) || (gap < 1.2 && t.crossings.bridgeAt(g.s)))) continue;
       if (city > 0 && gap > 4 && t.city.taken(x, z, g.d < 60 ? g.s : route)) continue;
-      if (t.deeds && gap > 0.5 && t.deeds.trodden(x, z, g.s) > 0.25) continue;
+      if (t.deeds && gap > 0.5 && (t.deeds.trodden(x, z, g.s) > 0.25 || t.deeds.mown(x, z, g.s))) continue;
       if (canyon > 0.4 && t.canyon.barren(x, z, g.d < 60 ? g.s : route, g.d)) continue;
       const plot = t.land.plotAt(g);
       const shore = g.water > g.y - 0.02;
@@ -308,6 +320,66 @@ export class Grass {
       high = Math.max(high, g.y);
       n++;
     }
+    const mid = n ? (low + high) / 2 : 0;
+    const mesh = this.mesh(this.material, place, look, head, n, ox, oz, mid, n ? (high - low) / 2 : 0);
+    mesh.visible = false;
+    const crop = yield* this.crop(ix, iz, route);
+    const old = this.patches.get(key);
+    if (old) this.clear(old);
+    this.patches.set(key, { mesh, crop, x: ox + PATCH / 2, z: oz + PATCH / 2, grown: n, tried: max });
+    this.root.add(mesh);
+    if (crop) this.root.add(crop);
+  }
+
+  /** What still stands between the flattened rings of a field with circles: tall grass of the meadow, in its colours. */
+  private *crop(ix: number, iz: number, route: number): Generator<void, Mesh | undefined> {
+    const { world, g, tint } = this;
+    const t = world.terrain;
+    const found = t.deeds?.findsBetween(route - 90, route + 90).find((f) => f.kind === 'circles');
+    if (!found) return;
+    const { pad } = found;
+    const [ox, oz] = [ix * PATCH, iz * PATCH];
+    const far = FIELD + BELT;
+    if (Math.hypot(ox + PATCH / 2 - pad.x, oz + PATCH / 2 - pad.z) > far + CORNER) return;
+    // Towards the road, the way the pattern is turned.
+    const way = Math.hypot(pad.gateX - pad.x, pad.gateZ - pad.z);
+    const [ax, az] = [(pad.gateX - pad.x) / way, (pad.gateZ - pad.z) / way];
+    const snow = clamp(world.climate.mix(route, this.mix).winter * 1.35, 0, 1);
+    const rng = mulberry32(hashInts(world.seed, 702, found.id));
+    const place: number[] = [];
+    const look: number[] = [];
+    let [low, high] = [Infinity, -Infinity];
+    for (let v = -far; v <= far; v += CROP) {
+      for (let u = -far; u <= far; u += CROP) {
+        const [a, b, c, d] = [rng(), rng(), rng(), rng()];
+        const lx = u + (a - 0.5) * CROP * 0.9;
+        const lz = v + (b - 0.5) * CROP * 0.9;
+        const r = Math.hypot(lx, lz);
+        if (r > far || flattened(lx, lz) < 0.12 || (r > FIELD && d > (far - r) / BELT)) continue;
+        const x = pad.x + az * lx + ax * lz;
+        const z = pad.z - ax * lx + az * lz;
+        if (x < ox || x >= ox + PATCH || z < oz || z >= oz + PATCH) continue;
+        if (place.length % 128 === 0) yield;
+        t.sample(x, z, g);
+        this.groundColor(x, z, tint).lerp(DRY, snow * 0.85);
+        const out = clamp((r - FIELD) / BELT, 0, 1);
+        const tall = lerp(1.6, 1.05, out);
+        // Deep in the standing grass it is darker than the straw that was laid down.
+        tint.multiplyScalar(lerp(0.66, 1, out * out));
+        place.push(x - ox, g.y - 0.03, z - oz, tall * (0.88 + 0.26 * c));
+        look.push(tint.r, tint.g, tint.b, a * 6.28);
+        low = Math.min(low, g.y);
+        high = Math.max(high, g.y);
+      }
+    }
+    const n = place.length / 4;
+    if (!n) return;
+    const crop = this.mesh(this.cropLook, new Float32Array(place), new Float32Array(look), new Float32Array(n * 4), n, ox, oz, (low + high) / 2, (high - low) / 2);
+    (crop.geometry as InstancedBufferGeometry).instanceCount = n;
+    return crop;
+  }
+
+  private mesh(material: MeshLambertMaterial, place: Float32Array, look: Float32Array, head: Float32Array, n: number, ox: number, oz: number, mid: number, half: number): Mesh {
     const geo = new InstancedBufferGeometry();
     geo.setAttribute('position', new BufferAttribute(this.shape.pos, 3));
     const up = new Float32Array(this.shape.pos.length);
@@ -318,25 +390,26 @@ export class Grass {
     geo.setAttribute('aTint', new InstancedBufferAttribute(look.slice(0, n * 4), 4));
     geo.setAttribute('aBloom', new InstancedBufferAttribute(head.slice(0, n * 4), 4));
     geo.instanceCount = 0;
-    const mid = n ? (low + high) / 2 : 0;
-    geo.boundingSphere = new Sphere(new Vector3(PATCH / 2, mid, PATCH / 2), PATCH * 0.75 + (n ? (high - low) / 2 : 0) + 2);
-    const mesh = new Mesh(geo, this.material);
+    geo.boundingSphere = new Sphere(new Vector3(PATCH / 2, mid, PATCH / 2), PATCH * 0.75 + half + 2);
+    const mesh = new Mesh(geo, material);
     mesh.position.set(ox, 0, oz);
     mesh.receiveShadow = true;
-    mesh.visible = false;
     still(mesh);
-    const old = this.patches.get(key);
-    if (old) {
-      old.mesh.geometry.dispose();
-      this.root.remove(old.mesh);
+    return mesh;
+  }
+
+  private clear(p: { mesh: Mesh; crop?: Mesh }) {
+    for (const mesh of [p.mesh, p.crop]) {
+      if (!mesh) continue;
+      mesh.geometry.dispose();
+      this.root.remove(mesh);
     }
-    this.patches.set(key, { mesh, x: ox + PATCH / 2, z: oz + PATCH / 2, grown: n, tried: max });
-    this.root.add(mesh);
   }
 
   dispose() {
-    for (const p of this.patches.values()) p.mesh.geometry.dispose();
+    for (const p of this.patches.values()) this.clear(p);
     this.material.dispose();
+    this.cropLook.dispose();
     this.root.removeFromParent();
   }
 }

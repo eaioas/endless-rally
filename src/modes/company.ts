@@ -1,11 +1,13 @@
 import { approach, clamp, hashInts, lerp, mulberry32 } from '../core/rng';
 import type { Car } from '../physics/car';
+import type { Weather } from '../world/climate';
 import type { Deed } from '../world/deeds';
 import type { Rail } from '../world/earthworks';
+import { landMix } from '../world/lands';
 import { newSample } from '../world/terrain';
 import type { World } from '../world/world';
 
-export type VehicleKind = 'tractor' | 'truck' | 'bus' | 'van';
+export type VehicleKind = 'tractor' | 'truck' | 'bus' | 'van' | 'lorry';
 
 /** A slow car on the road ahead. s and u as everywhere: along the road and to the left of its middle. */
 export interface Vehicle {
@@ -24,6 +26,11 @@ export interface Vehicle {
   /** Where it stops for good. */
   end: number;
   greeted: boolean;
+  /** Lorries in a column: the first one carries the flag, the last one decides when all set out. */
+  lead?: boolean;
+  rear?: Vehicle;
+  /** Pitch of its horn, 1 = a small car. */
+  tone?: number;
 }
 
 export const VEHICLES: Record<VehicleKind, { length: number; half: number; speed: number }> = {
@@ -31,7 +38,35 @@ export const VEHICLES: Record<VehicleKind, { length: number; half: number; speed
   truck: { length: 6.8, half: 1.1, speed: 11.5 },
   bus: { length: 8.2, half: 1.15, speed: 12.5 },
   van: { length: 4.6, half: 0.95, speed: 14 },
+  lorry: { length: 7.4, half: 1.15, speed: 10 },
 };
+/** One in so many of the meetings with slow cars is a column of lorries. The plan of events knows nothing about it. */
+const COLUMNS = 7;
+export const isColumn = (seed: number, id: number) => mulberry32(hashInts(seed, 1511, id))() < 1 / COLUMNS;
+/** From one lorry to the next, middle to middle: on the move, and packed in the lay-by. */
+const SPACING = 40;
+const PARKED = 13.5;
+
+/** Once in so many metres an old plane comes over. */
+export const PLANE_EVERY = 45_000;
+/** It waits so long for a place and a sky that suit it, then it has flown elsewhere. */
+export const PLANE_PATIENCE = 5000;
+/** Where along the road its k-th visit may begin. */
+export const planeFrom = (seed: number, k: number) => (k + 0.1 + 0.7 * mulberry32(hashInts(seed, 1512, k))()) * PLANE_EVERY;
+const BUILT = landMix({ city: 1 });
+const sky: Weather = { fall: 0, fog: 0, cloud: 0, wind: 0, storm: 0, dust: 0 };
+
+/** May a plane pass low over the road from here on? No walls, bridges, tall houses, fog or storm. The night is the caller's business. */
+export function clearSky(world: World, s: number): boolean {
+  const { lands, canyon, crossings, deeds } = world.terrain;
+  for (let m = -200; m <= 600; m += 50) if (canyon.share(Math.max(0, s + m)) > 0 || lands.value(Math.max(0, s + m), BUILT) > 0) return false;
+  if (crossings?.busy(s - 120, s + 500)) return false;
+  for (let m = -100; m <= 500; m += 300) {
+    world.climate.weather(Math.max(0, s + m), sky);
+    if (sky.fog > 0.5 || sky.storm > 0.2 || sky.fall > 0.7) return false;
+  }
+  return !deeds?.between(s - 200, s + 500).some((d) => d.kind === 'dust');
+}
 const CONVOYS: VehicleKind[][] = [['tractor'], ['bus', 'van'], ['truck', 'van'], ['tractor', 'van'], ['van', 'bus'], ['truck'], ['tractor', 'truck']];
 
 /** One animal of a herd that crosses the road. */
@@ -86,6 +121,8 @@ export class Company {
   train: Train | null = null;
   /** Raised with every honk of a car that lets the player pass. */
   honks = 0;
+  /** Pitch of the latest one. */
+  tone = 1;
   private readonly spot = newSample();
   private readonly done = new Set<number>();
 
@@ -132,12 +169,27 @@ export class Company {
   }
 
   private convoy(deed: Deed) {
+    if (isColumn(this.world.seed, deed.id)) return this.column(deed);
     const rng = mulberry32(hashInts(this.world.seed, 1461, deed.id));
     const kinds = CONVOYS[Math.floor(rng() * CONVOYS.length)];
     // The first of them is the furthest ahead.
     kinds.forEach((kind, i) =>
       this.vehicles.push({ kind, s: deed.from + (kinds.length - 1 - i) * 48 + 12, u: -1.7, v: 0, aside: 0, rolled: 0, hue: rng(), yields: false, deed, end: deed.to - 14 - i * 16, greeted: false }),
     );
+  }
+
+  /** Five or six lorries in one paint, the first one with a flag. */
+  private column(deed: Deed) {
+    const rng = mulberry32(hashInts(this.world.seed, 1515, deed.id));
+    const n = rng() < 0.5 ? 5 : 6;
+    const hue = rng();
+    const { crossings } = this.world.terrain;
+    // Where they stop for good is never a bridge.
+    let end = deed.to - 14;
+    while (crossings?.busy(end - n * PARKED - 8, end + 8)) end -= 20;
+    const list: Vehicle[] = Array.from({ length: n }, (_, i) => ({ kind: 'lorry', s: deed.from + (n - 1 - i) * SPACING + 12, u: -1.7, v: 0, aside: 0, rolled: rng() * 9, hue, yields: false, deed, end: end - i * PARKED, greeted: false, lead: i === 0, tone: 0.55 + 0.07 * ((i * 5) % 6) }));
+    for (const v of list) v.rear = list[n - 1];
+    this.vehicles.push(...list);
   }
 
   private drive(dt: number, car: Car, s: number, u: number) {
@@ -154,15 +206,21 @@ export class Company {
       const rim = narrow ? hw + 0.6 - spec.half : hw + 2.6;
       const bend = Math.max(Math.abs(road.at(road.curvature, v.s)), Math.abs(road.at(road.curvature, v.s + 14)));
       // They start when the player comes into sight of them, and stop in the lay-by.
-      let wanted = gap < 340 ? Math.min(spec.speed, Math.sqrt(2.4 / Math.max(bend, 0.001))) : 0;
+      // A lorry that has fallen behind the one before it steps on it.
+      const late = v.rear && this.vehicles[i - 1]?.deed === v.deed ? clamp((this.vehicles[i - 1].s - v.s - SPACING + 4) * 0.45, 0, 3.5) : 0;
+      let wanted = (v.rear ? v.rear.s - s : gap) < 340 ? Math.min(spec.speed + late, Math.sqrt(2.4 / Math.max(bend, 0.001)) + late) : 0;
       wanted = Math.min(wanted, Math.sqrt(Math.max(0, v.end - v.s) * 3));
       const ahead = this.vehicles[i - 1];
-      if (ahead && ahead.deed === v.deed) wanted = Math.min(wanted, Math.max(0, (ahead.s - v.s - 16) * 0.7));
+      // A column keeps room to slip in between, and closes up only where it parks.
+      const keep = !v.rear ? 16 : ahead && ahead.end - ahead.s < 8 ? PARKED : SPACING - 16;
+      if (ahead && ahead.deed === v.deed) wanted = Math.min(wanted, Math.max(0, (ahead.s - v.s - keep) * 0.7));
       v.v = approach(v.v, wanted, (wanted > v.v ? 2.2 : 4.5) * dt);
 
       const near = gap > -14 && gap < 34 + Math.max(0, along - v.v) * 1.6;
-      if (near && !v.yields && gap > 6 && along > v.v + 1 && !v.greeted) {
+      // A parked column greets as well.
+      if (near && (!v.yields || v.rear) && gap > 6 && along > v.v + 1 && !v.greeted) {
         v.greeted = true;
+        this.tone = v.tone ?? 1;
         this.honks++;
       }
       v.yields = near || v.end - v.s < 30;

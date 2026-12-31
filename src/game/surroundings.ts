@@ -1,12 +1,12 @@
 import type { Surroundings } from '../audio/ambience';
-import { clamp } from '../core/rng';
+import { clamp, smoothstep } from '../core/rng';
 import { landMix } from '../world/lands';
 import { STRETCH } from '../world/props';
 import type { World } from '../world/world';
 import type { Touch } from '../world/year';
 import type { Air } from './air';
 
-const around: Surroundings = { season: { summer: 0, autumn: 0, winter: 0, spring: 0 }, dark: 0, early: 0, rain: 0, wind: 0, forest: 0, field: 0, water: 0, stream: 0, village: 0, desert: 0, jungle: 0, savanna: 0, sea: 0, glass: 0, wreck: 0, steel: false, seals: 0, town: 0, works: false, ferris: 0, melt: 0, pasture: 0, fall: 0, fallSide: 0, gorge: 0, rope: 0, girder: 0, speed: 0 };
+const around: Surroundings = { hush: 0, season: { summer: 0, autumn: 0, winter: 0, spring: 0 }, dark: 0, early: 0, rain: 0, wind: 0, forest: 0, field: 0, water: 0, stream: 0, village: 0, desert: 0, jungle: 0, savanna: 0, sea: 0, glass: 0, wreck: 0, steel: false, seals: 0, town: 0, works: false, ferris: 0, melt: 0, pasture: 0, fall: 0, fallSide: 0, gorge: 0, rope: 0, girder: 0, speed: 0 };
 
 const SAVANNA = landMix({ savanna: 1 });
 const touch: Touch = { bloom: 0, heat: 0, bare: 0, thaw: 0, melt: 0, rains: 0 };
@@ -18,6 +18,7 @@ export function surroundings(world: World, air: Air, x: number, z: number, s: nu
   climate.mix(s, around.season);
   const winter = around.season.winter;
   around.dark = air.mood.dark;
+  around.hush = smoothstep(0.6, 0.92, air.mood.eclipse);
   around.early = Math.exp(-(((air.hour - 6.8) / 2.1) ** 2));
   around.rain = air.weather.fall * (1 - winter);
   around.wind = air.weather.wind;

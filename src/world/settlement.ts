@@ -39,7 +39,15 @@ export const PRIDES = [
   { kind: 'dino', name: 'Ящерово', about: 'местный динозавр' },
   { kind: 'toadstool', name: 'Грибово', about: 'дом-мухомор' },
   { kind: 'bigCat', name: 'Котово', about: 'кот, который всё видит' },
+  { kind: 'accordion', name: 'Гармошкино', about: 'гармонь, которая дышит сама' },
+  { kind: 'bigLamp', name: 'Лампочкино', about: 'одна лампочка на всю деревню' },
+  { kind: 'birdTower', name: 'Скворцово', about: 'скворечник-небоскрёб' },
+  { kind: 'dumpling', name: 'Пельменево', about: 'пельмень на вилке' },
+  { kind: 'pike', name: 'Щукино', about: 'щука на ветру' },
 ] as const satisfies { kind: PropKind; name: string; about: string }[];
+
+/** Timed stages and their records know only the first ones; the later ones are met in free driving, at every third place or so. */
+export const OLD_PRIDES = 12;
 
 /** What a station on the ice is proud of. It has only this one, so it is not in the list where every place takes its turn. */
 export const AXIS = { kind: 'axis', name: 'Земная Ось', about: 'здесь она торчит прямо изо льда' } as const satisfies { kind: PropKind; name: string; about: string };
@@ -52,24 +60,56 @@ export interface Settlement {
 }
 
 /** Settlements met so far along each road, in order, so that every one of them can be proud of something else. */
-const met = new WeakMap<Terrain, { upTo: number; order: number; late: number; places: Map<number, Place> }>();
+const met = new WeakMap<Terrain, { upTo: number; order: number; late: number; places: Map<number, Place>; seen: number[]; old: number; later: number }>();
 /** Which of the old settlements it is, or behind how many of them it came later; late = how many later ones there are since the last old one. */
 interface Place {
   order: number;
   late: number;
+  /** In the free drive: which of the later prides it takes instead of an old one. */
+  pride?: number;
+}
+
+/** Which of the old prides falls to a place by its turn. Those that came later take what the ones before and behind them have not thought of. */
+function oldPride(terrain: Terrain, { order, late }: Place): number {
+  const first = mulberry32(hashInts(terrain.seed, 320))() * OLD_PRIDES;
+  const step = late > 0 ? order * 5 - 5 + [2, 3, 4, 6, 7][(late - 1) % 5] : order * 5;
+  return (Math.floor(first + step) + OLD_PRIDES) % OLD_PRIDES;
+}
+
+/**
+ * In the free drive about every third or fourth place has one of the later prides. It is decided from the places before
+ * it alone, since planning the road ahead takes too long for one frame: after two old ones, unless this old pride has not
+ * been met yet (then after three at the latest), and already after one when it has been met far more often than the
+ * rarest. The later ones take turns, so none comes twice running.
+ */
+function choose(terrain: Terrain, list: NonNullable<ReturnType<typeof met.get>>, twin: number, place: Place) {
+  // A station on the ice has its own.
+  if (!terrain.lands.varied || terrain.lands.at((twin * 2 + 1) * POINTS * ROAD_STEP) === 'sea') return;
+  const old = oldPride(terrain, place);
+  if (list.old >= 3 || (list.old >= 2 && list.seen[old] > 0) || (list.old >= 1 && list.seen[old] > Math.min(...list.seen) + 1)) {
+    const turn = Math.floor(mulberry32(hashInts(terrain.seed, 1408))() * (PRIDES.length - OLD_PRIDES));
+    place.pride = OLD_PRIDES + ((turn + list.later++) % (PRIDES.length - OLD_PRIDES));
+    list.old = 0;
+  } else {
+    list.seen[old]++;
+    list.old++;
+  }
 }
 
 function orderOf(terrain: Terrain, twin: number): Place {
   let list = met.get(terrain);
-  if (!list) met.set(terrain, (list = { upTo: 0, order: 0, late: 0, places: new Map() }));
+  if (!list) met.set(terrain, (list = { upTo: 0, order: 0, late: 0, places: new Map(), seen: new Array<number>(OLD_PRIDES).fill(0), old: 0, later: 0 }));
   const { land } = terrain;
   for (; list.upTo <= twin; list.upTo++) {
     const k = list.upTo * 2;
-    if (land.came(list.upTo)) list.places.set(list.upTo, { order: list.order, late: ++list.late });
+    let place: Place;
+    if (land.came(list.upTo)) place = { order: list.order, late: ++list.late };
     else if ([k, k + 1].some((q) => land.origin(q, 1) === 'village' || land.origin(q, -1) === 'village')) {
-      list.places.set(list.upTo, { order: list.order++, late: 0 });
+      place = { order: list.order++, late: 0 };
       list.late = 0;
-    }
+    } else continue;
+    choose(terrain, list, list.upTo, place);
+    list.places.set(list.upTo, place);
   }
   return list.places.get(twin) ?? { order: 0, late: 0 };
 }
@@ -84,12 +124,11 @@ export function settlementAt(terrain: Terrain, stretch: number, points: number):
   const shore = [...terrain.land.lakesNear(s, 420)].some((l) => Math.hypot(l.x - terrain.road.at(terrain.road.x, s), l.z - terrain.road.at(terrain.road.z, s)) < l.radius + 210);
   const land = terrain.lands.at(s);
   const plans = (land === 'desert' && terrain.lands.look(s).desert === 'cacti' ? CACTI : PLANS[land]).filter((p) => p !== 'harbour' || shore);
-  const first = mulberry32(hashInts(terrain.seed, 320))() * PRIDES.length;
   if (land === 'sea') return { plan: 'station', pride: AXIS, middle };
-  // Those that came later are proud of something the ones before and behind them have not thought of. The names of all others stay.
-  const { order, late } = orderOf(terrain, twin);
-  const step = late > 0 ? order * 5 - 5 + [2, 3, 4, 6, 7][(late - 1) % 5] : order * 5;
-  return { plan: plans[Math.floor(dice() * plans.length)], pride: PRIDES[(Math.floor(first + step) + PRIDES.length) % PRIDES.length], middle };
+  // The names of the old settlements stay, whatever came later.
+  const place = orderOf(terrain, twin);
+  const plan = plans[Math.floor(dice() * plans.length)];
+  return { plan, pride: PRIDES[place.pride ?? oldPride(terrain, place)], middle };
 }
 
 export type Put = (i: number, u: number, kind: PropKind, turn: number, radius: number, height: number, type: Prop['type'], room: number, scale: number, tint: number) => void;
@@ -103,6 +142,7 @@ const BODY: Partial<Record<PropKind, [radius: number, height: number, type?: Pro
   module: [3.4, 4.4], radome: [2.3, 7], aerial: [0.6, 15], crawler: [1.9, 2.6], axis: [1.9, 9],
   mail: [1.1, 2.6], picket: [0.9, 0.9, 'breakable'], fence: [0.9, 1, 'breakable'], barrel: [0.4, 1, 'breakable'], beehive: [0.35, 1, 'breakable'], parasol: [0.4, 2.2, 'breakable'],
   samovar: [2.2, 8], goose: [1.8, 7], rocket: [1.8, 13], busHouse: [2.6, 3], ship: [4.2, 6], saucer: [3, 2.5], dolls: [2.2, 6], boot: [2.4, 6], bigPumpkin: [2.6, 4], dino: [2.4, 6], toadstool: [2.4, 6], bigCat: [2.6, 6],
+  accordion: [3.5, 5], bigLamp: [2.5, 9], birdTower: [1.6, 11], dumpling: [1.8, 8], pike: [0.9, 10],
 };
 
 /** Road points in one stretch, the same number as STRETCH in props. */
@@ -217,7 +257,8 @@ export function settle(terrain: Terrain, place: Settlement, season: Season, put:
   // The pride of the place stands where nobody can miss it.
   const prideAt: Record<Plan, [number, number]> = { street: [-46, 12], dachas: [-70, 11], fair: [26, 13], farm: [-60, 13], harbour: [60, 13], lumber: [-52, 13], resort: [44, 13], mine: [-62, 13], kasbah: [-58, 13], huts: [-54, 13], kraal: [-58, 13], station: [44, 12] };
   const [pd, pu] = prideAt[place.plan];
-  at(pd, -s1 * pu, place.pride.kind, 0, 1);
+  // The later ones are turned a little towards whoever drives up.
+  at(pd, -s1 * pu, place.pride.kind, PRIDES.findIndex((p) => p.kind === place.pride.kind) < OLD_PRIDES ? 0 : s1 * 0.45, 1);
   const mail = terrain.deeds && mailAt(terrain, middle >> 7);
   if (mail) at(mail.s - middle * ROAD_STEP, mail.side * 4.4, 'mail');
   if (festive(terrain, middle >> 7)) {

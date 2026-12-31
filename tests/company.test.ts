@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { clamp } from '../src/core/rng';
 import { Autopilot } from '../src/modes/autopilot';
-import { Company, TRAIN_LENGTH, VEHICLES } from '../src/modes/company';
+import { Company, TRAIN_LENGTH, VEHICLES, isColumn } from '../src/modes/company';
 import { Car } from '../src/physics/car';
 import { CARS } from '../src/physics/cars';
-import type { DeedKind } from '../src/world/deeds';
+import type { Deed, DeedKind } from '../src/world/deeds';
 import { newSample } from '../src/world/terrain';
 import { World } from '../src/world/world';
 import { DT } from './helpers';
@@ -13,12 +13,13 @@ const FRAME = DT * 2;
 const spot = newSample();
 
 /** Drives towards the first event of a kind. steer = what a player who wants to hit somebody aims at, metres to the left of the road's middle. */
-function meet(seed: number, kind: DeedKind, kmh: number, from: number, seconds: number, each: (company: Company, car: Car, s: number) => void, aim?: (company: Company, s: number) => number | null) {
+function meet(seed: number, kind: DeedKind, kmh: number, from: number, seconds: number, each: (company: Company, car: Car, s: number) => void, aim?: (company: Company, s: number) => number | null, fits: (deed: Deed, seed: number) => boolean = () => true) {
   const world = new World(seed, { season: 'summer', weather: 'clear', lively: true, deeds: true });
   const { deeds, road } = world.terrain;
   // Herds and trains are rare: the first one may be far away.
-  for (let to = 24_000; !deeds!.list.some((d) => d.kind === kind); to += 24_000) deeds!.ensure(to);
-  const deed = deeds!.list.find((d) => d.kind === kind)!;
+  const wanted = (d: Deed) => d.kind === kind && fits(d, seed);
+  for (let to = 24_000; !deeds!.list.some(wanted); to += 24_000) deeds!.ensure(to);
+  const deed = deeds!.list.find(wanted)!;
   let start = deed.from - from;
   // Nobody can be thrown into a hairpin at full speed: back to a calmer place.
   const tight = (at: number) => Array.from({ length: 45 }, (_, i) => Math.abs(road.at(road.curvature, at + i * 2))).some((k) => k > 1 / 80);
@@ -84,6 +85,80 @@ describe('попутные машины', () => {
       );
       expect(closest).toBeLessThan(12);
       expect(closest).toBeGreaterThan(-0.35);
+    }
+  });
+});
+
+const column = (d: Deed, seed: number) => isColumn(seed, d.id);
+
+describe('колонна грузовиков', () => {
+  it.each([[60], [90], [120]])('её можно обогнать целиком на %i км/ч и ни в кого не врезаться', (kmh) => {
+    for (const seed of [1, 2, 3]) {
+      let closest = Infinity;
+      let passed = false;
+      let widest = 0;
+      let narrowest = Infinity;
+      const tones = new Set<number>();
+      const { company } = meet(
+        seed, 'traffic', kmh, 300, 110,
+        (c, car, s) => {
+          const lorries = c.vehicles.filter((v) => v.kind === 'lorry');
+          if (!lorries.length) return;
+          if (c.honks) tones.add(c.tone);
+          passed ||= lorries.every((v) => v.s < s - 8);
+          const u = spotU(c, car);
+          for (const [i, v] of lorries.entries()) {
+            closest = Math.min(closest, Math.max(Math.abs(v.s - s) - VEHICLES.lorry.length / 2 - 2, Math.abs(v.u - u) - VEHICLES.lorry.half - 0.87));
+            const ahead = lorries[i - 1];
+            // Gaps on the move, before anybody has reached the lay-by.
+            if (ahead && ahead.v > 9 && v.v > 9 && ahead.end - ahead.s > 40) {
+              widest = Math.max(widest, ahead.s - v.s - VEHICLES.lorry.length);
+              narrowest = Math.min(narrowest, ahead.s - v.s - VEHICLES.lorry.length);
+            }
+          }
+        },
+        undefined, column,
+      );
+      expect(passed).toBe(true);
+      expect(closest).toBeGreaterThan(-0.35);
+      expect(narrowest).toBeGreaterThan(22);
+      expect(widest).toBeLessThan(38);
+      expect(company.honks).toBeGreaterThanOrEqual(5);
+      expect(tones.size).toBeGreaterThan(2);
+    }
+  });
+
+  it('врезаться нельзя, даже если целиться', () => {
+    for (const seed of [1, 2, 4]) {
+      let closest = Infinity;
+      meet(
+        seed, 'traffic', 105, 260, 75,
+        (c, car, s) => {
+          const u = c.vehicles.length ? spotU(c, car) : 0;
+          for (const v of c.vehicles) closest = Math.min(closest, Math.max(Math.abs(v.s - s) - VEHICLES[v.kind].length / 2 - 2, Math.abs(v.u - u) - VEHICLES[v.kind].half - 0.87));
+        },
+        (c, s) => c.vehicles.filter((v) => v.s > s - 3 && v.s < s + 45).sort((a, b) => a.s - b.s)[0]?.u ?? null,
+        column,
+      );
+      expect(closest).toBeLessThan(12);
+      expect(closest).toBeGreaterThan(-0.35);
+    }
+  });
+
+  it('встаёт в конце друг за другом, не на мосту', () => {
+    for (const seed of [1, 2, 3, 5]) {
+      let company!: Company;
+      let deed!: Deed;
+      let world!: World;
+      ({ company, deed, world } = meet(seed, 'traffic', 0, 200, 140, () => {}, undefined, column));
+      const list = company.vehicles.filter((v) => v.deed === deed);
+      expect(list.length).toBeGreaterThanOrEqual(5);
+      for (const [i, v] of list.entries()) {
+        expect(v.v).toBeLessThan(0.5);
+        expect(v.s).toBeLessThanOrEqual(deed.to);
+        expect(world.terrain.crossings?.busy(v.s - 4, v.s + 4) ?? false).toBe(false);
+        if (i) expect(list[i - 1].s - v.s).toBeGreaterThan(VEHICLES.lorry.length + 3);
+      }
     }
   });
 });

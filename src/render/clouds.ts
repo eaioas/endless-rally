@@ -1,5 +1,5 @@
 import { Color, IcosahedronGeometry, InstancedMesh, Matrix4, MeshLambertMaterial, Quaternion, Vector3 } from 'three';
-import { lerp, mulberry32 } from '../core/rng';
+import { lerp, mulberry32, smoothstep } from '../core/rng';
 import { weave } from './atmosphere';
 import { merge, paint } from './shapes';
 
@@ -44,7 +44,8 @@ export class Clouds {
     }
   }
 
-  update(dt: number, around: Vector3, cover: number, wind: number, tint: Color) {
+  /** clear = a direction no cloud may stand in, and how much that holds, 0..1. */
+  update(dt: number, around: Vector3, cover: number, wind: number, tint: Color, clear: Vector3, held: number) {
     this.drift += dt * (2.5 + wind * 9);
     const wrap = (v: number, c: number) => c + ((((v - c) % SPAN) + SPAN * 1.5) % SPAN) - SPAN / 2;
     const base = this.mesh.position.set(around.x, 0, around.z);
@@ -56,7 +57,9 @@ export class Clouds {
       // Grow from nothing at the rim, so wrapping is never seen.
       const size = c.size * Math.min(1, Math.max(0, (1 - near) * 5)) * Math.min(1, Math.max(0, shown - i));
       this.p.set(x - base.x, c.y, z - base.z);
-      this.mesh.setMatrixAt(i, this.m.compose(this.p, this.q.setFromAxisAngle(this.up, c.turn), this.s.set(size * 1.25, size * c.flat, size)));
+      // They melt away before they could stand in front of an eclipse.
+      const open = held > 0 ? 1 - held * smoothstep(0.82, 0.93, this.p.dot(clear) / this.p.length()) : 1;
+      this.mesh.setMatrixAt(i, this.m.compose(this.p, this.q.setFromAxisAngle(this.up, c.turn), this.s.set(size * 1.25, size * c.flat, size).multiplyScalar(open)));
     });
     this.mesh.instanceMatrix.needsUpdate = true;
     this.mesh.material.color.copy(tint).lerp(this.white, 0.25);

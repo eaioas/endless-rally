@@ -1,6 +1,5 @@
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, IcosahedronGeometry, MeshLambertMaterial, type InstancedMesh, type Vector3 } from 'three';
 import type { Car } from '../../physics/car';
-import type { Tunnel } from '../../world/canyon';
 import { landMix } from '../../world/lands';
 import type { World } from '../../world/world';
 import type { Touch } from '../../world/year';
@@ -30,10 +29,7 @@ export const GULL = 9;
 export const PIGEON = 10;
 const GULLS = [0xf2f5f6, 0xc4ced4].map((c) => new Color(c));
 const PIGEONS = [0x8b97a3, 0x5f6b7a].map((c) => new Color(c));
-/** Bats: pale enough to be seen in the light of the lamps, dark against the sky. */
 const SAVANNA = landMix({ savanna: 1 });
-const FUR = new Color(0xc9b39e);
-const DUSK = new Color(0x3a302b);
 
 /** Birds sit in the fields and take off before the car; one flock always wheels above the road ahead. */
 export class Birds extends Troupe {
@@ -51,9 +47,6 @@ export class Birds extends Troupe {
   private readonly wedge = { x: 0, z: 0, way: 0, left: 0, wait: 25, many: 0 };
   /** Raised when geese pass overhead: they are heard. */
   honk: { x: number; z: number } | null = null;
-  /** They sleep under the roof of the next tunnel and leave it in front of the car. */
-  private colony: Tunnel | null = null;
-  private bats: { s: number; u: number; h: number; flown: number; beat: number }[] = [];
 
   constructor(world: World, base: Vector3) {
     super(world, base);
@@ -98,30 +91,6 @@ export class Birds extends Troupe {
       this.eagles.setMatrixAt(i, this.m);
     }
     this.flush(this.eagles, n);
-  }
-
-  /** Bats wake up when the car comes in, stream out ahead of it and scatter in the light. */
-  private leave(dt: number, car: Car, time: number, s: number, drawn: number): number {
-    const { road, canyon } = this.world.terrain;
-    const next = canyon.near(s - 4, s + 60).next().value ?? null;
-    if (next && next !== this.colony) {
-      this.colony = next;
-      this.bats = Array.from({ length: 16 }, () => ({ s: next.from + 10 + Math.random() * Math.max(4, next.to - next.from - 16), u: (Math.random() - 0.5) * 5, h: 5 + Math.random() * 1.3, flown: 0, beat: Math.random() * 6 }));
-    }
-    for (const b of this.bats) {
-      if (b.flown === 0 && s < b.s - 17) continue;
-      b.flown += dt;
-      if (b.flown > 5 || drawn >= 60) continue;
-      const out = b.s > this.colony!.to;
-      b.s += Math.max(10, car.velocity.length() * 0.94 + 3.5) * dt * Math.min(1, b.flown * 2);
-      b.u += (Math.sin(time * 6 + b.beat) * 3.4 + (out ? Math.sign(b.u) * 5 : -b.u * 0.8)) * dt;
-      b.h += (out ? 7 : Math.sin(time * 8 + b.beat * 2) * 2.2 + (3.5 - b.h) * 1.7) * dt;
-      const h = road.at(road.heading, b.s);
-      this.m.compose(this.p.set(road.at(road.x, b.s) + Math.cos(h) * b.u - this.base.x, road.at(road.y, b.s) + b.h, road.at(road.z, b.s) - Math.sin(h) * b.u - this.base.z), this.q.setFromEuler(this.e.set(0, h, Math.sin(time * 5 + b.beat) * 0.5)), this.s.setScalar(1.35));
-      this.bright.flying.setMatrixAt(drawn, this.m);
-      this.bright.flying.setColorAt(drawn++, out ? DUSK : FUR);
-    }
-    return drawn;
   }
 
   /** In autumn and in spring a wedge of geese crosses the road every other minute, high above it. */
@@ -193,7 +162,6 @@ export class Birds extends Troupe {
       else if (parrot) mesh.setColorAt(n, PARROTS[(b.hue! + (n % 5 === 0 ? 1 : 0)) % PARROTS.length]);
     }
     const s = this.world.routeAt(car.position.z);
-    brightFlew = this.leave(dt, car, time, s, brightFlew);
     const bridge = this.world.terrain.crossings?.bridgesBetween(s - 120, s + 280).next().value;
     // Vultures over the savanna know that it pays to be patient.
     const soaring = this.world.terrain.canyon.share(s) > 0.6 || this.world.terrain.lands.value(s, SAVANNA) > 0.6 || (bridge !== undefined && this.world.climate.winter(s) < 0.5);

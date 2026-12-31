@@ -10,6 +10,8 @@ export interface Surroundings {
   season: SeasonMix;
   /** 0 = day, 1 = night. */
   dark: number;
+  /** 1 while the sun is eclipsed: the birds fall silent, crickets think it is evening. */
+  hush: number;
   /** Early morning, when all birds sing at once. */
   early: number;
   rain: number;
@@ -62,6 +64,8 @@ interface Caller {
   anywhere?: boolean;
 }
 
+/** Who still calls when the sun goes out in the middle of the day. */
+const NIGHTLY: NatureVoice[] = ['cricket', 'frog', 'owl'];
 const day = (p: Surroundings) => (1 - p.dark) * (1 - p.rain * 0.85);
 const warm = (p: Surroundings) => p.season.summer + p.season.spring;
 
@@ -345,7 +349,7 @@ export class Ambience {
     const flow = p.stream * (1 - p.season.winter);
     const drawnBrook = this.circle('brook', 0.2 * flow) ? 0 : flow;
     // The chorus starts before the sun is up and thins out by noon.
-    this.circle('dawn', home * warm(p) * (1 - p.rain * 0.85) * (0.35 + 0.65 * p.forest) * Math.max(0.28 * (1 - p.dark), 0.95 * p.early));
+    this.circle('dawn', home * (1 - p.hush) * warm(p) * (1 - p.rain * 0.85) * (0.35 + 0.65 * p.forest) * Math.max(0.28 * (1 - p.dark), 0.95 * p.early));
     this.taped = this.circle('crickets', 0.42 * p.dark * (1 - p.rain) * (p.season.summer + p.season.autumn * 0.25));
     set(b.brook.gain.gain, 0.09 * drawnBrook, 0.8);
     set(b.ripple.gain.gain, 0.13 * drawnBrook * (0.55 + 0.45 * Math.sin(s * 7.1) * Math.sin(s * 3.3)), 0.06);
@@ -362,7 +366,7 @@ export class Ambience {
 
     for (const c of CALLERS) {
       if (c.voice === 'cricket' && this.taped) continue;
-      const rate = (c.often(p) * (c.anywhere ? 1 : home)) / 60;
+      const rate = (c.often(p) * (c.anywhere ? 1 : home) * (c.voice && NIGHTLY.includes(c.voice) ? 1 : 1 - p.hush)) / 60;
       const due = this.next.get(c);
       if (rate <= 0.002) this.next.delete(c);
       else if (due === undefined) this.next.set(c, s + this.rng() / rate);

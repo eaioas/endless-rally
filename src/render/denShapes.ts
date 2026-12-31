@@ -1,3 +1,4 @@
+import { CRAG } from '../world/dens';
 import type { Part } from './propShapes';
 import { ball, bar, blob, box, cone, cyl, merge, paint } from './shapes';
 import { TorusGeometry } from 'three';
@@ -18,10 +19,29 @@ const heap = (n: number, r0: number, r1: number, y0: number, y1: number, long: n
     return bar(from, to, thick, colors[i % colors.length]);
   });
 
+/** A pillar of broken stone with a flat top to sit on, and fallen pieces at its foot. */
+function crag() {
+  const slab = (y0: number, y1: number, r0: number, r1: number, turn: number, grey: number) => cyl(r0, r1, y1 - y0, 0, y0, 0, grey, 7).rotateY(turn);
+  return merge([
+    slab(-0.3, 0.75, 1.0, 0.8, 0.2, 0xe4e4e4),
+    slab(0.7, 1.45, 0.72, 0.66, 0.7, 0xfafafa),
+    slab(1.4, 1.92, 0.7, 0.52, 1.5, 0xdadada),
+    slab(1.9, CRAG, 0.6, 0.55, 0.4, 0xffffff),
+    blob(0.5, 0.75, 0.15, 0.3, 0.8, 0xd6d6d6, 0),
+    blob(0.36, -0.55, 0.1, 0.65, 0.75, 0xeeeeee, 0),
+    blob(0.3, -0.6, 0.85, -0.25, 1.1, 0xf4f4f4, 0),
+    blob(0.2, 0.2, 0.05, -1.0, 0.7, 0xdddddd, 0),
+  ]);
+}
+
 export function denParts(): Part[] {
   const TWIGS = [0x8a7356, 0x6f5a42, 0xa08a68];
   const mud = 0x6b5138;
   return [
+    { kind: 'crag', role: 'stone', geometry: crag() },
+    { kind: 'crag', role: 'snow', geometry: merge([ball(0.5, -0.05, CRAG - 0.01, -0.12, 0xffffff, 1, 0.12, 0.8, 1), ball(0.24, 0.72, 0.52, 0.3, 0xffffff, 1.2, 0.3, 1.1, 0)]) },
+    // Claw-marks of white under the edge: somebody sits here often.
+    { kind: 'crag', role: 'plain', geometry: merge([box(0.05, 0.42, 0.03, 0.12, CRAG - 0.24, 0.565, 0xeae6da), box(0.03, 0.26, 0.03, -0.04, CRAG - 0.15, 0.575, 0xeae6da), bar([0.3, CRAG - 0.02, 0.35], [0.55, CRAG + 0.02, 0.5], 0.016, 0x8a7356), bar([-0.35, CRAG, 0.3], [-0.5, CRAG + 0.01, 0.5], 0.012, 0x6f5a42)]) },
     // A cartload of branches on top of a pole, soft inside.
     { kind: 'nest', role: 'plain', lod: 'near', geometry: merge([cyl(0.5, 0.72, 0.34, 0, -0.02, 0, 0x5f4c38, 9), ...heap(30, 0.72, 0.8, 0.02, 0.42, 0.95, 0.028, TWIGS), paint(new TorusGeometry(0.62, 0.12, 5, 11).rotateX(Math.PI / 2).translate(0, 0.38, 0), TWIGS[0]), ball(0.55, 0, 0.32, 0, 0xc9b27a, 1, 0.16, 1, 1)]) },
     { kind: 'nest', role: 'plain', lod: 'far', geometry: merge([cyl(0.5, 0.85, 0.46, 0, -0.02, 0, 0x7a6549, 7)]) },

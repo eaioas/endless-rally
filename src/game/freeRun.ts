@@ -150,7 +150,7 @@ export class FreeRun {
   /** What those on the road let one hear. near = how close the train is, 0..1. */
   listen(near: number, bangs: readonly number[], driving: boolean) {
     const { company, sound, heard } = this;
-    if (company.honks > heard.honks && driving) sound.horn();
+    if (company.honks > heard.honks && driving) sound.horn(company.tone);
     heard.honks = company.honks;
     const { train } = company;
     if (train && train.whistles > heard.whistles && driving) sound.whistle(Math.max(0.35, near));

@@ -87,7 +87,7 @@ export class Effects {
       this.hard.update(dt, position, this.wind);
       this.hot.update(dt, position, this.wind);
       const daylight = Math.min(1.1, mood.sunPower * 0.28 + mood.fill * 0.22);
-      this.motes.update(dt, camera, season, mood.dark, weather.fall, weather.wind, daylight, dot);
+      this.motes.update(dt, camera, season, mood.dark, weather.fall, weather.wind, daylight, dot, this.world.climate.fireflies(s));
       if (dirt) this.wash(dt, car, weather, dirt, roof);
       if (car.depth > 0.05 && car.velocity.length() > 1) this.ford(car, car.velocity.length());
       if (this.world.terrain.crossings?.veilAt(s) && !this.world.frozen(position.z)) this.drench(dt, car, dirt);

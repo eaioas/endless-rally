@@ -17,6 +17,14 @@ export interface Wreck {
   side: number;
 }
 
+interface Hole {
+  x: number;
+  z: number;
+  side: number;
+  /** Road point it lies beside. */
+  i: number;
+}
+
 /** A frozen sea: flat ice to the horizon, ridges where the floes were pushed over each other, and a ship. Elsewhere there is nothing of it. */
 export class Sea {
   private readonly wrecks = new Map<number, Wreck | null>();
@@ -67,19 +75,27 @@ export class Sea {
   }
 
   /** A hole that seals keep open in the ice, on every tenth piece of road; null where there is none. stretch = as in props. */
-  holeOn(stretch: number, points: number): { x: number; z: number; side: number; i: number } | null {
+  holeOn(stretch: number, points: number): Hole | null {
+    const hole = this.holeDrawn(stretch, points);
+    const s = hole ? hole.i * ROAD_STEP : 0;
+    if (!hole || this.inhabited(s, 40)) return null;
+    // Away from the ship.
+    const w = this.wreckAt(s);
+    return w && Math.hypot(w.x - hole.x, w.z - hole.z) < 40 ? null : hole;
+  }
+
+  /** The same before stations and the ship have had their say. */
+  holeDrawn(stretch: number, points: number): Hole | null {
     const rng = mulberry32(hashInts(this.seed, 633, stretch));
     const [roll, side, i, out] = [rng(), rng() < 0.5 ? 1 : -1, stretch * points + 10 + Math.floor(rng() * (points - 20)), 15 + rng() * 7];
     const s = i * ROAD_STEP;
-    if (roll > 0.1 || this.share(s - 60) < 1 || this.share(s + 60) < 1 || this.inhabited(s, 40)) return null;
+    if (roll > 0.1 || this.share(s - 60) < 1 || this.share(s + 60) < 1) return null;
     const { road } = this;
     road.ensureLength(s + 200);
     const h = road.heading[i];
     const x = road.x[i] + Math.cos(h) * out * side;
     const z = road.z[i] - Math.sin(h) * out * side;
-    // Away from the ship, and from the road where it comes back.
-    const w = this.wreckAt(s);
-    if (w && Math.hypot(w.x - x, w.z - z) < 40) return null;
+    // Away from the road where it comes back.
     for (let k = Math.max(0, i - 60); k < i + 60; k++) if (Math.hypot(road.x[k] - x, road.z[k] - z) < 13) return null;
     return { x, z, side, i };
   }
